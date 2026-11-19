@@ -374,7 +374,11 @@ final class ImageGenerationService: ObservableObject {
             return
         }
         let dir = repoDirectory(model.id)
-        try? FileManager.default.removeItem(at: dir)
+        do {
+            try FileManager.default.removeItem(at: dir)
+        } catch {
+            ToastCenter.shared.error("Couldn't delete the model", detail: error.localizedDescription)
+        }
         if model.id == selectedModelID { state = .idle }
         objectWillChange.send()
         installChanges.send()

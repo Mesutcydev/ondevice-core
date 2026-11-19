@@ -53,7 +53,7 @@ struct VoiceConversationView: View {
     }
 
     private var accessories: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: StudioSpacing.m) {
             if conv.phase == .thinking || conv.phase == .speaking {
                 Button("Interrupt and speak", systemImage: "hand.raised") {
                     VoicePerformanceMonitor.shared.noteInterruptRequested()
@@ -196,9 +196,9 @@ private struct VoiceModelPickerSheet: View {
                     chooseModel(nil)
                 }
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: StudioSpacing.s) {
                     radio(isSelected: isMatching)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         Text(loc.t("match chat tab"))
                             .font(T.mono(13, .semibold))
                             .foregroundColor(T.ink)
@@ -207,7 +207,7 @@ private struct VoiceModelPickerSheet: View {
                     }
                     Spacer()
                 }
-                .padding(.horizontal, 14).padding(.vertical, 12)
+                .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.m)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -243,9 +243,9 @@ private struct VoiceModelPickerSheet: View {
                 chooseModel(modelID)
             }
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: StudioSpacing.s) {
                 radio(isSelected: isSelected)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text(name)
                         .font(T.mono(13, .semibold))
                         .foregroundColor(T.ink)
@@ -255,7 +255,7 @@ private struct VoiceModelPickerSheet: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 14).padding(.vertical, 12)
+            .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.m)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -273,8 +273,8 @@ private struct VoiceModelPickerSheet: View {
             size: 10, color: T.ink3
         )
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.m)
     }
 }
 

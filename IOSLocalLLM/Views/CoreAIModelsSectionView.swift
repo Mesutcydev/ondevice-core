@@ -42,8 +42,8 @@ struct CoreAIModelsSectionView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
+            HStack(spacing: StudioSpacing.s) {
                 Image(systemName: "cpu")
                     .foregroundStyle(T.accent)
                 KCaption(text: "APPLE CORE AI · iOS 27")
@@ -62,12 +62,12 @@ struct CoreAIModelsSectionView: View {
 
             if showsCatalog {
                 DisclosureGroup(isExpanded: $expanded) {
-                    LazyVStack(spacing: 10) {
+                    LazyVStack(spacing: StudioSpacing.s) {
                         ForEach(catalogPacks) { model in
                             packCard(model)
                         }
                     }
-                    .padding(.top, 10)
+                    .padding(.top, StudioSpacing.s)
                 } label: {
                     Label(
                         expanded ? "Hide ready-to-run packs" : "Browse ready-to-run packs",
@@ -78,7 +78,7 @@ struct CoreAIModelsSectionView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(StudioSpacing.l)
         .kGlass(cornerRadius: StudioRadius.sheet, fallbackFill: T.surface)
         .confirmationDialog(
             "Remove this Core AI pack?",
@@ -110,7 +110,7 @@ struct CoreAIModelsSectionView: View {
     @ViewBuilder
     private var installedCard: some View {
         if !filteredInstallations.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: StudioSpacing.s) {
                 ForEach(filteredInstallations) { installed in
                     installedRow(installed)
                 }
@@ -122,7 +122,7 @@ struct CoreAIModelsSectionView: View {
             case .downloading:
                 statusRow("Downloading Core AI pack…", symbol: "arrow.down.circle")
             case .failed(let message):
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Label("Core AI pack error", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(T.bad)
                     Text(message)
@@ -143,11 +143,11 @@ struct CoreAIModelsSectionView: View {
     }
 
     private func installedRow(_ installed: CoreAIInstalledModel) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
+            HStack(alignment: .top, spacing: StudioSpacing.s) {
                 Image(systemName: "checkmark.seal.fill")
                     .foregroundStyle(T.good)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text(installed.manifest.displayName)
                         .font(T.sans(14, .semibold))
                         .foregroundStyle(T.ink)
@@ -157,7 +157,7 @@ struct CoreAIModelsSectionView: View {
                 }
                 Spacer()
             }
-            HStack(spacing: 8) {
+            HStack(spacing: StudioSpacing.s) {
                 if let model = installed.assistantModel {
                     let isActive = assistant.activeModel.id == model.id
                         && assistant.state == .ready
@@ -170,7 +170,7 @@ struct CoreAIModelsSectionView: View {
                         )
                         .font(T.sans(13, .medium))
                         .foregroundStyle(isActive ? T.ink2 : T.bg)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, StudioSpacing.m)
                         .frame(minHeight: 36)
                         .background(
                             RoundedRectangle(cornerRadius: StudioRadius.action, style: .continuous)
@@ -192,7 +192,7 @@ struct CoreAIModelsSectionView: View {
                     Text("Remove")
                         .font(T.sans(13, .medium))
                         .foregroundStyle(T.bad)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, StudioSpacing.m)
                         .frame(minHeight: 36)
                         .contentShape(Rectangle())
                 }
@@ -200,7 +200,7 @@ struct CoreAIModelsSectionView: View {
                 .accessibilityLabel("Remove Core AI pack")
             }
         }
-        .padding(12)
+        .padding(StudioSpacing.m)
         // Installed is a condition, so the surface is a hairline-ruled band
         // rather than a tinted card — colour on this screen is reserved for
         // `warn`/`bad`, and a green-tinted box would be decoration.
@@ -212,7 +212,7 @@ struct CoreAIModelsSectionView: View {
     /// unfinished placeholder UI; now a quiet left-ruled line, which states
     /// a fact without claiming to be a surface the user should inspect.
     private func statusRow(_ text: String, symbol: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: StudioSpacing.s) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(T.ink3)
@@ -223,8 +223,8 @@ struct CoreAIModelsSectionView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 10)
-        .padding(.leading, 10)
+        .padding(.vertical, StudioSpacing.s)
+        .padding(.leading, StudioSpacing.s)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .leading) {
             Rectangle().fill(T.rule2).frame(width: 2)
@@ -235,9 +235,9 @@ struct CoreAIModelsSectionView: View {
     private func packCard(_ model: CoreAIZooModel) -> some View {
         let manager = downloads.existing(id: model.id)
         let isInstalled = store.installedModel(id: model.id) != nil
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: StudioSpacing.s) {
+            HStack(alignment: .top, spacing: StudioSpacing.s) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text(model.displayName)
                         .font(T.sans(13, .semibold))
                         .foregroundStyle(T.ink)
@@ -253,7 +253,7 @@ struct CoreAIModelsSectionView: View {
                 .accessibilityLabel("Open exact Hugging Face files")
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 badge(model.category == .classifier ? "Classifier" : model.category.title)
                 badge(model.approxDownloadBytes.formattedBytes)
                 badge(model.pathPrefix ?? "repo")
@@ -285,7 +285,7 @@ struct CoreAIModelsSectionView: View {
                 }
             }
         }
-        .padding(12)
+        .padding(StudioSpacing.m)
         .background(T.ink.opacity(0.035), in: RoundedRectangle(cornerRadius: StudioRadius.panel))
     }
 
@@ -293,8 +293,8 @@ struct CoreAIModelsSectionView: View {
         Text(text)
             .font(T.mono(8, .semibold))
             .foregroundStyle(T.ink2)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
+            .padding(.horizontal, StudioSpacing.xs)
+            .padding(.vertical, StudioSpacing.xs)
             .background(T.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous))
     }
 

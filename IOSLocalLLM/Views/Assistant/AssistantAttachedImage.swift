@@ -43,10 +43,10 @@ struct AssistantAttachedImage: View {
                     .foregroundStyle(.white)
                     .frame(width: 22, height: 22)
                     .background(.black.opacity(0.7), in: Circle())
-                    .padding(4)
+                    .padding(StudioSpacing.xs)
             }
             .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: StudioRadius.small, style: .continuous))
         }
         .buttonStyle(.plain)
         .frame(width: side, height: side)

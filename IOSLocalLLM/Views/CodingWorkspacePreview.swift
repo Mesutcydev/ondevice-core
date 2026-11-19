@@ -60,7 +60,7 @@ struct CodingWorkspacePreview: View {
             }
             if showConsole {
                 Divider()
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: StudioSpacing.s) {
                     HStack {
                         Text("Console").font(.caption.weight(.semibold)); Spacer()
                         Button("Clear") { console = [] }.font(.caption)
@@ -75,7 +75,7 @@ struct CodingWorkspacePreview: View {
                     .accessibilityIdentifier("coding.preview.messages")
             }
             Text("Local preview · network requests are blocked")
-                .font(.caption2).foregroundStyle(ODPalette.secondary).padding(8)
+                .font(.caption2).foregroundStyle(ODPalette.secondary).padding(StudioSpacing.s)
         }.background(ODPalette.background).foregroundStyle(ODPalette.text)
     }
 }

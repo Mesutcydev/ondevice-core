@@ -32,7 +32,7 @@ struct ClassifierPrintStage: View {
         let width: CGFloat = focused ? 96 : min(232, availableWidth * 0.75)
         let ticketWidth = typeSize.isAccessibilitySize ? availableWidth : width * ClassifierMachine.mouthWidth - 8
         let belowMouth = width * ClassifierMachine.aspect * (1 - ClassifierMachine.mouthCenter)
-        VStack(spacing: 16) {
+        VStack(spacing: StudioSpacing.l) {
             VStack(spacing: -belowMouth) {
                 Button {
                     onActivate()

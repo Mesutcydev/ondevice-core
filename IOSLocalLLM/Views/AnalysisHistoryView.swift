@@ -12,19 +12,19 @@ struct AnalysisHistoryView: View {
             List {
                 ForEach(analysis.analysisResults) { result in
                     Button { open(result) } label: {
-                        HStack(alignment: .top, spacing: 12) {
+                        HStack(alignment: .top, spacing: StudioSpacing.m) {
                             if let thumbnail = result.thumbnail {
                                 Image(uiImage: thumbnail).resizable().scaledToFill()
-                                    .frame(width: 64, height: 64).clipShape(.rect(cornerRadius: 12))
+                                    .frame(width: 64, height: 64).clipShape(.rect(cornerRadius: StudioRadius.tile))
                             }
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                                 Text(result.detection.label).font(.headline)
                                 Text(result.extractedCode).font(.body).lineLimit(3)
                                 Text(result.timestamp, format: .dateTime.month(.abbreviated).day().hour().minute())
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        }.padding(.vertical, 4)
+                        }.padding(.vertical, StudioSpacing.xs)
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
@@ -101,13 +101,13 @@ struct AnalysisHistoryCard: View {
                 }
 
                 modeBadge
-                    .padding(6)
+                    .padding(StudioSpacing.xs)
             }
             .overlay(alignment: .bottom) {
                 Rectangle().fill(T.rule).frame(height: 1)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 KMono(text: result.detection.label, size: 10, weight: .medium, color: T.ink)
                     .lineLimit(1)
                 Text(snippet)
@@ -121,9 +121,9 @@ struct AnalysisHistoryCard: View {
                            size: 9, color: T.ink3)
                     Spacer()
                     if !result.questionAnswers.isEmpty {
-                        HStack(spacing: 2) {
+                        HStack(spacing: StudioSpacing.xs) {
                             Image(systemName: "bubble.left.and.bubble.right")
-                                .font(.system(size: 9))
+                                .font(.system(.caption2))
                             Text("\(result.questionAnswers.count)")
                                 .font(T.mono(9))
                         }
@@ -131,7 +131,7 @@ struct AnalysisHistoryCard: View {
                     }
                 }
             }
-            .padding(10)
+            .padding(StudioSpacing.s)
         }
         .kGlass(cornerRadius: StudioRadius.tile, fallbackFill: T.surface)
     }
@@ -145,15 +145,15 @@ struct AnalysisHistoryCard: View {
     }
 
     private var modeBadge: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: StudioSpacing.xs) {
             Image(systemName: result.mode.systemImage)
-                .font(.system(size: 8, weight: .bold))
+                .font(.system(.caption2, weight: .bold))
             Text(result.mode.displayName.lowercased())
                 .font(T.mono(9, .semibold))
                 .tracking(0.4)
         }
         .foregroundColor(result.mode == .visual ? T.accent : T.good)
-        .padding(.horizontal, 5).padding(.vertical, 2)
+        .padding(.horizontal, StudioSpacing.xs).padding(.vertical, StudioSpacing.xs)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel)
             .fill((result.mode == .visual ? T.accent : T.good).opacity(0.15)))
     }

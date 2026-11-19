@@ -15,7 +15,7 @@ struct GitHubSettingsView: View {
         List {
             ODSettingsSection(title: "Repository tools",
                               footer: "Off by default. Choose a repository in chat to give the agent access to its files. Local models stay local; API models receive the repository excerpts used in that conversation.") {
-                HStack(spacing: 12) {
+                HStack(spacing: StudioSpacing.m) {
                     GitHubRow(title: "GitHub tools", subtitle: "Read files and prepare changes", symbol: "arrow.triangle.branch")
                     Toggle("GitHub tools", isOn: Binding(get: { connection.isEnabled }, set: { connection.setEnabled($0) }))
                         .labelsHidden().fixedSize().tint(ODPalette.text)
@@ -40,7 +40,7 @@ struct GitHubSettingsView: View {
                 }
             }
             ODSettingsSection(title: "How access works") {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: StudioSpacing.m) {
                     Label("Only the repository and branch selected in this chat", systemImage: "folder")
                     Label("Edits stay in a draft until you review and commit", systemImage: "doc.badge.gearshape")
                     Label("Branch creation, pull requests, and reverts require review", systemImage: "checkmark.shield")
@@ -76,7 +76,7 @@ private struct GitHubSignInView: View {
         NavigationStack {
             List {
                 ODSettingsSection(title: "Connect GitHub") {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.l) {
                         Text("Approve this device on GitHub").font(.headline)
                         Text("Sign-in requests repository access. The agent can use only the repo you select in chat, and publishing changes requires your review.")
                             .font(.subheadline).foregroundStyle(ODPalette.secondary)
@@ -193,7 +193,7 @@ struct GitHubRepositoryPicker: View {
                  : "GitHub is connected. Turn on GitHub tools to choose a repository for this chat.")
         } actions: {
             NavigationLink { settings } label: {
-                Text("Open GitHub settings").frame(minHeight: ODLayout.minimumHit).padding(.horizontal, 8)
+                Text("Open GitHub settings").frame(minHeight: ODLayout.minimumHit).padding(.horizontal, StudioSpacing.s)
             }
             .buttonStyle(.glassProminent).odInkProminent()
             .accessibilityIdentifier("github.repo.settings")
@@ -207,14 +207,14 @@ struct GitHubRepositoryPicker: View {
                 NavigationLink { settings } label: {
                     GitHubRow(title: account.login, subtitle: "Connected · GitHub settings", symbol: "person.crop.circle")
                 }
-                .buttonStyle(.plain).padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, 6)
+                .buttonStyle(.plain).padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, StudioSpacing.xs)
                 .accessibilityIdentifier("github.repo.settings")
             }
             if let draft = workspace.draft {
                 ODSettingsSection(title: "Current repository",
                                   footer: draft.changes.isEmpty ? nil : "\(draft.changes.count) staged \(draft.changes.count == 1 ? "file" : "files"). Review or discard the draft before switching repositories.") {
                     GitHubRow(title: draft.selection.fullName, subtitle: draft.selection.branch, symbol: "arrow.triangle.branch")
-                        .padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, 6)
+                        .padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, StudioSpacing.xs)
                     if !workspace.isAvailable {
                         GitHubRule()
                         GitHubActionRow(title: "Use this repository with \(account.login)", symbol: "arrow.triangle.2.circlepath") {
@@ -261,7 +261,7 @@ struct GitHubRepositoryPicker: View {
                         GitHubLoadMoreRow(title: repositories.isEmpty ? "Load repositories" : "Load more repositories") { Task { await load() } }
                     } else if repositories.isEmpty {
                         Text("No accessible repositories. Check the token's repository access in GitHub settings.")
-                            .font(.subheadline).foregroundStyle(ODPalette.secondary).padding(.vertical, 12)
+                            .font(.subheadline).foregroundStyle(ODPalette.secondary).padding(.vertical, StudioSpacing.m)
                     }
                 }.modifier(GitHubFlatRow())
                 // A row, not a section footer: plain-list footers float on a grey band.
@@ -407,9 +407,9 @@ struct GitHubRepositoryIndicator: View {
     let onSelect: () -> Void
     let onReview: () -> Void
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: StudioSpacing.m) {
             Button(action: onSelect) {
-                HStack(spacing: 6) {
+                HStack(spacing: StudioSpacing.xs) {
                     Image(systemName: "arrow.triangle.branch").accessibilityHidden(true)
                     Text(selection.map { "\($0.name) · \($0.branch)" } ?? "Choose repository")
                         .lineLimit(1).truncationMode(.middle)
@@ -536,7 +536,7 @@ private struct GitHubFileReview: View {
             } else if change.updated == nil, let before = change.originalText {
                 CodingFileDiffView(before: before, after: "")
             } else { ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: StudioSpacing.l) {
                 Picker("File version", selection: $showsOriginal) {
                     Text("Before").tag(true); Text("After").tag(false)
                 }.pickerStyle(.segmented)
@@ -575,11 +575,11 @@ private struct GitHubRow: View {
     var subtitle: String? = nil
     let symbol: String
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: StudioSpacing.m) {
             Image(systemName: symbol).font(.body.weight(.medium)).foregroundStyle(ODPalette.text)
-                .frame(width: 34, height: 34).background(ODPalette.text.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                .frame(width: 34, height: 34).background(ODPalette.text.opacity(0.10), in: RoundedRectangle(cornerRadius: StudioRadius.small))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(title).font(.body.weight(.semibold)).foregroundStyle(ODPalette.text)
                 if let subtitle { Text(subtitle).font(.caption).foregroundStyle(ODPalette.secondary) }
             }.fixedSize(horizontal: false, vertical: true)
@@ -621,7 +621,7 @@ private struct GitHubActionRow: View {
     let action: () -> Void
     var body: some View {
         Button(role: role, action: action) { Label(title, systemImage: symbol).font(.subheadline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
-            .buttonStyle(.plain).padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, 4)
+            .buttonStyle(.plain).padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, StudioSpacing.xs)
     }
 }
 private struct GitHubErrorSection: View {

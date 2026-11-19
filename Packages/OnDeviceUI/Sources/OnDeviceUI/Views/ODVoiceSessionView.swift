@@ -109,18 +109,18 @@ public struct ODVoiceSessionView: View {
                 .accessibilityAddTraits(.isHeader)
             if !sessionMetadata.isEmpty {
                 Text(sessionMetadata)
-                    .font(.footnote)
+                    .font(.caption)
                     .foregroundStyle(ODPalette.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: ODLayout.elementGap) {
                 audioRoute
                 if let routePicker { routePicker }
             }.padding(.top, ODLayout.unit)
             if let notice = store.voiceSessionNotice, !notice.isEmpty {
                 Text(odKey: notice)
-                    .font(.footnote)
+                    .font(.subheadline)
                     .foregroundStyle(ODPalette.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)

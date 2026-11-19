@@ -13,15 +13,15 @@ private struct ActivityCardChrome<Content: View>: View {
 
     var body: some View {
         content
-            .padding(12)
+            .padding(StudioSpacing.m)
             .frame(maxWidth: 520, alignment: .leading)
             .glassSurface(.card, cornerRadius: StudioRadius.panel)
             .overlay {
                 RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
                     .stroke(T.rule, lineWidth: 1)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
+            .padding(.horizontal, StudioSpacing.l)
+            .padding(.vertical, StudioSpacing.xs)
             .accessibilityElement(children: .contain)
     }
 }
@@ -34,14 +34,14 @@ private struct ActivityCardHeader: View {
     var pulsing: Bool = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             Image(systemName: symbol)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(T.accent)
                 .frame(width: 28, height: 28)
                 .background(T.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: StudioRadius.glyph, style: .continuous))
                 .symbolEffect(.pulse, isActive: pulsing)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(T.ink)
@@ -64,7 +64,7 @@ struct AssistantLiveStatusRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: StudioSpacing.xs) {
             RoundedRectangle(cornerRadius: StudioRadius.glyph, style: .continuous)
                 .fill(T.accent)
                 .frame(width: 6, height: 6)
@@ -79,8 +79,8 @@ struct AssistantLiveStatusRow: View {
             Spacer(minLength: 0)
         }
         .foregroundStyle(T.ink3)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 2)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.vertical, StudioSpacing.xs)
         .accessibilityLabel(title)
     }
 }
@@ -138,7 +138,7 @@ struct AssistantApprovalCard: View {
 
     var body: some View {
         ActivityCardChrome {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: StudioSpacing.m) {
                 ActivityCardHeader(
                     symbol: AssistantActivity.symbol(forTool: toolName),
                     title: AssistantActivity.statusTitle(.awaitingApproval(toolName)),
@@ -153,13 +153,13 @@ struct AssistantApprovalCard: View {
                     .foregroundStyle(T.ink)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+                    .padding(StudioSpacing.s)
                     .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.surface))
                     .overlay(
                         RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
                             .stroke(T.rule, lineWidth: 0.5)
                     )
-                VStack(spacing: 8) {
+                VStack(spacing: StudioSpacing.s) {
                     Button(action: {
                         HapticManager.impact(.medium)
                         onAllowOnce()
@@ -167,7 +167,7 @@ struct AssistantApprovalCard: View {
                         Text("Allow once")
                             .font(T.mono(13, .semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
+                            .padding(.vertical, StudioSpacing.m)
                             .foregroundStyle(T.bg)
                             .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.ink))
                     }
@@ -182,7 +182,7 @@ struct AssistantApprovalCard: View {
                             Text("Always allow")
                                 .font(T.mono(13, .semibold))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 11)
+                                .padding(.vertical, StudioSpacing.m)
                                 .foregroundStyle(T.ink)
                                 .kGlass(cornerRadius: StudioRadius.tile, fallbackFill: T.surface)
                         }
@@ -197,7 +197,7 @@ struct AssistantApprovalCard: View {
                         Text("Not now")
                             .font(T.mono(13))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
+                            .padding(.vertical, StudioSpacing.s)
                             .foregroundStyle(T.ink3)
                     }
                     .buttonStyle(.plain)
@@ -219,7 +219,7 @@ struct AssistantFileApprovalCard: View {
 
     var body: some View {
         ActivityCardChrome {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: StudioSpacing.m) {
                 ActivityCardHeader(
                     symbol: "doc.text",
                     title: AssistantActivity.statusTitle(.awaitingApproval("file_read")),
@@ -236,7 +236,7 @@ struct AssistantFileApprovalCard: View {
                     Text("Choose file")
                         .font(T.mono(13, .semibold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
+                        .padding(.vertical, StudioSpacing.m)
                         .foregroundStyle(T.bg)
                         .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.ink))
                 }
@@ -250,7 +250,7 @@ struct AssistantFileApprovalCard: View {
                     Text("Not now")
                         .font(T.mono(13))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, StudioSpacing.s)
                         .foregroundStyle(T.ink3)
                 }
                 .buttonStyle(.plain)
@@ -268,7 +268,7 @@ struct AssistantImageGenerationCard: View {
 
     var body: some View {
         ActivityCardChrome {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: StudioSpacing.s) {
                 ActivityCardHeader(
                     symbol: "photo.on.rectangle.angled",
                     title: "Image generation",
@@ -308,7 +308,7 @@ struct AssistantCitationCard: View {
         let visible = citations.filter { citedIndices.contains($0.index) }
         if !visible.isEmpty {
             ActivityCardChrome {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: StudioSpacing.s) {
                     ActivityCardHeader(
                         symbol: "quote.opening",
                         title: AssistantActivity.citationTitle(visibleCount: visible.count),

@@ -275,7 +275,7 @@ struct CodingAssistantView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(spacing: 0) {
-                            LazyVStack(alignment: .leading, spacing: 14) {
+                            LazyVStack(alignment: .leading, spacing: StudioSpacing.m) {
                                 if filteredMessages.isEmpty {
                                     ChatThreadEmptyState(
                                         isFiltering: showConversationSearch
@@ -316,7 +316,7 @@ struct CodingAssistantView: View {
                                 }
                                 activityCards
                             }
-                            .padding(.top, 12)
+                            .padding(.top, StudioSpacing.m)
                             .scrollTargetLayout()
                             // The composer already owns the safe-area inset.
                             // Keep one small scroll target outside the turn
@@ -425,8 +425,8 @@ struct CodingAssistantView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Jump to latest message")
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 12)
+                        .padding(.trailing, StudioSpacing.l)
+                        .padding(.bottom, StudioSpacing.m)
                     }
                 }
             }
@@ -895,9 +895,9 @@ struct CodingAssistantView: View {
     }
 
     private var conversationSearchBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: StudioSpacing.s) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12))
+                .font(.system(.caption))
                 .foregroundColor(T.ink3)
             TextField("filter messages…", text: $conversationFilter)
                 .font(T.mono(12))
@@ -909,7 +909,7 @@ struct CodingAssistantView: View {
                     conversationFilter = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
+                        .font(.system(.footnote))
                         .foregroundColor(T.ink3)
                 }
                 .buttonStyle(.plain)
@@ -918,8 +918,8 @@ struct CodingAssistantView: View {
                 .font(T.mono(10))
                 .foregroundColor(T.ink3)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, StudioSpacing.m)
+        .padding(.vertical, StudioSpacing.s)
         .kClearGlass(in: Rectangle(), fallbackFill: T.surface)
         .overlay(Rectangle().fill(T.rule).frame(height: 1), alignment: .bottom)
     }
@@ -1311,8 +1311,8 @@ struct CodingAssistantView: View {
                     )
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(T.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, StudioSpacing.s)
+                        .padding(.vertical, StudioSpacing.xs)
                         .background(
                             RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
                                 .fill(T.accent.opacity(T.isDark ? 0.18 : 0.10))
@@ -1400,14 +1400,14 @@ struct CodingAssistantView: View {
     private var legacyModelStatusBar: some View {
         let safety = DeviceSafetyMonitor.shared
         let descriptor = modelStatusDescriptor
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             // Tappable model name → Models tab (the unified hub owns
             // assistant-model selection now).
             Button {
                 AppBridge.shared.requestTab(.models)
                 HapticManager.impact(.light)
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: StudioSpacing.s) {
                     RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
                         .fill(descriptor.color.opacity(T.isDark ? 0.24 : 0.14))
                         .frame(width: 30, height: 30)
@@ -1416,14 +1416,14 @@ struct CodingAssistantView: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(descriptor.color)
                         }
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         Text(ODPresentation.modelName(assistant.activeDisplayName, compact: true))
                             .font(T.sans(12, .semibold))
                             .foregroundColor(T.ink)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .minimumScaleFactor(0.85)
-                        HStack(spacing: 6) {
+                        HStack(spacing: StudioSpacing.xs) {
                             Text(descriptor.title)
                                 .font(T.mono(9, .semibold))
                                 .tracking(0)
@@ -1436,8 +1436,8 @@ struct CodingAssistantView: View {
                                     .foregroundColor(descriptor.color)
                                     .lineLimit(1)
                                     .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
+                                    .padding(.horizontal, StudioSpacing.xs)
+                                    .padding(.vertical, StudioSpacing.xs)
                                     .background(
                                         RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
                                             .fill(descriptor.color.opacity(T.isDark ? 0.22 : 0.12))
@@ -1452,11 +1452,11 @@ struct CodingAssistantView: View {
                     .layoutPriority(1)
                     Spacer(minLength: 6)
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
+                        .font(.system(.caption2, weight: .semibold))
                         .foregroundColor(T.ink3)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                .padding(.horizontal, StudioSpacing.s)
+                .padding(.vertical, StudioSpacing.s)
                 // Fill only the space the row offers. Intrinsic fixed sizing
                 // let long imported filenames extend beyond the screen and
                 // push Retry/status controls off the trailing edge.
@@ -1490,13 +1490,13 @@ struct CodingAssistantView: View {
                     default:       return T.ink2
                     }
                 }()
-                HStack(spacing: 4) {
+                HStack(spacing: StudioSpacing.xs) {
                     Image(systemName: "thermometer.medium")
-                        .font(.system(size: 9))
+                        .font(.system(.caption2))
                     Text(label).font(T.mono(10, .semibold))
                 }
                 .foregroundColor(color)
-                .padding(.horizontal, 6).padding(.vertical, 3)
+                .padding(.horizontal, StudioSpacing.xs).padding(.vertical, StudioSpacing.xs)
                 .kGlass(cornerRadius: StudioRadius.spine,
                         tint: color.opacity(0.4),
                         fallbackFill: color.opacity(0.12),
@@ -1511,14 +1511,14 @@ struct CodingAssistantView: View {
             let configuredMaxTokens = assistant.effectiveGenerationSettings.maxTokens
             let effectiveMax = assistant.effectiveOutputTokenCap
             if effectiveMax < configuredMaxTokens {
-                HStack(spacing: 2) {
+                HStack(spacing: StudioSpacing.xs) {
                     Image(systemName: "arrow.down")
-                        .font(.system(size: 8, weight: .semibold))
+                        .font(.system(.caption2, weight: .semibold))
                     Text("\(effectiveMax) tok")
                         .font(T.mono(10, .semibold))
                 }
                 .foregroundColor(T.warn)
-                .padding(.horizontal, 5).padding(.vertical, 2)
+                .padding(.horizontal, StudioSpacing.xs).padding(.vertical, StudioSpacing.xs)
                 .background(T.warn.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: StudioRadius.panel))
                 .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(T.warn.opacity(0.3), lineWidth: 0.5))
@@ -1528,14 +1528,14 @@ struct CodingAssistantView: View {
                 Button {
                     continueTruncatedReply()
                 } label: {
-                    HStack(spacing: 2) {
+                    HStack(spacing: StudioSpacing.xs) {
                         Image(systemName: "text.append")
-                            .font(.system(size: 8, weight: .semibold))
+                            .font(.system(.caption2, weight: .semibold))
                         Text("cut off")
                             .font(T.mono(10, .semibold))
                     }
                     .foregroundColor(T.warn)
-                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .padding(.horizontal, StudioSpacing.xs).padding(.vertical, StudioSpacing.xs)
                     .background(T.warn.opacity(0.12))
                     .clipShape(RoundedRectangle(cornerRadius: StudioRadius.panel))
                     .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(T.warn.opacity(0.3), lineWidth: 0.5))
@@ -1550,14 +1550,14 @@ struct CodingAssistantView: View {
                 Button {
                     Task { await assistant.load() }
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: StudioSpacing.xs) {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10))
+                            .font(.system(.caption2))
                         Text("retry")
                             .font(T.mono(10, .semibold))
                     }
                     .foregroundColor(T.warn)
-                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .padding(.horizontal, StudioSpacing.s).padding(.vertical, StudioSpacing.xs)
                     .kGlass(cornerRadius: StudioRadius.spine,
                             tint: T.warn.opacity(0.3),
                             fallbackFill: T.warn.opacity(0.12),
@@ -1566,8 +1566,8 @@ struct CodingAssistantView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, StudioSpacing.m)
+        .padding(.vertical, StudioSpacing.s)
         .kClearGlass(in: Rectangle(), fallbackFill: T.bg)
         .overlay(alignment: .bottom) {
             Rectangle().fill(T.rule).frame(height: 0.5)
@@ -1584,14 +1584,14 @@ struct CodingAssistantView: View {
                 showSettings = true
                 HapticManager.impact(.light)
             } label: {
-                HStack(spacing: 3) {
+                HStack(spacing: StudioSpacing.xs) {
                     Image(systemName: "brain.head.profile")
-                        .font(.system(size: 9))
+                        .font(.system(.caption2))
                     Text("\(count)")
                         .font(T.mono(10, .semibold))
                 }
                 .foregroundColor(T.accent)
-                .padding(.horizontal, 5).padding(.vertical, 3)
+                .padding(.horizontal, StudioSpacing.xs).padding(.vertical, StudioSpacing.xs)
                 .kGlass(cornerRadius: StudioRadius.spine,
                         tint: T.accent.opacity(0.3),
                         fallbackFill: T.accentSoft,
@@ -1735,7 +1735,7 @@ struct CodingAssistantView: View {
         } label: {
             Group {
                 if let title = currentConversationTitle {
-                    VStack(spacing: 1) {
+                    VStack(spacing: StudioSpacing.xs) {
                         // The thread's proper name — editorial content, so it
                         // carries the serif like the model name on SYS and the
                         // voice names on VOX. The machine facts under it stay
@@ -1750,7 +1750,7 @@ struct CodingAssistantView: View {
                     }
                     .frame(maxWidth: 230)
                 } else {
-                    HStack(spacing: 6) {
+                    HStack(spacing: StudioSpacing.xs) {
                         RoundedRectangle(cornerRadius: StudioRadius.glyph, style: .continuous)
                             .fill(assistant.state == .ready ? S.accent : S.ink4)
                             .frame(width: 6, height: 6)
@@ -1760,7 +1760,7 @@ struct CodingAssistantView: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(.caption2, weight: .medium))
                             .foregroundStyle(S.ink3)
                     }
                     .frame(maxWidth: 230)
@@ -1841,15 +1841,15 @@ struct CodingAssistantView: View {
             HapticManager.impact(.light)
             probeBridge()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: StudioSpacing.xs) {
                 bridgePillIcon
                 Text(bridgePillLabel)
                     .font(T.mono(9, .semibold))
                     .foregroundColor(bridgePillColor)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, StudioSpacing.s)
+            .padding(.vertical, StudioSpacing.xs)
             .background(
                 RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(bridgePillColor.opacity(T.isDark ? 0.18 : 0.10))
             )
@@ -1875,7 +1875,7 @@ struct CodingAssistantView: View {
                 .foregroundColor(bridgePillColor)
         case .unreachable:
             Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(.caption2, weight: .semibold))
                 .foregroundColor(bridgePillColor)
         case .notPaired, .unknown:
             RoundedRectangle(cornerRadius: StudioRadius.glyph, style: .continuous)
@@ -2051,8 +2051,8 @@ struct CodingAssistantView: View {
                                             onQuickAction: assistant.canGenerateSelectedTarget
                                                 ? { sendQuickAction($0) } : nil
                                         )
-                                        .padding(.horizontal, 20)
-                                        .padding(.bottom, 2)
+                                        .padding(.horizontal, StudioSpacing.l)
+                                        .padding(.bottom, StudioSpacing.xs)
                                     }
                                 }
     }
@@ -2468,8 +2468,8 @@ struct CodingAssistantView: View {
                     sendOffline(text: text)
                 }
             )
-            .padding(.horizontal, 20)
-            .padding(.vertical, 6)
+            .padding(.horizontal, StudioSpacing.l)
+            .padding(.vertical, StudioSpacing.xs)
         }
         if let req = pendingToolWeb {
             StudioWebPermissionCard(
@@ -2488,8 +2488,8 @@ struct CodingAssistantView: View {
                     declineToolWebAndFollowUp(depth: req.depth)
                 }
             )
-            .padding(.horizontal, 20)
-            .padding(.vertical, 6)
+            .padding(.horizontal, StudioSpacing.l)
+            .padding(.vertical, StudioSpacing.xs)
         }
         if let req = pendingToolFile {
             AssistantFileApprovalCard(
@@ -4882,7 +4882,7 @@ private struct UnsafeModelLoadConfirmationSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xxl) {
                     Label("Experimental load", systemImage: "exclamationmark.triangle.fill")
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(T.bad)
@@ -4892,7 +4892,7 @@ private struct UnsafeModelLoadConfirmationSheet: View {
                         .foregroundStyle(T.ink)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.m) {
                         riskRow(
                             symbol: "xmark.app.fill",
                             text: "iOS may terminate Token AI while the model loads or generates."
@@ -4923,16 +4923,16 @@ private struct UnsafeModelLoadConfirmationSheet: View {
                             .font(.headline)
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
+                            .padding(.vertical, StudioSpacing.m)
                             .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous)
                                     .fill(hasAcknowledgedRisk ? T.bad : T.ink3)
                             )
                     }
                     .buttonStyle(.plain)
                     .disabled(!hasAcknowledgedRisk)
                 }
-                .padding(22)
+                .padding(StudioSpacing.xxl)
             }
             .background(T.bg)
             .navigationTitle("Use at your own risk")
@@ -4986,9 +4986,9 @@ struct ConversationPickerView: View {
                 if store.conversations.isEmpty {
                     emptyState
                 } else if filtered.isEmpty {
-                    VStack(spacing: 8) {
+                    VStack(spacing: StudioSpacing.s) {
                         Image(systemName: "magnifyingglass")
-                            .font(.system(size: 28))
+                            .font(.system(.title))
                             .foregroundColor(T.ink3)
                         KMono(text: "no matches", size: 12, color: T.ink2)
                     }
@@ -5071,18 +5071,18 @@ struct ConversationPickerView: View {
         Button {
             onSelect(conv)
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(conv.title)
                     .font(.body)
                     .foregroundColor(T.ink)
-                HStack(spacing: 8) {
+                HStack(spacing: StudioSpacing.s) {
                     KMono(text: conv.updatedAt.relativeShort, size: 10, color: T.ink3)
                     KMono(text: "·", size: 10, color: T.ink4)
                     KMono(text: "\(conv.messages.filter { $0.role != "system" }.count) msgs",
                            size: 10, color: T.ink3)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, StudioSpacing.xs)
         }
         .listRowBackground(T.surface)
     }
@@ -5225,7 +5225,7 @@ struct MessageBubble: View, Equatable {
     // agent identity sits above the answer; exceptional state keeps its meta line.
     private var assistantBubble: some View {
         let S = T.studio
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: StudioSpacing.s) {
             ODAgentLabel()
             // The answering side gets the same speaker rule as the asking
             // side, named for whatever actually produced the text. Symmetry is
@@ -5239,7 +5239,7 @@ struct MessageBubble: View, Equatable {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: StudioSpacing.s) {
                 // .equatable() wires AssistantMarkdownView's `==` into
                 // SwiftUI diffing so parseBlocks only re-runs when this
                 // bubble's own content / streaming state changes.
@@ -5262,9 +5262,9 @@ struct MessageBubble: View, Equatable {
             // Quiet mono line only when the state is not obvious from the
             // prose or the action row's footnote.
             if assistantStateFootnote != nil {
-                HStack(spacing: 6) {
+                HStack(spacing: StudioSpacing.xs) {
                     Image(systemName: assistantMetaIcon)
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(.caption2, weight: .semibold))
                     Text(assistantStateFootnote!)
                         .font(S.mono(11))
                         .tracking(0.4)
@@ -5274,8 +5274,8 @@ struct MessageBubble: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 4)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.vertical, StudioSpacing.xs)
     }
 
     /// Mono state line shown under prose only when it carries information
@@ -5340,15 +5340,15 @@ struct MessageBubble: View, Equatable {
                     onAnalyzeImage?(data)
                     HapticManager.impact(.medium)
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: StudioSpacing.xs) {
                         Image(systemName: "eye.fill")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(.caption2, weight: .bold))
                         Text("Analyze")
                             .font(T.mono(9, .bold))
                     }
                     .foregroundColor(T.ink)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, StudioSpacing.s)
+                    .padding(.vertical, StudioSpacing.xs)
                     .background(
                         RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
                             .fill(T.surface2.opacity(0.9))
@@ -5359,7 +5359,7 @@ struct MessageBubble: View, Equatable {
                     )
                 }
                 .buttonStyle(StudioPressStyle())
-                .padding(8)
+                .padding(StudioSpacing.s)
             }
         }
     }

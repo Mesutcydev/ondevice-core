@@ -22,7 +22,7 @@ struct ChatThreadEmptyState: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: StudioSpacing.l) {
             if isFiltering {
                 ContentUnavailableView.search
             } else {
@@ -30,7 +30,7 @@ struct ChatThreadEmptyState: View {
                 Text("New chat").font(.title2.weight(.medium)).foregroundStyle(ODPalette.text)
                 Text(emptyHelper).font(.body).foregroundStyle(.secondary)
                 if let loadFailure {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.m) {
                         Text(loadFailure).font(.body).foregroundStyle(.secondary)
                         if failureCanRetry { Button("Try again", action: onRetry).buttonStyle(.glass) }
                         Button("Choose a model", action: onSwitchModel).buttonStyle(.glass)
@@ -56,7 +56,7 @@ struct ChatReplyFailureNotice: View {
     let onRetry: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             Text("Couldn't finish the reply").font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("chat.reply.failure")
             Text(detail).font(.footnote).foregroundStyle(.secondary)

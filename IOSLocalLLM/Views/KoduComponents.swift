@@ -94,7 +94,7 @@ struct KStatusBadge: View {
 
     var body: some View {
         let shown = KLocalizedLabel.text(label, locale: locale)
-        HStack(spacing: 4) {
+        HStack(spacing: StudioSpacing.xs) {
             Text(glyph.rawValue)
             Text(verbatim: shown)
         }
@@ -220,7 +220,7 @@ struct KSection<Content: View>: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: StudioRadius.panel,
                                         style: .continuous))
-            .padding(.horizontal, 16)
+            .padding(.horizontal, StudioSpacing.l)
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
@@ -231,7 +231,7 @@ struct KSection<Content: View>: View {
                 .tracking(1.1)
                 .foregroundColor(T.ink3)
                 .textCase(nil)
-                .padding(.horizontal, 18)
+                .padding(.horizontal, StudioSpacing.l)
         }
     }
 }
@@ -296,12 +296,12 @@ struct KRow<Trailing: View>: View {
         VStack(spacing: 0) {
             Group {
                 if stack {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.s) {
                         Text(verbatim: shown).font(T.sans(15)).foregroundColor(T.ink)
                         trailing()
                     }
                 } else {
-                    HStack(spacing: 12) {
+                    HStack(spacing: StudioSpacing.m) {
                         Text(verbatim: shown).font(T.sans(15)).foregroundColor(T.ink)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 8)
@@ -309,7 +309,7 @@ struct KRow<Trailing: View>: View {
                     }
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, StudioSpacing.xs)
             .frame(minHeight: ODLayout.settingsRowMinimumHeight)
             .padding(.horizontal, ODLayout.settingsPageInset)
 
@@ -329,10 +329,10 @@ struct KSpecTable: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 if dynamicType.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         Text(row.0).foregroundStyle(.secondary)
                         Text(row.1).textSelection(.enabled)
                     }
@@ -342,7 +342,7 @@ struct KSpecTable: View {
             }
         }
         .font(.body)
-        .padding(.vertical, 8)
+        .padding(.vertical, StudioSpacing.s)
     }
 }
 
@@ -367,8 +367,8 @@ struct KTag: View {
         Text(verbatim: KLocalizedLabel.text(text, locale: locale))
             .font(T.mono(size))
             .foregroundColor(T.ink2)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
+            .padding(.horizontal, StudioSpacing.s)
+            .padding(.vertical, StudioSpacing.xs)
             .overlay(
                 RoundedRectangle(cornerRadius: StudioRadius.spine, style: .continuous)
                     .stroke(T.rule, lineWidth: 1)
@@ -462,8 +462,8 @@ struct KActivePill: View {
             .font(T.mono(9, .semibold))
             .tracking(0.4)
             .foregroundColor(T.accent)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .padding(.horizontal, StudioSpacing.xs)
+            .padding(.vertical, StudioSpacing.xs)
             .background(
                 T.accentSofter,
                 in: RoundedRectangle(cornerRadius: StudioRadius.spine, style: .continuous)
@@ -510,15 +510,15 @@ struct KCompatChip: View {
             showDetail = true
             HapticManager.impact(.light)
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: level.glyph).font(.system(size: 9, weight: .bold))
+            HStack(spacing: StudioSpacing.xs) {
+                Image(systemName: level.glyph).font(.system(.caption2, weight: .bold))
                 Text(text).font(T.mono(10, .medium))
                 if detail != nil {
-                    Image(systemName: "info.circle").font(.system(size: 8, weight: .semibold)).opacity(0.65)
+                    Image(systemName: "info.circle").font(.system(.caption2, weight: .semibold)).opacity(0.65)
                 }
             }
             .foregroundColor(color)
-            .padding(.horizontal, 7).padding(.vertical, 2.5)
+            .padding(.horizontal, StudioSpacing.s).padding(.vertical, StudioSpacing.xs)
             .kClearGlass(in: RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous), tint: color.opacity(T.isDark ? 0.16 : 0.10))
         }
         .buttonStyle(.plain)
@@ -562,12 +562,12 @@ struct KDisclosureRows<Content: View>: View {
                 withAnimation(.easeInOut(duration: 0.3)) { open.toggle() }
                 HapticManager.impact(.light)
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: StudioSpacing.s) {
                     Text(count.map { "\(title) (\($0))" } ?? title)
                         .font(T.sans(13, .medium)).foregroundColor(T.ink2)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(.caption2, weight: .semibold))
                         .foregroundColor(T.ink4)
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }

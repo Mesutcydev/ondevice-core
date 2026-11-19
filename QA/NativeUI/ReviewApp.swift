@@ -239,6 +239,8 @@ final class ReviewFixture: ObservableObject {
         store.capabilities.canOpenCodeWorkspace = screen == "coding"
         store.capabilities.canPinConversations = true
         store.capabilities.canOpenAPIServer = true
+        // The production host turns this on once its routes are installed.
+        store.capabilities.canManageStorage = true
         ODBridge.shared.store = store
         store.voiceAvailabilityMessage = nil
         if screen == "home" {

@@ -122,22 +122,22 @@ struct VoiceModelPickerView: View {
     // MARK: - Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KCaption(text: "VOICE")
             KPageTitle(title: "Voice engines", size: 28)
             Text("Pick the voice that reads replies aloud, and models for hold-to-talk dictation.")
                 .font(T.sans(13))
                 .foregroundColor(T.ink2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
+                .padding(.top, StudioSpacing.xs)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.xs)
     }
 
     private var catalogSearch: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: StudioSpacing.s) {
             Image(systemName: "magnifyingglass").foregroundColor(T.ink3)
             TextField("Search voice models", text: $query)
                 .textInputAutocapitalization(.never)
@@ -147,9 +147,9 @@ struct VoiceModelPickerView: View {
                     .buttonStyle(.plain)
             }
         }
-        .padding(12)
+        .padding(StudioSpacing.m)
         .kGlass(cornerRadius: StudioRadius.tile, fallbackFill: T.surface)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, StudioSpacing.l)
     }
 
     private var visibleCatalogEntries: [VoiceCatalogEntry] {
@@ -165,11 +165,11 @@ struct VoiceModelPickerView: View {
     private var catalogSections: some View {
         switch catalog.loadState {
         case .idle, .loading:
-            ProgressView("Loading voice catalog…").padding(30)
+            ProgressView("Loading voice catalog…").padding(StudioSpacing.section)
                 .listRowBackground(Color.clear)
         case .loaded, .failed:
             if catalog.loadState == .failed, let error = catalog.loadError {
-                VStack(spacing: 8) {
+                VStack(spacing: StudioSpacing.s) {
                     Text(error).font(T.sans(11)).foregroundColor(T.bad)
                     Button("Retry") { catalog.load() }
                 }
@@ -213,8 +213,8 @@ struct VoiceModelPickerView: View {
                 )) {
                     ForEach(entries) { entry in
                         Button { selectedCatalogEntry = entry } label: {
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: StudioSpacing.s) {
+                                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                                     Text(entry.name).font(T.sans(14, .medium)).foregroundColor(T.ink)
                                     Text(entry.statusLabel).font(T.sans(11)).foregroundColor(T.ink3)
                                 }
@@ -242,10 +242,10 @@ struct VoiceModelPickerView: View {
         let model = entry.legacyDownloadID.flatMap(downloadModel)
         let inUse = isInUse(entry, model: model)
         let note = badge(entry, model: model, inUse: inUse)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 8) {
+        return VStack(alignment: .leading, spacing: StudioSpacing.m) {
+            HStack(alignment: .top, spacing: StudioSpacing.s) {
                 Button { cardTapped(entry, model: model, inUse: inUse) } label: {
-                    HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .top, spacing: StudioSpacing.m) {
                         ZStack {
                             RoundedRectangle(cornerRadius: StudioRadius.glyph, style: .continuous)
                                 .fill(inUse ? T.accent : T.accentSoft)
@@ -254,8 +254,8 @@ struct VoiceModelPickerView: View {
                                 .foregroundColor(inUse ? T.bg : T.accent)
                         }
                         .frame(width: 44, height: 44)
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .center, spacing: 6) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                            HStack(alignment: .center, spacing: StudioSpacing.xs) {
                                 Text(entry.name)
                                     .font(T.sans(17, .semibold))
                                     .foregroundColor(T.ink)
@@ -292,7 +292,7 @@ struct VoiceModelPickerView: View {
             }
             cardFooter(entry, model: model)
         }
-        .padding(16)
+        .padding(StudioSpacing.l)
         .frame(maxWidth: .infinity, alignment: .leading)
         .kGlass(cornerRadius: StudioRadius.panel, fallbackFill: T.surface)
         .overlay(
@@ -309,7 +309,7 @@ struct VoiceModelPickerView: View {
         if entry.isDownloadEnabled, let model {
             switch model.state {
             case .downloading, .enumerating:
-                HStack(spacing: 10) {
+                HStack(spacing: StudioSpacing.s) {
                     ProgressView(value: model.progress).tint(T.accent)
                     Text("\(Int((model.progress * 100).rounded()))%")
                         .font(T.mono(11, .semibold))
@@ -512,7 +512,7 @@ struct VoiceModelPickerView: View {
     // MARK: - Hint
 
     private var hintCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             Text("tip")
                 .font(T.mono(9, .semibold))
                 .tracking(0.5)
@@ -522,11 +522,11 @@ struct VoiceModelPickerView: View {
                 .foregroundColor(T.ink2)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(12)
+        .padding(StudioSpacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .kGlass(cornerRadius: StudioRadius.tile, fallbackFill: T.surface)
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.m)
     }
 
 }
@@ -540,8 +540,8 @@ struct VoiceCatalogDetailView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: StudioSpacing.l) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         KCaption(text: entry.task == .textToSpeech ? "TEXT TO SPEECH" : "SPEECH RECOGNITION")
                         // The model's proper name gets the serif display face
                         // like every other named thing in the product.
@@ -549,7 +549,7 @@ struct VoiceCatalogDetailView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Text(entry.summary).font(T.sans(15)).foregroundColor(T.ink2)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 2)
+                            .padding(.top, StudioSpacing.xs)
                     }
                     VStack(spacing: 0) {
                         detailRow("Task", entry.task == .textToSpeech ? "Text to speech" : "Speech recognition")
@@ -564,7 +564,7 @@ struct VoiceCatalogDetailView: View {
                             Label("Open Project", systemImage: "arrow.up.right.square")
                                 .font(T.sans(13, .semibold))
                                 .foregroundStyle(T.studio.ink)
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, StudioSpacing.m)
                                 .frame(minHeight: 44)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: StudioRadius.action, style: .continuous)
@@ -574,7 +574,7 @@ struct VoiceCatalogDetailView: View {
                         .buttonStyle(StudioPressStyle())
                     }
                 }
-                .padding(20)
+                .padding(StudioSpacing.l)
             }
             .background(StudioPageBackground())
             .navigationTitle("")
@@ -589,7 +589,7 @@ struct VoiceCatalogDetailView: View {
             Spacer()
             Text(value).font(T.sans(13, .medium)).foregroundColor(T.ink).multilineTextAlignment(.trailing)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, StudioSpacing.m)
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
     }

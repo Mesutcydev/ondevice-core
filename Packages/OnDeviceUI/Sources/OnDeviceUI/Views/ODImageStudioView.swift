@@ -157,7 +157,7 @@ struct ODImageStudioView: View {
         switch store.imagePhase {
         case .generating(let step):
             HStack(spacing: ODLayout.elementGap) {
-                ODBrandMark(height: 9, motion: .live)
+                ODBrandMark(height: ODLayout.liveMarkHeight, motion: .live)
                 Text(odKey: step.isEmpty ? "Generating…" : step)
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -184,11 +184,11 @@ struct ODImageStudioView: View {
                         Text("No image models installed", bundle: .module).font(.headline)
                         Text("Add an image model from your catalog to use it here.", bundle: .module)
                             .font(.subheadline).foregroundStyle(.secondary)
-                        Button(ODLocalizedString("Browse image models"), systemImage: "cube") { store.send(.openImageModelPicker) }
+                        Button(ODLocalizedString("Browse image models"), systemImage: "cube") { modelPickerPresented = false; store.send(.openImageModelPicker) }
                             .disabled(!store.canPerformActions)
                     }
                 } else {
-                    Section(ODLocalizedString("Installed")) {
+                    Section(ODLocalizedString("On device")) {
                         ForEach(store.imageModels) { model in
                             Button {
                                 store.selectedImageModelID = model.id
@@ -351,7 +351,7 @@ public struct ODImagePromptSuggestions: View {
                             Text(odKey: labels[index])
                                 .font(.subheadline)
                                 .padding(.horizontal, ODLayout.labelGap)
-                                .frame(minHeight: 36)
+                                .frame(minHeight: ODLayout.minimumHit)
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)

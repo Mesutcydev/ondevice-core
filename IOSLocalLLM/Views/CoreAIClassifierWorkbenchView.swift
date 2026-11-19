@@ -385,7 +385,7 @@ private struct ClassifierResultSection: View {
             }
             if let elapsed { LabeledContent("Run time") { Text("\(elapsed, format: .number.precision(.fractionLength(2))) s") } }
             ForEach(Array(zip(answer.optionIDs, answer.probabilities)).sorted { $0.1 > $1.1 }.prefix(isImage ? 10 : 20), id: \.0) { id, probability in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     HStack { Text(id); Spacer(); Text(probability, format: .percent.precision(.fractionLength(1))).monospacedDigit() }
                     ProgressView(value: probability).tint(.primary)
                 }

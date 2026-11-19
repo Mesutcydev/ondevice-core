@@ -187,13 +187,13 @@ struct VisualModelPickerView: View {
     }
 
     private func exploreRow(symbol: String, title: String, subtitle: String) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: StudioSpacing.m) {
             Image(systemName: symbol)
                 .font(.body.weight(.medium))
                 .foregroundStyle(T.accent)
                 .frame(width: 28)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(title).font(.body.weight(.medium)).foregroundStyle(T.ink)
                 Text(subtitle).font(.footnote).foregroundStyle(T.ink3)
             }
@@ -203,23 +203,23 @@ struct VisualModelPickerView: View {
                 .foregroundStyle(T.ink3)
                 .accessibilityHidden(true)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, StudioSpacing.xs)
         .contentShape(Rectangle())
     }
 
     // MARK: - Sections
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KCaption(text: loc.t("CAMERA"))
             KPageTitle(title: loc.t("vision model"), size: 28)
             KMono(text: loc.t("tap a row to switch instantly"),
                   size: 11, color: T.ink3)
-                .padding(.top, 2)
+                .padding(.top, StudioSpacing.xs)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.xs)
     }
 
     private var defaultRow: some View {
@@ -227,11 +227,11 @@ struct VisualModelPickerView: View {
             Button {
                 Task { await applySelectionAndDismiss(LocalModelRegistry.defaultVisionSelectionID) }
             } label: {
-                HStack(alignment: .top, spacing: 10) {
-                    radio(selected: LocalModelRegistry.isDefaultVisionSelection(selectedID)).padding(.top, 2)
+                HStack(alignment: .top, spacing: StudioSpacing.s) {
+                    radio(selected: LocalModelRegistry.isDefaultVisionSelection(selectedID)).padding(.top, StudioSpacing.xs)
                     KVendorThumb(vendor: .apple, size: .row)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                        HStack(spacing: StudioSpacing.xs) {
                             Text(loc.t("FastVLM (built-in)"))
                                 .font(T.mono(13, .semibold))
                                 .foregroundColor(T.ink)
@@ -258,8 +258,8 @@ struct VisualModelPickerView: View {
                     }
                     Spacer()
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.horizontal, StudioSpacing.m)
+                .padding(.vertical, StudioSpacing.m)
             }
             .buttonStyle(.plain)
             .disabled(isApplyingSelection)
@@ -278,7 +278,7 @@ struct VisualModelPickerView: View {
         verdict: MemoryAdvisor.Verdict?,
         tokensPerSecond: Double?
     ) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: StudioSpacing.xs) {
             formatPill(text: formatLabel)
             KCapabilityPill(capability: .vision, size: .compact)
             if ramBytes > 0, let verdict {
@@ -296,16 +296,16 @@ struct VisualModelPickerView: View {
     @ViewBuilder
     private func perfPill(tokensPerSecond: Double) -> some View {
         let label = String(format: "%.0f tok/s", tokensPerSecond)
-        HStack(spacing: 4) {
+        HStack(spacing: StudioSpacing.xs) {
             Image(systemName: "bolt.fill")
-                .font(.system(size: 8, weight: .bold))
+                .font(.system(.caption2, weight: .bold))
             Text(label)
                 .font(T.mono(8, .semibold))
                 .tracking(0.4)
         }
         .foregroundColor(T.accent)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2.5)
+        .padding(.horizontal, StudioSpacing.xs)
+        .padding(.vertical, StudioSpacing.xs)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.accent.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(T.accent.opacity(0.32), lineWidth: 0.5))
         .fixedSize(horizontal: true, vertical: false)
@@ -320,8 +320,8 @@ struct VisualModelPickerView: View {
             .font(T.mono(8, .semibold))
             .tracking(0.6)
             .foregroundColor(T.ink2)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
+            .padding(.horizontal, StudioSpacing.xs)
+            .padding(.vertical, StudioSpacing.xs)
             .background(
                 RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.ink2.opacity(0.10))
             )
@@ -342,15 +342,15 @@ struct VisualModelPickerView: View {
             case .wontFit:         return T.bad
             }
         }()
-        HStack(spacing: 4) {
+        HStack(spacing: StudioSpacing.xs) {
             Rectangle().fill(color).frame(width: 6, height: 6)
             Text("~\(bytes.formattedBytes) RAM")
                 .font(T.mono(8, .semibold))
                 .tracking(0.4)
                 .foregroundColor(T.ink2)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2.5)
+        .padding(.horizontal, StudioSpacing.xs)
+        .padding(.vertical, StudioSpacing.xs)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(color.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(color.opacity(0.32), lineWidth: 0.5))
         .fixedSize(horizontal: true, vertical: false)
@@ -371,8 +371,8 @@ struct VisualModelPickerView: View {
             .font(T.mono(9, .semibold))
             .tracking(0.3)
             .foregroundColor(warning ? T.bad : T.ink2)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .padding(.horizontal, StudioSpacing.xs)
+            .padding(.vertical, StudioSpacing.xs)
             .background(
                 RoundedRectangle(cornerRadius: StudioRadius.panel)
                     .fill((warning ? T.bad : T.ink2).opacity(0.10))
@@ -387,7 +387,7 @@ struct VisualModelPickerView: View {
     /// (e.g. deleted from Models tab). Explains why the picker appears parked
     /// on FastVLM and offers a one-tap clear.
     private var staleSelectionCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             Text(loc.t("previous selection unavailable"))
                 .font(T.mono(9, .semibold))
                 .tracking(0.5)
@@ -400,12 +400,12 @@ struct VisualModelPickerView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .padding(12)
+        .padding(StudioSpacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.bad.opacity(0.08)))
         .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(T.bad.opacity(0.4), lineWidth: 1))
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.s)
     }
 
     private var downloadedSection: some View {
@@ -420,7 +420,7 @@ struct VisualModelPickerView: View {
     private var unavailableLensSection: some View {
         Section("Stored, unavailable in Lens") {
             ForEach(unavailableLensModels, id: \.id) { model in
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text(model.displayName)
                         .font(.body.weight(.medium))
                         .foregroundStyle(T.ink)
@@ -436,7 +436,7 @@ struct VisualModelPickerView: View {
                             .foregroundStyle(T.ink3)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, StudioSpacing.xs)
                 .accessibilityElement(children: .combine)
             }
         }
@@ -481,16 +481,16 @@ struct VisualModelPickerView: View {
             m.start()
             HapticManager.impact(.medium)
         } label: {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: StudioSpacing.s) {
                 // Download glyph in the radio's slot — nothing to select until
                 // the files are on disk.
                 Image(systemName: downloading ? "arrow.down.circle.fill" : "arrow.down.circle")
                     .font(.system(size: 16))
                     .foregroundColor(T.accent)
                     .frame(width: 16, height: 16)
-                    .padding(.top, 2)
+                    .padding(.top, StudioSpacing.xs)
                 KVendorThumb(vendor: vendor, size: .row)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     KModelName(m.displayName,
                                font: T.mono(13, .semibold),
                                color: T.ink)
@@ -504,7 +504,7 @@ struct VisualModelPickerView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if downloading {
-                        HStack(spacing: 6) {
+                        HStack(spacing: StudioSpacing.xs) {
                             ProgressView().tint(T.accent).scaleEffect(0.6)
                             KMono(text: m.state == .enumerating
                                     ? loc.t("preparing…")
@@ -518,8 +518,8 @@ struct VisualModelPickerView: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, StudioSpacing.m)
+            .padding(.vertical, StudioSpacing.m)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -536,11 +536,11 @@ struct VisualModelPickerView: View {
         Button {
             Task { await applySelectionAndDismiss(m.sourceRepoID) }
         } label: {
-            HStack(alignment: .top, spacing: 10) {
-                radio(selected: isSelected).padding(.top, 2)
+            HStack(alignment: .top, spacing: StudioSpacing.s) {
+                radio(selected: isSelected).padding(.top, StudioSpacing.xs)
                 KVendorThumb(vendor: vendor, size: .row)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                    HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.xs) {
                         // KModelName: soft-break + scale + 2-line wrap.
                         // VLM names tend to be the longest in the catalog
                         // (e.g. "ggml-org/SmolVLM2-500M-Video-Instruct-GGUF")
@@ -574,8 +574,8 @@ struct VisualModelPickerView: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, StudioSpacing.m)
+            .padding(.vertical, StudioSpacing.m)
         }
         .buttonStyle(.plain)
         .disabled(isApplyingSelection)
@@ -599,24 +599,24 @@ struct VisualModelPickerView: View {
     private var statusCard: some View {
         switch vision.state {
         case .loading(let msg):
-            HStack(spacing: 8) {
+            HStack(spacing: StudioSpacing.s) {
                 ProgressView().tint(T.accent).scaleEffect(0.7)
                 Text(msg).font(T.mono(11)).foregroundColor(T.ink2)
             }
-            .padding(10)
+            .padding(StudioSpacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.accentSoft))
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.horizontal, StudioSpacing.l)
+            .padding(.top, StudioSpacing.s)
         case .failed(let msg):
             Text(msg)
                 .font(T.mono(11))
                 .foregroundColor(T.bad)
-                .padding(10)
+                .padding(StudioSpacing.s)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.bad.opacity(0.10)))
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.horizontal, StudioSpacing.l)
+                .padding(.top, StudioSpacing.s)
         default:
             EmptyView()
         }

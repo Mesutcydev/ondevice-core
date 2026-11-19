@@ -18,6 +18,8 @@ public enum ODPalette {
     public static let graphite = Color("ODGraphite", bundle: .module)
     public static let ivory = Color("ODIvory", bundle: .module)
     public static let red = Color("ODRed", bundle: .module)
+    /// The app icon's ink, for vendor marks that sit inside the Token identity.
+    public static let iconInk = Color(red: 0.043, green: 0.047, blue: 0.063)
 }
 
 /// App-owned content metrics. Native navigation, tabs and glass control geometry
@@ -94,6 +96,26 @@ public enum ODLayout {
     public static let pinnedWorkspaceMinimumWidth = 110 * unit
     public static let readableMaximumWidth = 130 * unit
     public static let attachmentNameMaximumWidth = 40 * unit
+
+    // The closed scales. Spacing: unit, elementGap, labelGap, pageInset,
+    // groupGap, largeGap (4, 8, 12, 16, 24, 32). Text rails: content starts at
+    // pageInset on the page, or cardInset inside anything that draws a surface
+    // (card, selected row), i.e. 16 + 12 = 28 from the screen edge.
+    /// Padding inside cards and highlighted rows.
+    public static let cardInset = 3 * unit
+    /// Corner radii: one scale. A shape nested in a card uses
+    /// cornerCard − cardInset = cornerSmall, so the curves stay concentric.
+    public static let cornerSmall = 2 * unit
+    public static let cornerMedium = 3 * unit
+    public static let cornerLarge = 4 * unit
+    public static let cornerCard = 5 * unit
+    public static let cornerPanel = 6 * unit
+    /// Two-line list rows (title and subtitle) at the default text size.
+    public static let listRowMinimumHeight = 17 * unit
+    /// Workspace tiles in the drawer grid.
+    public static let tileMinimumHeight = 16 * unit
+    /// The animated brand mark shown while a reply is being written.
+    public static let liveMarkHeight: CGFloat = 10
 
     // Existing names remain compatible with the other app surfaces.
     public static let gutter = pageInset

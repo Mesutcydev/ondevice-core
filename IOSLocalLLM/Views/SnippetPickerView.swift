@@ -39,16 +39,16 @@ struct SnippetPickerView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KCaption(text: "COMPOSER")
             KPageTitle(title: "snippets", size: 28)
             KMono(text: "tap to insert · long-press to edit",
                    size: 11, color: T.ink3)
-                .padding(.top, 2)
+                .padding(.top, StudioSpacing.xs)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.xs)
     }
 
     @ViewBuilder
@@ -79,11 +79,11 @@ struct SnippetPickerView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: StudioSpacing.m) {
             Image(systemName: "doc.text")
                 .font(.system(size: 36))
                 .foregroundColor(T.ink3)
-            VStack(spacing: 4) {
+            VStack(spacing: StudioSpacing.xs) {
                 Text("no snippets yet")
                     .font(T.mono(13, .semibold))
                     .foregroundColor(T.ink2)
@@ -91,7 +91,7 @@ struct SnippetPickerView: View {
                     .font(T.sans(11))
                     .foregroundColor(T.ink3)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, StudioSpacing.xxl)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button {
@@ -99,16 +99,16 @@ struct SnippetPickerView: View {
                 showEditor = true
                 HapticManager.impact(.light)
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "plus").font(.system(size: 11))
+                HStack(spacing: StudioSpacing.xs) {
+                    Image(systemName: "plus").font(.system(.caption2))
                     Text("create your first").font(T.mono(11, .semibold))
                 }
                 .foregroundColor(T.bg)
-                .padding(.horizontal, 14).padding(.vertical, 7)
+                .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.s)
                 .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.ink))
             }
             .buttonStyle(.plain)
-            .padding(.top, 4)
+            .padding(.top, StudioSpacing.xs)
         }
         .padding(.vertical, 40)
         .frame(maxWidth: .infinity)
@@ -122,7 +122,7 @@ struct SnippetPickerView: View {
             HapticManager.impact(.light)
             dismiss()
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(snippet.title)
                     .font(T.mono(13, .semibold))
                     .foregroundColor(T.ink)
@@ -131,8 +131,8 @@ struct SnippetPickerView: View {
                     .lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, StudioSpacing.m)
+            .padding(.vertical, StudioSpacing.m)
         }
         .buttonStyle(.plain)
     }
@@ -142,22 +142,22 @@ struct SnippetPickerView: View {
             editing = nil
             showEditor = true
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                 Text("new snippet")
                     .font(T.mono(12, .semibold))
                     .tracking(0.3)
             }
             .foregroundColor(T.bg)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, StudioSpacing.l)
             .frame(minHeight: 44)
             .frame(maxWidth: .infinity)
             .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.ink))
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 16)
-        .padding(.top, 18)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.l)
     }
 }
 
@@ -182,10 +182,10 @@ struct SnippetEditorView: View {
                         TextField("snippet title", text: $title)
                             .font(T.sans(14))
                             .foregroundColor(T.ink)
-                            .padding(12)
+                            .padding(StudioSpacing.m)
                     }
                     KSection(title: "body") {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                             TextEditor(text: $bodyText)
                                 .font(T.mono(12))
                                 .foregroundColor(T.ink)
@@ -195,10 +195,10 @@ struct SnippetEditorView: View {
                                    size: 10, color: T.ink3)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(10)
+                        .padding(StudioSpacing.s)
                     }
                 }
-                .padding(.bottom, 24)
+                .padding(.bottom, StudioSpacing.xxl)
             }
             .background(StudioPageBackground())
             .navigationTitle(isNew ? "new snippet" : "edit snippet")

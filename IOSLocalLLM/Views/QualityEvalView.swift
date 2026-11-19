@@ -45,17 +45,17 @@ struct QualityEvalView: View {
     // MARK: - Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KCaption(text: "QUALITY")
             KPageTitle(title: "quality eval", size: 28)
             KMono(text: "auto-graded instruction-following · json · math · format · code",
                   size: 11, color: T.ink3)
-                .padding(.top, 2)
+                .padding(.top, StudioSpacing.xs)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.xs)
     }
 
     // MARK: - Device card
@@ -67,7 +67,7 @@ struct QualityEvalView: View {
                 ("model id",     assistant.activeModel.id),
                 ("tasks",        "\(ModelQualityEval.tasks.count) graded checks"),
             ], keyWidth: 100)
-            .padding(14)
+            .padding(StudioSpacing.m)
         }
     }
 
@@ -75,7 +75,7 @@ struct QualityEvalView: View {
 
     private var runCard: some View {
         KSection(title: "run") {
-            VStack(spacing: 12) {
+            VStack(spacing: StudioSpacing.m) {
                 switch eval.phase {
                 case .idle, .finished, .failed:
                     runButton
@@ -91,7 +91,7 @@ struct QualityEvalView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .lineLimit(4)
                             .truncationMode(.head)
-                            .padding(8)
+                            .padding(StudioSpacing.s)
                             .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.surface2))
                     }
                 }
@@ -100,11 +100,11 @@ struct QualityEvalView: View {
                         .font(T.mono(11))
                         .foregroundColor(T.bad)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
+                        .padding(StudioSpacing.s)
                         .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.bad.opacity(0.10)))
                 }
             }
-            .padding(14)
+            .padding(StudioSpacing.m)
         }
     }
 
@@ -113,12 +113,12 @@ struct QualityEvalView: View {
             Task { await eval.run() }
             HapticManager.impact(.medium)
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "checklist").font(.system(size: 11))
+            HStack(spacing: StudioSpacing.xs) {
+                Image(systemName: "checklist").font(.system(.caption2))
                 Text("run quality eval").font(T.mono(12, .semibold))
             }
             .foregroundColor(T.bg)
-            .padding(.horizontal, 14).padding(.vertical, 8)
+            .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.s)
             .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.ink))
         }
         .buttonStyle(.plain)
@@ -138,9 +138,9 @@ struct QualityEvalView: View {
 
     @ViewBuilder
     private func progressRow(title: String, subtitle: String) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             ProgressView().tint(T.accent).scaleEffect(0.8)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(title).font(T.mono(12, .semibold)).foregroundColor(T.ink)
                 KMono(text: subtitle, size: 10, color: T.ink3)
             }
@@ -153,22 +153,22 @@ struct QualityEvalView: View {
     @ViewBuilder
     private func resultsCard(_ result: ModelQualityEval.EvalResult) -> some View {
         KSection(title: "result · current run") {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: StudioSpacing.s) {
                 scoreHeadline(result)
                 Rectangle().fill(T.rule).frame(height: 1)
                 ForEach(result.tasks) { taskRow($0) }
             }
-            .padding(14)
+            .padding(StudioSpacing.m)
         }
     }
 
     @ViewBuilder
     private func scoreHeadline(_ result: ModelQualityEval.EvalResult) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.s) {
             Text(String(format: "%.0f%%", result.score * 100))
                 .font(T.mono(30, .bold))
                 .foregroundColor(scoreColor(result.score))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text("quality score")
                     .font(T.mono(11, .semibold))
                     .foregroundColor(T.ink)
@@ -181,10 +181,10 @@ struct QualityEvalView: View {
 
     @ViewBuilder
     private func taskRow(_ t: ModelQualityEval.TaskResult) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: t.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                    .font(.system(size: 12))
+                    .font(.system(.caption))
                     .foregroundColor(t.passed ? T.good : T.bad)
                 Text(t.title)
                     .font(T.mono(11, .semibold))
@@ -202,11 +202,11 @@ struct QualityEvalView: View {
                     .lineLimit(3)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(6)
+                    .padding(StudioSpacing.xs)
                     .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.surface2))
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, StudioSpacing.xs)
     }
 
     private func scoreColor(_ s: Double) -> Color {
@@ -234,7 +234,7 @@ struct QualityEvalView: View {
                             .font(T.mono(11, .semibold))
                             .foregroundColor(T.bad)
                             .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 10)
+                            .padding(.vertical, StudioSpacing.s)
                     }
                     .buttonStyle(.plain)
                 }
@@ -245,7 +245,7 @@ struct QualityEvalView: View {
     @ViewBuilder
     private func historyRow(_ h: ModelQualityEval.EvalResult) -> some View {
         HStack {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(h.modelDisplayName)
                     .font(T.mono(12, .semibold))
                     .foregroundColor(T.ink)
@@ -257,7 +257,7 @@ struct QualityEvalView: View {
                 .font(T.mono(15, .bold))
                 .foregroundColor(scoreColor(h.score))
         }
-        .padding(12)
+        .padding(StudioSpacing.m)
         .contextMenu {
             Button(role: .destructive) {
                 eval.delete(h)

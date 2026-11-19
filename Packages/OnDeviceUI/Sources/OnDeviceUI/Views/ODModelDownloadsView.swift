@@ -21,7 +21,7 @@ public struct ODModelDownloadsView: View {
     public var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: ODLayout.pageInset) {
                     if transfers.isEmpty {
                         ContentUnavailableView {
                             Label(ODLocalizedString("No active downloads"), systemImage: "arrow.down.circle")
@@ -33,22 +33,22 @@ public struct ODModelDownloadsView: View {
                                 .odInkProminent()
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 52)
+                        .padding(.top, 13 * ODLayout.unit)
                     } else {
-                        LazyVStack(spacing: 10) {
+                        LazyVStack(spacing: ODLayout.elementGap) {
                             ForEach(transfers) { model in
-                                ODModelTransferRow(model: model, canPerformActions: store.canPerformActions) { command in
+                                ODModelTransferRow(model: model, fallbackCommands: store.capabilities.modelCommands, canPerformActions: store.canPerformActions) { command in
                                     store.send(.modelAction(modelID: model.id, command: command))
                                 }
                             }
                         }
                         Button(ODLocalizedString("Find a model"), action: onBrowseModels)
                             .font(.subheadline.weight(.medium))
-                            .padding(.vertical, 10)
+                            .padding(.vertical, ODLayout.elementGap)
                     }
                 }
                 .frame(maxWidth: 680, alignment: .leading)
-                .padding(20)
+                .padding(ODLayout.pageInset)
                 .frame(maxWidth: .infinity)
             }
             .background { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }
@@ -65,15 +65,16 @@ public struct ODModelDownloadsView: View {
 
 private struct ODModelTransferRow: View {
     let model: ODModel
+    let fallbackCommands: [ODModelCommand]
     let canPerformActions: Bool
     let onCommand: (ODModelCommand) -> Void
     @State private var cancelConfirmationPresented = false
 
-    private var commands: [ODModelCommand] { model.availableCommands ?? [] }
+    private var commands: [ODModelCommand] { model.availableCommands ?? fallbackCommands }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+        VStack(alignment: .leading, spacing: ODLayout.elementGap) {
+            HStack(alignment: .firstTextBaseline, spacing: ODLayout.labelGap) {
                 Text(model.name).font(.headline).lineLimit(2)
                 Spacer(minLength: 0)
                 if let size = model.sizeLabel {
@@ -97,15 +98,15 @@ private struct ODModelTransferRow: View {
                     .accessibilityIdentifier("downloads.progress.\(model.id)")
             }
             if let detail = model.downloadDetail, !detail.isEmpty {
-                Text(detail).font(.footnote).foregroundStyle(.secondary)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let transfer = model.downloadTransferLabel {
-                Text(verbatim: transfer).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                Text(verbatim: transfer).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if commands.contains(.download) || commands.contains(.pauseDownload) || commands.contains(.cancelDownload) {
-                HStack(spacing: 12) {
+                HStack(spacing: ODLayout.labelGap) {
                     if commands.contains(.pauseDownload) && !model.isDownloadPaused && model.downloadStatus != "Download failed" {
                         Button(ODLocalizedString("Pause")) { onCommand(.pauseDownload) }
                             .buttonStyle(.borderedProminent).tint(.primary)
@@ -124,10 +125,10 @@ private struct ODModelTransferRow: View {
                 .disabled(!canPerformActions)
             }
         }
-        .padding(16)
+        .padding(ODLayout.cardInset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: ODLayout.cornerCard, style: .continuous))
         .confirmationDialog(ODLocalizedString("Cancel download of \(model.name)?"),
                             isPresented: $cancelConfirmationPresented, titleVisibility: .visible) {
             Button(ODLocalizedString("Cancel download"), role: .destructive) { onCommand(.cancelDownload) }

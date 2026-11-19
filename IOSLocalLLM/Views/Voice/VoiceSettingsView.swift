@@ -72,8 +72,8 @@ struct VoiceSettingsView: View {
             Button {
                 showEnginePicker = true
             } label: {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: StudioSpacing.s) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         KMono(text: "tts engine", size: 11.5, color: T.ink)
                         KMono(text: vm.selectedEngineKind.shortName.lowercased(),
                                size: 10, color: T.ink3)
@@ -87,11 +87,11 @@ struct VoiceSettingsView: View {
                         engineStateBadge(vm.selectedEngineState)
                     }
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(.caption2, weight: .semibold))
                         .foregroundColor(T.ink3)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.horizontal, StudioSpacing.m)
+                .padding(.vertical, StudioSpacing.m)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -105,7 +105,7 @@ struct VoiceSettingsView: View {
             if vm.voices.isEmpty {
                 // Was a bare sentence with nothing to act on. The engine is
                 // the thing that has to change, so say that and point at it.
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text("No voices for this engine")
                         .font(T.sans(14, .semibold))
                         .foregroundColor(T.ink)
@@ -115,7 +115,7 @@ struct VoiceSettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
+                .padding(StudioSpacing.m)
             } else {
                 KRow(label: "voice", trailing: {
                     Picker("", selection: Binding(
@@ -137,14 +137,14 @@ struct VoiceSettingsView: View {
             } label: {
                 HStack {
                     Image(systemName: voiceService.isPlaying ? "stop.circle" : "speaker.wave.2")
-                        .font(.system(size: 12))
+                        .font(.system(.caption))
                         .foregroundColor(voiceService.isPlaying ? T.warn : T.accent)
                     KMono(text: voiceService.isPlaying ? "stop preview" : "preview voice",
                            size: 11.5, color: voiceService.isPlaying ? T.warn : T.accent)
                     Spacer()
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.horizontal, StudioSpacing.m)
+                .padding(.vertical, StudioSpacing.s)
             }
             .buttonStyle(.plain)
             .disabled(conversation.hasSession)
@@ -201,7 +201,7 @@ struct VoiceSettingsView: View {
                     : "speaks the full caption once per frame instead of streaming. enable this for low-vision or hands-free use.",
                 size: 10, color: T.ink3
             )
-            .padding(14)
+            .padding(StudioSpacing.m)
             Rectangle().fill(T.rule).frame(height: 1)
             KRow(label: "auto-read analysis results", trailing: {
                 KToggle(isOn: Binding(
@@ -219,7 +219,7 @@ struct VoiceSettingsView: View {
                 Rectangle().fill(T.rule).frame(height: 1)
                 KMono(text: "code blocks are skipped; only prose and review text are read.",
                        size: 10, color: T.ink3)
-                    .padding(14)
+                    .padding(StudioSpacing.m)
             }
             Rectangle().fill(T.rule).frame(height: 1)
             KRow(label: "echo cancellation", trailing: {
@@ -234,7 +234,7 @@ struct VoiceSettingsView: View {
                     : "off for clean tts on routes that distort voice processing. to stop a reply, tap interrupt.",
                 size: 10, color: T.ink3
             )
-            .padding(14)
+            .padding(StudioSpacing.m)
         }
     }
 
@@ -267,18 +267,18 @@ struct VoiceSettingsView: View {
                     showPerModelOverrides.toggle()
                 }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: StudioSpacing.s) {
                     Image(systemName: showPerModelOverrides ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(.caption2, weight: .semibold))
                         .foregroundColor(T.ink3)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         KMono(text: "customize for this model", size: 11.5, color: T.ink)
                         KMono(text: displayName.lowercased(), size: 9.5, color: T.ink3)
                             .lineLimit(1)
                     }
                     Spacer()
                 }
-                .padding(.horizontal, 14).padding(.vertical, 10)
+                .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.s)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -349,14 +349,14 @@ struct VoiceSettingsView: View {
                 showPerModelOverrides.toggle()
                 showPerModelOverrides.toggle()
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: StudioSpacing.xs) {
                     Image(systemName: "arrow.uturn.backward").accessibilityLabel("Reset voice settings")
-                        .font(.system(size: 11))
+                        .font(.system(.caption2))
                     KMono(text: "reset to profile defaults", size: 11, color: T.bad)
                     Spacer()
                 }
                 .foregroundColor(T.bad)
-                .padding(.horizontal, 14).padding(.vertical, 10)
+                .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.s)
             }
             .buttonStyle(.plain)
 
@@ -367,7 +367,7 @@ struct VoiceSettingsView: View {
                 size: 9.5, color: T.ink3
             )
             .fixedSize(horizontal: false, vertical: true)
-            .padding(14)
+            .padding(StudioSpacing.m)
         }
     }
 
@@ -425,7 +425,7 @@ struct VoiceSettingsView: View {
                             value: Binding<Double>,
                             range: ClosedRange<Double>,
                             format: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             HStack {
                 KMono(text: label, size: 11.5, color: T.ink)
                 Spacer()
@@ -435,14 +435,14 @@ struct VoiceSettingsView: View {
             Slider(value: value, in: range, step: 0.05)
                 .tint(T.accent)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.s)
     }
 
     // MARK: - Model status
 
     private var modelsSection: some View {
         KSection(title: "engine_status") {
-            VoiceStatusView().padding(.horizontal, 14)
+            VoiceStatusView().padding(.horizontal, StudioSpacing.m)
         }
     }
 
@@ -457,7 +457,7 @@ struct VoiceSettingsView: View {
         scale: Double = 1.0,
         last: Bool = false
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             HStack {
                 KMono(text: label, size: 11.5, color: T.ink)
                 Spacer()
@@ -467,8 +467,8 @@ struct VoiceSettingsView: View {
             Slider(value: value, in: range, step: 0.05)
                 .tint(T.accent)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, StudioSpacing.m)
+        .padding(.vertical, StudioSpacing.s)
     }
 
     @ViewBuilder

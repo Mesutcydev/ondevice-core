@@ -109,9 +109,9 @@ struct LegalAcceptanceView: View {
     private func documentRow(title: String, subtitle: String, icon: String,
                              accepted: Binding<Bool>, openAction: @escaping () -> Void) -> some View {
         Button(action: openAction) {
-            HStack(spacing: 12) {
+            HStack(spacing: StudioSpacing.m) {
                 Image(systemName: icon).frame(width: 24).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text(title).font(.body)
                     Text(subtitle).font(.footnote).foregroundStyle(.secondary)
                 }
@@ -119,7 +119,7 @@ struct LegalAcceptanceView: View {
                 Image(systemName: accepted.wrappedValue ? "checkmark.circle.fill" : "chevron.right")
                     .foregroundStyle(.secondary).accessibilityHidden(true)
             }
-            .foregroundStyle(ODPalette.text).padding(.vertical, 4)
+            .foregroundStyle(ODPalette.text).padding(.vertical, StudioSpacing.xs)
         }
         .accessibilityLabel("\(title). \(subtitle)")
         .accessibilityValue(accepted.wrappedValue ? "Read" : "Not read yet")

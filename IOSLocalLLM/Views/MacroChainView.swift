@@ -48,16 +48,16 @@ struct MacroChainView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KCaption(text: "WORKFLOWS")
             KPageTitle(title: "macros", size: 28)
             KMono(text: "multi-step prompts · output of step N feeds step N+1",
                   size: 11, color: T.ink3)
-                .padding(.top, 2)
+                .padding(.top, StudioSpacing.xs)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.xs)
     }
 
     private var macroList: some View {
@@ -68,7 +68,7 @@ struct MacroChainView: View {
                     selectedMacroID = m.id
                     HapticManager.impact(.light)
                 } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: StudioSpacing.s) {
                         ZStack {
                             RoundedRectangle(cornerRadius: StudioRadius.glyph, style: .continuous)
                                 .stroke(selectedMacroID == m.id ? T.accent : T.rule2, lineWidth: 1.5)
@@ -77,7 +77,7 @@ struct MacroChainView: View {
                                 Rectangle().fill(T.accent).frame(width: 9, height: 9)
                             }
                         }
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                             Text(m.title)
                                 .font(T.mono(13, .semibold))
                                 .foregroundColor(T.ink)
@@ -88,7 +88,7 @@ struct MacroChainView: View {
                             .font(T.mono(10))
                             .foregroundColor(T.ink3)
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.m)
                 }
                 .buttonStyle(.plain)
             }
@@ -98,16 +98,16 @@ struct MacroChainView: View {
     @ViewBuilder
     private func runCard(macro: Macro) -> some View {
         KSection(title: "input") {
-            VStack(spacing: 10) {
+            VStack(spacing: StudioSpacing.s) {
                 TextEditor(text: $input)
                     .font(T.mono(12))
                     .frame(minHeight: 100, maxHeight: 200)
-                    .padding(8)
+                    .padding(StudioSpacing.s)
                     .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.surface2))
                     .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(T.rule, lineWidth: 1))
                 runButton(macro: macro)
             }
-            .padding(12)
+            .padding(StudioSpacing.m)
         }
     }
 
@@ -120,7 +120,7 @@ struct MacroChainView: View {
             // While the chain runs, the primary control becomes a live
             // progress label plus a Stop button so the user is never stuck
             // waiting on a long multi-step run with no way out.
-            HStack(spacing: 10) {
+            HStack(spacing: StudioSpacing.s) {
                 ProgressView().tint(T.accent).scaleEffect(0.8)
                 if case .running(let i, let n) = runner.phase {
                     Text("step \(i + 1)/\(macro.steps.count): \(n)")
@@ -135,12 +135,12 @@ struct MacroChainView: View {
                     HapticManager.impact(.rigid)
                     ToastCenter.shared.info("Macro stopped")
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "stop.fill").font(.system(size: 10))
+                    HStack(spacing: StudioSpacing.xs) {
+                        Image(systemName: "stop.fill").font(.system(.caption2))
                         Text("stop").font(T.mono(11, .semibold))
                     }
                     .foregroundColor(T.bad)
-                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.s)
                     .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.bad.opacity(0.12)))
                     .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(T.bad.opacity(0.4), lineWidth: 1))
                 }
@@ -155,12 +155,12 @@ struct MacroChainView: View {
                 Task { await runner.run(macro: macro, input: input) }
                 HapticManager.impact(.medium)
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "play.fill").font(.system(size: 11))
+                HStack(spacing: StudioSpacing.xs) {
+                    Image(systemName: "play.fill").font(.system(.caption2))
                     Text("run macro").font(T.mono(12, .semibold))
                 }
                 .foregroundColor(T.bg)
-                .padding(.horizontal, 14).padding(.vertical, 8)
+                .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.s)
                 .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.ink))
             }
             .buttonStyle(.plain)
@@ -173,9 +173,9 @@ struct MacroChainView: View {
 
     private var intermediatesCard: some View {
         KSection(title: "intermediate") {
-            VStack(spacing: 12) {
+            VStack(spacing: StudioSpacing.m) {
                 ForEach(Array(runner.intermediates.enumerated()), id: \.offset) { i, out in
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         Text("step \(i + 1)")
                             .font(T.mono(10, .semibold))
                             .tracking(0.5)
@@ -188,14 +188,14 @@ struct MacroChainView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(12)
+            .padding(StudioSpacing.m)
         }
     }
 
     @ViewBuilder
     private func finalCard(text: String) -> some View {
         KSection(title: "result") {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(text)
                     .font(T.sans(13))
                     .foregroundColor(T.ink)
@@ -206,15 +206,15 @@ struct MacroChainView: View {
                     HapticManager.impact(.light)
                     ToastCenter.shared.info("Copied")
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "doc.on.doc").font(.system(size: 10))
+                    HStack(spacing: StudioSpacing.xs) {
+                        Image(systemName: "doc.on.doc").font(.system(.caption2))
                         Text("copy").font(T.mono(11, .semibold))
                     }
                     .foregroundColor(T.accent)
                 }
                 .buttonStyle(.plain)
             }
-            .padding(12)
+            .padding(StudioSpacing.m)
         }
     }
 }

@@ -32,7 +32,7 @@ struct OnboardingOnePager: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: ODLayout.pageInset) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: StudioSpacing.xs) {
                         ForEach(0...lastPage, id: \.self) { index in
                             Capsule().fill(index == page ? ODPalette.text : ODPalette.line)
                                 .frame(width: index == page ? 18 : 6, height: 6)
@@ -165,7 +165,7 @@ struct OnboardingOnePager: View {
     private func runtime(_ name: String, symbol: String, detail: String) -> some View {
         HStack(alignment: .center, spacing: ODLayout.labelGap) {
             InkPlate(symbol: symbol)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(verbatim: name).font(.headline)
                 Text(odKey: detail).font(.subheadline).foregroundStyle(ODPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -184,7 +184,7 @@ struct OnboardingOnePager: View {
                 ODBrandMark(height: 12, motion: .live).foregroundStyle(ODPalette.text)
                 Spacer(minLength: 0)
                 Text(odKey: tag).font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .padding(.horizontal, StudioSpacing.s).padding(.vertical, StudioSpacing.xs)
                     .background(ODPalette.input, in: Capsule())
             }
             Text(verbatim: name).font(.title3.weight(.bold))
@@ -218,8 +218,8 @@ private struct InkPlate: View {
     var body: some View {
         Image(systemName: symbol).font(.title3.weight(.semibold)).foregroundStyle(.white)
             .frame(width: 48, height: 48)
-            .background(Color(red: 0.043, green: 0.047, blue: 0.063), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5) }
+            .background(Color(red: 0.043, green: 0.047, blue: 0.063), in: RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5) }
             .accessibilityHidden(true)
     }
 }
@@ -237,6 +237,6 @@ private extension View {
     /// The grouped surface used by sidebar tiles and Settings cards.
     func card() -> some View {
         background(Color(uiColor: .secondarySystemGroupedBackground),
-                   in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                   in: RoundedRectangle(cornerRadius: StudioRadius.card, style: .continuous))
     }
 }

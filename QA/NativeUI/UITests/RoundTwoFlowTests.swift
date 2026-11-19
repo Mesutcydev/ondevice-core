@@ -27,6 +27,9 @@ final class RoundTwoFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["End voice conversation"].waitForExistence(timeout: 5))
         app.buttons["Minimize voice conversation"].tap()
         app.buttons["session.end"].tap()
+        let confirmEnd = app.buttons["End"].firstMatch
+        XCTAssertTrue(confirmEnd.waitForExistence(timeout: 3))
+        confirmEnd.tap()
         XCTAssertTrue(app.buttons["Start conversation"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["session.return"].exists)
     }
@@ -143,7 +146,10 @@ final class RoundTwoFlowTests: XCTestCase {
         app.buttons["Minimize voice conversation"].tap()
         XCTAssertTrue(app.buttons["session.end"].waitForExistence(timeout: 5))
         app.buttons["session.end"].tap()
-        XCTAssertFalse(app.buttons["session.return"].exists)
+        let confirmEnd = app.buttons["End"].firstMatch
+        XCTAssertTrue(confirmEnd.waitForExistence(timeout: 3))
+        confirmEnd.tap()
+        XCTAssertTrue(app.buttons["session.return"].waitForNonExistence(timeout: 3))
     }
 
     @MainActor private func capture(_ app: XCUIApplication, name: String, folder: String = "RoundTwoScreenshots") {

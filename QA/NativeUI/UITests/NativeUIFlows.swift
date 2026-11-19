@@ -746,7 +746,10 @@ final class NativeUIFlows: XCTestCase {
         XCTAssertTrue(app.buttons["Mute microphone"].waitForExistence(timeout: 3))
         app.buttons["Minimize voice conversation"].tap()
         app.buttons["session.end"].tap()
-        XCTAssertFalse(resume.exists)
+        let confirmEnd = app.buttons["End"].firstMatch
+        XCTAssertTrue(confirmEnd.waitForExistence(timeout: 3))
+        confirmEnd.tap()
+        XCTAssertTrue(resume.waitForNonExistence(timeout: 3))
         capture("polish-models-light")
         navigate(app, to: "lens")
         let instructions = app.descendants(matching: .any).matching(identifier: "lens.instructions").firstMatch
@@ -849,7 +852,7 @@ final class NativeUIFlows: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
         XCTAssertTrue(app.buttons["sidebar.home"].waitForExistence(timeout: 3))
-        app.buttons["Search conversations"].tap()
+        app.buttons["Search chats"].tap()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 3))
         search.typeText("Swift")

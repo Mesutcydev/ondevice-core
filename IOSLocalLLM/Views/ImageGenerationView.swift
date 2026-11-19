@@ -164,7 +164,7 @@ struct ImageGenerationView: View {
             TextField("Describe an image", text: $prompt, axis: .vertical)
                 .font(.body).lineLimit(1...6).submitLabel(.return)
                 .focused($promptFocused)
-                .padding(.vertical, 4)
+                .padding(.vertical, StudioSpacing.xs)
                 .accessibilityIdentifier("image.draft.prompt")
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: ODLayout.elementGap) { modelMenu; Spacer(minLength: 8); createButton }

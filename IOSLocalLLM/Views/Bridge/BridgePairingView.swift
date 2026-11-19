@@ -92,11 +92,11 @@ struct BridgePairingView: View {
     // failure message points to actually exists and is discoverable.
 
     private var insecurePairingCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             Toggle(isOn: $settings.allowInsecureBridgePairing) {
-                HStack(spacing: 10) {
+                HStack(spacing: StudioSpacing.s) {
                     Image(systemName: "lock.open.trianglebadge.exclamationmark")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(.body, weight: .semibold))
                         .foregroundColor(settings.allowInsecureBridgePairing ? T.warn : T.ink3)
                     Text("Allow insecure pairing")
                         .font(T.sans(15, .semibold))
@@ -110,7 +110,7 @@ struct BridgePairingView: View {
                 .foregroundColor(T.ink3)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16)
+        .padding(StudioSpacing.l)
         .frame(maxWidth: .infinity, alignment: .leading)
         .kGlass(cornerRadius: StudioRadius.panel, fallbackFill: T.surface)
     }
@@ -128,7 +128,7 @@ struct BridgePairingView: View {
             }
             HapticManager.impact(.light)
         } label: {
-            HStack(spacing: 14) {
+            HStack(spacing: StudioSpacing.m) {
                 ZStack {
                     RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
                         .fill(T.studio.fillActive)
@@ -138,16 +138,16 @@ struct BridgePairingView: View {
                 }
                 .frame(width: 48, height: 48)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                    HStack(spacing: StudioSpacing.xs) {
                         Text("Mac bridge integration")
                             .font(T.mono(13, .semibold))
                             .foregroundColor(T.ink)
                         Text("OPEN GUIDE")
                             .font(T.mono(9, .semibold))
                             .foregroundColor(T.ink3)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, StudioSpacing.xs)
+                            .padding(.vertical, StudioSpacing.xs)
                             .background(
                                 RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.surface3)
                             )
@@ -162,10 +162,10 @@ struct BridgePairingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Image(systemName: "arrow.up.right.square")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(.subheadline, weight: .semibold))
                     .foregroundColor(T.ink3)
             }
-            .padding(16)
+            .padding(StudioSpacing.l)
             .frame(maxWidth: .infinity, alignment: .leading)
             .kGlass(cornerRadius: StudioRadius.action, fallbackFill: T.surface)
         }
@@ -187,12 +187,12 @@ struct BridgePairingView: View {
         NavigationLink {
             ArgentRemoteView()
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: StudioSpacing.s) {
                 Image(systemName: "iphone.gen3.radiowaves.left.and.right")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(T.accent)
                     .frame(width: 28)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text("Argent Remote")
                         .font(T.mono(13, .semibold))
                         .foregroundColor(T.ink)
@@ -204,10 +204,10 @@ struct BridgePairingView: View {
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(.caption2, weight: .semibold))
                     .foregroundColor(T.ink3)
             }
-            .padding(16)
+            .padding(StudioSpacing.l)
             .frame(maxWidth: .infinity)
             .kGlass(cornerRadius: StudioRadius.action, fallbackFill: T.surface)
         }
@@ -222,7 +222,7 @@ struct BridgePairingView: View {
     private var header: some View {
         let running: Bool = { if case .running = manager.serverState { return true } else { return false } }()
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: StudioSpacing.s) {
                 RoundedRectangle(cornerRadius: StudioRadius.glyph, style: .continuous)
                     .fill(running ? T.good : T.ink4)
                     .frame(width: 7, height: 7)
@@ -236,14 +236,14 @@ struct BridgePairingView: View {
                 .font(T.sans(23, .semibold))
                 .tracking(-0.4)
                 .foregroundColor(T.ink)
-                .padding(.top, 12)
+                .padding(.top, StudioSpacing.m)
             Text("Pair a Mac to run its prompts on this iPhone — nothing leaves your devices.")
                 .font(T.sans(14))
                 .foregroundColor(T.ink2)
-                .padding(.top, 3)
+                .padding(.top, StudioSpacing.xs)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(20)
+        .padding(StudioSpacing.l)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
@@ -258,7 +258,7 @@ struct BridgePairingView: View {
     // MARK: - Server status row
 
     private var serverStatusRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             RoundedRectangle(cornerRadius: StudioRadius.glyph, style: .continuous)
                 .fill(statusColor)
                 .frame(width: 8, height: 8)
@@ -268,7 +268,7 @@ struct BridgePairingView: View {
                 .lineLimit(1)
             Spacer()
         }
-        .padding(12)
+        .padding(StudioSpacing.m)
         .kGlass(cornerRadius: StudioRadius.tile, fallbackFill: T.surface)
     }
 
@@ -298,7 +298,7 @@ struct BridgePairingView: View {
 
     @ViewBuilder
     private var pairingCard: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: StudioSpacing.l) {
             switch manager.pairingPhase {
 
             case .idle, .scanning:
@@ -315,19 +315,19 @@ struct BridgePairingView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(16)
+        .padding(StudioSpacing.l)
         .kGlass(cornerRadius: StudioRadius.action, fallbackFill: T.surface)
     }
 
     // ── Idle: prompt to scan ──────────────────────────────────────────────
 
     private var idleContent: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: StudioSpacing.m) {
             Image(systemName: "qrcode.viewfinder")
                 .font(.system(size: 52, weight: .thin))
                 .foregroundColor(T.ink3)
 
-            VStack(spacing: 6) {
+            VStack(spacing: StudioSpacing.xs) {
                 Text("Pair with Mac")
                     .font(T.mono(15, .semibold))
                     .foregroundColor(T.ink)
@@ -360,14 +360,14 @@ struct BridgePairingView: View {
                     showScanner = true
                 }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: StudioSpacing.s) {
                     Image(systemName: "camera")
                     Text("Scan Mac QR")
                 }
                 .font(T.mono(13, .semibold))
                 .foregroundColor(T.onAccentFill)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .padding(.vertical, StudioSpacing.m)
                 .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.accent))
             }
             .buttonStyle(.plain)
@@ -378,7 +378,7 @@ struct BridgePairingView: View {
     // ── Pairing in progress ───────────────────────────────────────────────
 
     private var pairingContent: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: StudioSpacing.m) {
             ProgressView()
                 .progressViewStyle(.circular)
                 .tint(T.accent)
@@ -386,18 +386,18 @@ struct BridgePairingView: View {
                 .font(T.mono(13, .regular))
                 .foregroundColor(T.ink2)
         }
-        .padding(.vertical, 24)
+        .padding(.vertical, StudioSpacing.xxl)
     }
 
     // ── Paired ───────────────────────────────────────────────────────────
 
     private func pairedContent(macName: String) -> some View {
-        VStack(spacing: 14) {
+        VStack(spacing: StudioSpacing.m) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 44))
                 .foregroundColor(T.good)
 
-            VStack(spacing: 4) {
+            VStack(spacing: StudioSpacing.xs) {
                 Text("Paired with \(macName)")
                     .font(T.mono(14, .semibold))
                     .foregroundColor(T.ink)
@@ -413,13 +413,13 @@ struct BridgePairingView: View {
             .font(T.mono(12, .regular))
             .foregroundColor(T.accent)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, StudioSpacing.s)
     }
 
     // ── Failed ────────────────────────────────────────────────────────────
 
     private func failedContent(msg: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: StudioSpacing.m) {
             Image(systemName: "xmark.circle")
                 .font(.largeTitle)
                 .foregroundColor(T.bad)
@@ -435,14 +435,14 @@ struct BridgePairingView: View {
             .font(T.mono(13, .medium))
             .foregroundColor(T.accent)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, StudioSpacing.s)
     }
 
     // MARK: - Paired clients card
 
     @ViewBuilder
     private var pairedClientsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             HStack {
                 Text("PAIRED MACS")
                     .font(T.mono(11, .semibold))
@@ -461,10 +461,10 @@ struct BridgePairingView: View {
                     .foregroundColor(T.ink3)
             } else {
                 ForEach(manager.pairedClients, id: \.token) { client in
-                    HStack(spacing: 10) {
+                    HStack(spacing: StudioSpacing.s) {
                         Image(systemName: "desktopcomputer")
                             .foregroundColor(T.accent)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                             Text(client.clientName)
                                 .font(T.mono(13, .medium))
                                 .foregroundColor(T.ink)
@@ -473,12 +473,12 @@ struct BridgePairingView: View {
                                 .foregroundColor(T.ink3)
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, StudioSpacing.xs)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
+        .padding(StudioSpacing.l)
         .kGlass(cornerRadius: StudioRadius.action, fallbackFill: T.surface)
     }
 }
@@ -496,7 +496,7 @@ private struct LocalAPIServerCard: View {
     @State private var showDownloadedModelPicker = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             header
             Toggle("Enable Local API Server", isOn: enabledBinding)
                 .font(theme.sans(14, .semibold))
@@ -514,7 +514,7 @@ private struct LocalAPIServerCard: View {
             }
             warning
         }
-        .padding(16)
+        .padding(StudioSpacing.l)
         .frame(maxWidth: .infinity, alignment: .leading)
         .kGlass(cornerRadius: StudioRadius.panel, fallbackFill: theme.surface)
         .onAppear {
@@ -537,11 +537,11 @@ private struct LocalAPIServerCard: View {
     }
 
     private var modelStatus: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: StudioSpacing.s) {
             Image(systemName: modelStatusSymbol)
                 .foregroundColor(modelStatusColor)
                 .frame(width: 18)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(assistant.activeModel.displayName)
                     .font(theme.sans(13, .semibold))
                     .foregroundColor(theme.ink)
@@ -558,8 +558,8 @@ private struct LocalAPIServerCard: View {
                     Text("Load")
                         .font(theme.mono(10, .semibold))
                         .foregroundColor(theme.onAccentFill)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, StudioSpacing.s)
+                        .padding(.vertical, StudioSpacing.xs)
                         .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(theme.accent))
                 }
                 .buttonStyle(.plain)
@@ -626,11 +626,11 @@ private struct LocalAPIServerCard: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             Image(systemName: "network")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(.body, weight: .semibold))
                 .foregroundColor(theme.accent)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text("Local API Server")
                     .font(theme.sans(16, .bold))
                     .foregroundColor(theme.ink)
@@ -656,7 +656,7 @@ private struct LocalAPIServerCard: View {
     }
 
     private var status: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: StudioSpacing.s) {
             RoundedRectangle(cornerRadius: StudioRadius.glyph, style: .continuous)
                 .fill(statusColor)
                 .frame(width: 7, height: 7)
@@ -694,7 +694,7 @@ private struct LocalAPIServerCard: View {
     }
 
     private var portEditor: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             Text("Port")
                 .font(theme.sans(13, .medium))
                 .foregroundColor(theme.ink2)
@@ -737,7 +737,7 @@ private struct LocalAPIServerCard: View {
     }
 
     private func endpointList(port: UInt16) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             Text("CONNECTION URLS")
                 .font(theme.mono(9, .bold))
                 .tracking(0.6)
@@ -769,12 +769,12 @@ private struct LocalAPIServerCard: View {
     }
 
     private var keyControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             Text("API KEY")
                 .font(theme.mono(9, .bold))
                 .tracking(0.6)
                 .foregroundColor(theme.ink3)
-            HStack(spacing: 8) {
+            HStack(spacing: StudioSpacing.s) {
                 Text(revealsKey ? manager.apiKey : String(repeating: "•", count: 24))
                     .font(theme.mono(10))
                     .foregroundColor(theme.ink2)
@@ -803,7 +803,7 @@ private struct LocalAPIServerCard: View {
         export OPENAI_API_KEY=\(manager.apiKey)
         curl "$OPENAI_BASE_URL/models" -H "Authorization: Bearer $OPENAI_API_KEY"
         """
-        return VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: StudioSpacing.s) {
             Text("LINUX QUICK START")
                 .font(theme.mono(9, .bold))
                 .tracking(0.6)
@@ -812,7 +812,7 @@ private struct LocalAPIServerCard: View {
                 .font(theme.mono(9.5))
                 .foregroundColor(theme.ink2)
                 .textSelection(.enabled)
-                .padding(10)
+                .padding(StudioSpacing.s)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(theme.surface3, in: RoundedRectangle(cornerRadius: StudioRadius.panel))
             Button("Copy setup commands") {
@@ -849,7 +849,7 @@ private struct CopyableAPIEndpoint: View {
             UIPasteboard.general.string = value
             ToastCenter.shared.success("\(label) URL copied")
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: StudioSpacing.s) {
                 Text(label)
                     .font(theme.mono(9, .bold))
                     .foregroundColor(theme.accent)
@@ -860,10 +860,10 @@ private struct CopyableAPIEndpoint: View {
                     .lineLimit(1)
                 Spacer()
                 Image(systemName: "doc.on.doc")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(.caption2, weight: .semibold))
                     .foregroundColor(theme.ink3)
             }
-            .padding(9)
+            .padding(StudioSpacing.s)
             .background(theme.surface3, in: RoundedRectangle(cornerRadius: StudioRadius.panel))
         }
         .buttonStyle(.plain)
@@ -908,12 +908,12 @@ private struct ScannerSheet: View {
                     manager.pairingPhase = .idle
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 28))
+                        .font(.system(.title))
                         .foregroundColor(.white.opacity(0.85))
                         .shadow(radius: 4)
                 }
                 .buttonStyle(.plain)
-                .padding(20)
+                .padding(StudioSpacing.l)
             }
 
             // Instruction overlay
@@ -922,8 +922,8 @@ private struct ScannerSheet: View {
                 Text("Point at the QR code on your Mac")
                     .font(T.mono(13, .semibold))
                     .foregroundColor(.white)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, StudioSpacing.l)
+                    .padding(.vertical, StudioSpacing.s)
                     .background(Color.black.opacity(0.55).clipShape(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)))
                     .padding(.bottom, 60)
             }

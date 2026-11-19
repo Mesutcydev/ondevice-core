@@ -56,9 +56,9 @@ struct VoiceStatusPill: View {
             HapticManager.impact(.light)
             showVoiceSettings = true
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: "speaker.wave.2.fill")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(.caption2, weight: .semibold))
                     .foregroundColor(T.accent)
 
                 Text(modelName)
@@ -75,7 +75,7 @@ struct VoiceStatusPill: View {
                         .accessibilityLabel(audioQueue.currentLanguage ?? "")
                 }
             }
-            .padding(.horizontal, 9).padding(.vertical, 4)
+            .padding(.horizontal, StudioSpacing.s).padding(.vertical, StudioSpacing.xs)
             .kGlassCapsule(fallbackFill: T.surface)
             .contentShape(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous))
         }

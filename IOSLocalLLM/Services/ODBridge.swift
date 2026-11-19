@@ -42,7 +42,6 @@ final class ODBridge: ObservableObject {
     struct Routes {
         var openSettings: () -> Void = {}
         var openModelPicker: () -> Void = {}
-        var openModelsTab: () -> Void = {}
         var openDiscovery: () -> Void = {}
         var importModel: () -> Void = {}
         var showModelDownloads: () -> Void = {}
@@ -54,11 +53,9 @@ final class ODBridge: ObservableObject {
         var openConversation: (UUID) -> Void = { _ in }
         var startNewChat: () -> Void = {}
         var quickStart: (ODQuickAction) -> Void = { _ in }
-        var addAttachment: () -> Void = {}
         var selectEngine: () -> Void = {}
         var cancelLensAnalysis: () -> Void = {}
         var selectAudioRoute: () -> Void = {}
-        var beginVoiceSession: () -> Void = {}
         var endVoiceSession: () -> Void = {}
         var analyzeLens: () -> Void = {}
         var retakeLens: () -> Void = {}
@@ -107,6 +104,10 @@ final class ODBridge: ObservableObject {
     private var transferStarts: [String: (bytes: Int64, date: Date)] = [:]
 
     private init() {
+        // Start Lens in the mode of the saved prompt preset, so a finer preset
+        // (e.g. Review code) isn't replaced by its mode's default on capture.
+        let savedLens = LensMode.from(preset: LensPromptPreset.from(rawValue: AppSettings.shared.lensPromptPresetID))
+        if let mode = ODLensMode(rawValue: savedLens.rawValue) { store.cameraMode = mode }
         // The store holds the closure; the closure must not hold the store's
         // owner strongly or the pair never deallocates.
         store.onAction = { [weak self] action in

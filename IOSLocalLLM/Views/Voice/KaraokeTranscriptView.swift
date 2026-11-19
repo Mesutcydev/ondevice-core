@@ -38,11 +38,11 @@ struct KaraokeTranscriptView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             header
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         ForEach(segments) { segment in
                             Text(attributedSegment(segment))
                                 .font(T.conversationBody)
@@ -92,7 +92,7 @@ struct KaraokeTranscriptView: View {
             }
 
             if isExpanded {
-                HStack(spacing: 16) {
+                HStack(spacing: StudioSpacing.l) {
                     if let onCopy {
                         Button(action: onCopy) {
                             Label("Copy", systemImage: "doc.on.doc")
@@ -113,8 +113,8 @@ struct KaraokeTranscriptView: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, StudioSpacing.m)
+        .padding(.vertical, StudioSpacing.m)
         .kGlass(cornerRadius: StudioRadius.panel, fallbackFill: T.surface)
         .onAppear {
             rebuildPrepared(text: text)
@@ -276,7 +276,7 @@ struct VoiceUserTranscriptBubble: View {
     @Environment(\.koduTheme) private var T
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 3) {
+        VStack(alignment: .trailing, spacing: StudioSpacing.xs) {
             Text("YOU")
                 .font(T.mono(9, .semibold))
                 .tracking(0.6)
@@ -287,8 +287,8 @@ struct VoiceUserTranscriptBubble: View {
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, StudioSpacing.m)
+        .padding(.vertical, StudioSpacing.s)
         .kGlass(cornerRadius: StudioRadius.panel, fallbackFill: T.surface)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityLabel("You said: \(text)")

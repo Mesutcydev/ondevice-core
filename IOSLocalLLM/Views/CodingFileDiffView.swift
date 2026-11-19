@@ -22,13 +22,13 @@ struct CodingFileDiffView: View {
                     ScrollView([.horizontal, .vertical]) {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(lines) { line in
-                                HStack(alignment: .top, spacing: 10) {
+                                HStack(alignment: .top, spacing: StudioSpacing.s) {
                                     Text(line.oldLine.map(String.init) ?? "").frame(width: 42, alignment: .trailing)
                                     Text(line.newLine.map(String.init) ?? "").frame(width: 42, alignment: .trailing)
                                     Text(line.kind == .added ? "+" : line.kind == .removed ? "−" : " ").frame(width: 12)
                                     Text(line.text.isEmpty ? " " : line.text).fixedSize(horizontal: true, vertical: false)
                                         .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                                }.font(.caption.monospaced()).padding(.vertical, 3).padding(.horizontal, 8)
+                                }.font(.caption.monospaced()).padding(.vertical, StudioSpacing.xs).padding(.horizontal, StudioSpacing.s)
                                     .foregroundStyle(line.kind == .context ? ODPalette.secondary : ODPalette.text)
                                     .background(line.kind == .added ? ODPalette.accentSoft : line.kind == .removed ? ODPalette.red.opacity(0.10) : .clear)
                                     .accessibilityElement(children: .combine)

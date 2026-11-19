@@ -125,9 +125,8 @@ struct ODIconButton: View {
             Image(systemName: symbol)
                 .font(.system(size: iconSize, weight: .regular))
                 .foregroundStyle(ODPalette.text)
-                // Regular glass padding around this frame yields a ~46 pt circle,
-                // the reference drawer's control size.
-                .frame(width: iconSize + 8, height: iconSize + 8)
+                // Regular glass padding around this frame yields a 44 pt circle (measured), the minimum target.
+                .frame(width: iconSize + 10, height: iconSize + 10)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)

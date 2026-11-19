@@ -61,6 +61,10 @@ struct ODLensView: View {
             .onChange(of: store.selectedTab) { _, destination in
                 if destination != .lens { questionFocused = false }
             }
+            // Record/Live disappear when the Omni model goes; don't keep a hidden mode.
+            .onChange(of: store.capabilities.canRecordLensClips, initial: true) { _, _ in
+                if !visibleModes.contains(store.cameraMode) { store.cameraMode = .ask }
+            }
             .odNavigationTitle("Lens")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -107,13 +111,13 @@ struct ODLensView: View {
                 VStack(alignment: .leading, spacing: ODLayout.unit) {
                     // Eligibility decides the headline: a requirement never
                     // appears under a named, selectable model.
-                    Text(store.lensModelInstalled
-                         ? ODPresentation.modelName(store.lensModelName, compact: true)
-                         : "Vision model required")
+                    (store.lensModelInstalled
+                         ? Text(verbatim: ODPresentation.modelName(store.lensModelName, compact: true))
+                         : Text("Vision model required", bundle: .module))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(ODPalette.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(store.lensModelInstalled ? store.lensModelStatus : "Choose a model to analyze images")
+                    (store.lensModelInstalled ? Text(verbatim: store.lensModelStatus) : Text("Choose a model to analyze images", bundle: .module))
                         .font(.caption)
                         .foregroundStyle(ODPalette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -201,12 +205,12 @@ struct ODLensView: View {
 
             if let message = store.lensStatusMessage, !message.isEmpty {
                 Text(odKey: message)
-                    .font(.footnote)
+                    .font(.subheadline)
                     .foregroundStyle(ODPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if !store.capabilities.canCapture {
                 Text("Camera capture is unavailable.", bundle: .module)
-                    .font(.footnote)
+                    .font(.subheadline)
                     .foregroundStyle(ODPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -378,10 +382,10 @@ private struct ODLensAnalysisProgress: View {
 
     var body: some View {
         TimelineView(.periodic(from: startedAt ?? .now, by: 1)) { timeline in
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    ODBrandMark(height: 10, motion: .live)
-                    VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: ODLayout.elementGap) {
+                HStack(spacing: ODLayout.elementGap) {
+                    ODBrandMark(height: ODLayout.liveMarkHeight, motion: .live)
+                    VStack(alignment: .leading, spacing: ODLayout.unit) {
                         Text(stage.title).font(.subheadline.weight(.medium))
                             .accessibilityIdentifier("lens.analysis.stage")
                         if let startedAt {
@@ -393,23 +397,23 @@ private struct ODLensAnalysisProgress: View {
                     Spacer(minLength: 0)
                     if canStop {
                         Button(ODLocalizedString("Stop"), systemImage: "stop.fill", action: onStop)
-                            .buttonStyle(.glass).frame(minHeight: 44)
+                            .buttonStyle(.glass).frame(minHeight: ODLayout.minimumHit)
                             .accessibilityLabel(Text("Stop image analysis", bundle: .module))
                     }
                 }
                 if usesLargeModel {
                     Text("Large models take longer to read an image and prepare a reply. Everything is running on your device.", bundle: .module)
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                } else if let startedAt, timeline.date.timeIntervalSince(startedAt) >= 15 {
+                } else if canStop, let startedAt, timeline.date.timeIntervalSince(startedAt) >= 15 {
                     Text("Still working on your device. You can stop at any time.", bundle: .module)
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(12)
+            .padding(ODLayout.cardInset)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: ODLayout.cornerLarge))
         }
     }
 }

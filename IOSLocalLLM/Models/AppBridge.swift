@@ -22,6 +22,9 @@ final class AppBridge: ObservableObject {
     //   4 = voice.
     @Published var requestedTab: Int? = nil
 
+    /// Set by the voice App Intent; ContentView starts the session after switching tabs.
+    @Published var pendingVoiceStart = false
+
     /// Type-safe tab navigation. Centralises the int mapping in one place
     /// so call sites can write `AppBridge.shared.requestTab(.models)`.
     enum Tab: Int { case camera = 0, assistant = 1, models = 2, mac = 3, voice = 4 }
@@ -105,7 +108,10 @@ final class AppBridge: ObservableObject {
     func startLiveCaption() { requestTab(.camera) }
 
     /// Jump to the hands-free voice tab.
-    func startVoiceChat() { requestTab(.voice) }
+    func startVoiceChat() {
+        pendingVoiceStart = true
+        requestTab(.voice)
+    }
 
     struct PendingCode: Equatable {
         let code: String

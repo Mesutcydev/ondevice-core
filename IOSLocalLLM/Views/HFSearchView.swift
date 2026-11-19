@@ -71,7 +71,7 @@ struct HFSearchView: View {
     // MARK: - Filter bar
 
     private var filterBar: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: StudioSpacing.m) {
             HStack {
                 Menu {
                     ForEach(HFSearchService.Filter.allCases) { f in
@@ -126,7 +126,7 @@ struct HFSearchView: View {
             }
         }
         .padding(.horizontal, ODLayout.pageInset)
-        .padding(.vertical, 12)
+        .padding(.vertical, StudioSpacing.m)
     }
 
     // MARK: - Results list
@@ -136,18 +136,18 @@ struct HFSearchView: View {
         if search.isSearching && results.isEmpty {
             // Skeleton rows for native-feeling loading
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: StudioSpacing.m) {
                     ForEach(0..<5, id: \.self) { _ in
                         SearchRowSkeleton()
                     }
                 }
                 .padding(.horizontal, ODLayout.pageInset)
-                .padding(.vertical, 12)
+                .padding(.vertical, StudioSpacing.m)
             }
         } else if let err = search.lastError {
             VStack(spacing: ODLayout.labelGap) {
                 Image(systemName: "wifi.exclamationmark")
-                    .font(.system(size: 30))
+                    .font(.system(.title))
                     .foregroundColor(T.ink3)
                 Text("Couldn’t search models").font(.headline).foregroundStyle(T.ink)
                 Text(err)
@@ -165,7 +165,7 @@ struct HFSearchView: View {
         } else if results.isEmpty {
             VStack(spacing: ODLayout.labelGap) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 30))
+                    .font(.system(.title))
                     .foregroundColor(T.ink3)
                 Text("No matching models").font(.headline).foregroundStyle(T.ink)
                 Text("Try another name or runtime filter.").font(.subheadline).foregroundStyle(T.ink2)
@@ -173,13 +173,13 @@ struct HFSearchView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: StudioSpacing.m) {
                     ForEach(results) { model in
                         HFSearchRow(model: model)
                     }
                 }
                 .padding(.horizontal, ODLayout.pageInset)
-                .padding(.vertical, 12)
+                .padding(.vertical, StudioSpacing.m)
             }
             .refreshable {
                 await search.search(query: query, filter: filter)
@@ -191,7 +191,7 @@ struct HFSearchView: View {
 
     private var promotedSuggestions: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: StudioSpacing.m) {
                 KCaption(text: "Suggestions")
                     .padding(.horizontal, ODLayout.pageInset)
                     .padding(.top, ODLayout.labelGap)
@@ -203,16 +203,16 @@ struct HFSearchView: View {
                             query = q
                             HapticManager.impact(.light)
                         } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: StudioSpacing.s) {
                                 Image(systemName: "sparkle.magnifyingglass")
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.system(.caption, weight: .medium))
                                     .foregroundColor(T.accent)
                                 Text(q)
                                     .font(T.sans(14))
                                     .foregroundColor(T.ink)
                                 Spacer()
                                 Image(systemName: "arrow.up.left")
-                                    .font(.system(size: 10))
+                                    .font(.system(.caption2))
                                     .foregroundColor(T.ink3)
                             }
                             .padding(.horizontal, ODLayout.labelGap)
@@ -227,9 +227,9 @@ struct HFSearchView: View {
 
                 infoBox
                     .padding(.horizontal, ODLayout.pageInset)
-                    .padding(.top, 8)
+                    .padding(.top, StudioSpacing.s)
             }
-            .padding(.bottom, 16)
+            .padding(.bottom, StudioSpacing.l)
         }
     }
 
@@ -243,7 +243,7 @@ struct HFSearchView: View {
         VStack(alignment: .leading, spacing: ODLayout.elementGap) {
             HStack(spacing: ODLayout.elementGap) {
                 Image(systemName: "iphone.gen3")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(.footnote, weight: .medium))
                     .foregroundColor(T.good)
                 Text("Built for on-device use")
                     .font(T.sans(13, .semibold))
@@ -300,8 +300,8 @@ struct HFSearchRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
+            HStack(alignment: .top, spacing: StudioSpacing.m) {
                 Image(systemName: pipelineIcon)
                     .foregroundColor(T.accent)
                     .font(.system(size: 17, weight: .semibold))
@@ -311,7 +311,7 @@ struct HFSearchRow: View {
                             .fill(T.accentSoft)
                     )
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     KModelName(
                         model.modelName,
                         font: T.sans(16, .semibold),
@@ -324,17 +324,17 @@ struct HFSearchRow: View {
 
                 Spacer(minLength: 4)
 
-                VStack(alignment: .trailing, spacing: 2) {
-                    HStack(spacing: 6) {
-                        HStack(spacing: 2) {
+                VStack(alignment: .trailing, spacing: StudioSpacing.xs) {
+                    HStack(spacing: StudioSpacing.xs) {
+                        HStack(spacing: StudioSpacing.xs) {
                             Image(systemName: "arrow.down")
-                                .font(.system(size: 9))
+                                .font(.system(.caption2))
                             Text(model.downloads.compactCount)
                                 .font(T.mono(9))
                         }
-                        HStack(spacing: 2) {
+                        HStack(spacing: StudioSpacing.xs) {
                             Image(systemName: "heart")
-                                .font(.system(size: 9))
+                                .font(.system(.caption2))
                             Text(model.likes.compactCount)
                                 .font(T.mono(9))
                         }
@@ -356,8 +356,8 @@ struct HFSearchRow: View {
                         Text(tag)
                             .font(T.sans(11, .medium))
                             .foregroundColor(tagColor(tag).contentColor)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, StudioSpacing.s)
+                            .padding(.vertical, StudioSpacing.xs)
                             .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(tagColor(tag).background))
                             .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
                                 .stroke(tagColor(tag).contentColor.opacity(0.22), lineWidth: 0.5))
@@ -367,7 +367,7 @@ struct HFSearchRow: View {
 
             Rectangle().fill(T.rule).frame(height: 1)
 
-            HStack(spacing: 8) {
+            HStack(spacing: StudioSpacing.s) {
                 downloadButton
 
                 Spacer()
@@ -401,7 +401,7 @@ struct HFSearchRow: View {
 
             if isExpanded { expandedDetail }
         }
-        .padding(16)
+        .padding(StudioSpacing.l)
         .frame(maxWidth: .infinity, alignment: .leading)
         .kGlass(cornerRadius: StudioRadius.sheet, fallbackFill: T.surface, fallbackStroke: T.glassBorder)
         .task {
@@ -446,11 +446,11 @@ struct HFSearchRow: View {
 
     @ViewBuilder
     private func badgePill(symbol: String, text: String, detail: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .top, spacing: 7) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+            HStack(alignment: .top, spacing: StudioSpacing.s) {
                 Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                    .padding(.top, 1)
+                    .font(.system(.caption, weight: .semibold))
+                    .padding(.top, StudioSpacing.xs)
                 Text(text)
                     .font(T.sans(12, .medium))
                     .fixedSize(horizontal: false, vertical: true)
@@ -461,11 +461,11 @@ struct HFSearchRow: View {
                     .font(T.sans(11))
                     .foregroundColor(T.ink3)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 19)
+                    .padding(.leading, StudioSpacing.l)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, StudioSpacing.s)
+        .padding(.vertical, StudioSpacing.s)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
             .fill(color.opacity(0.09)))
@@ -479,14 +479,14 @@ struct HFSearchRow: View {
         if categoryGuess == .imageGen {
             // Diffusion models can only be installed from the curated Images
             // tab — surface that here instead of a (broken) generic download.
-            HStack(spacing: 4) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: "wand.and.stars")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                 Text("Images tab")
                     .font(T.sans(13, .semibold))
             }
             .foregroundColor(T.accent2)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, StudioSpacing.m)
             .frame(minHeight: 36)
             .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.accent2.opacity(0.12)))
         } else {
@@ -508,14 +508,14 @@ struct HFSearchRow: View {
                 )
                 HapticManager.impact(.medium)
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: StudioSpacing.xs) {
                     Image(systemName: isFailed ? "arrow.clockwise" : "arrow.down")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                     Text(isFailed ? "retry" : (isBlocked ? "incompatible" : "download"))
                         .font(T.sans(13, .semibold))
                 }
                 .foregroundColor(isBlocked ? .white : T.onAccentFill)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, StudioSpacing.m)
                 .frame(minHeight: 36)
                 .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(isBlocked ? T.ink3 : T.accentStrong))
             }
@@ -523,15 +523,15 @@ struct HFSearchRow: View {
             .disabled(isBlocked)
             .opacity(isBlocked ? 0.6 : 1)
         case .enumerating:
-            HStack(spacing: 4) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 9))
+                    .font(.system(.caption2))
                 Text("checking…")
                     .font(T.mono(10))
             }
             .foregroundColor(T.ink3)
         case .downloading:
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Rectangle().fill(T.surface2).frame(height: 2)
@@ -561,7 +561,7 @@ struct HFSearchRow: View {
                 .accessibilityLabel("Cancel download")
             }
         case .paused:
-            HStack(spacing: 4) {
+            HStack(spacing: StudioSpacing.xs) {
                 Button { downloader.start() } label: {
                     Label("Resume", systemImage: "play.fill")
                         .font(T.sans(12, .semibold))
@@ -585,9 +585,9 @@ struct HFSearchRow: View {
     }
 
     private var expandedDetail: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             Rectangle().fill(T.rule).frame(height: 1)
-                .padding(.vertical, 4)
+                .padding(.vertical, StudioSpacing.xs)
 
             if let license = model.licenseTag {
                 KMono(text: "license · \(license)", size: 10, color: T.ink2)
@@ -604,7 +604,7 @@ struct HFSearchRow: View {
                 .lineLimit(2)
                 .truncationMode(.middle)
         }
-        .padding(.top, 2)
+        .padding(.top, StudioSpacing.xs)
     }
 
     // MARK: - Helpers
@@ -655,7 +655,7 @@ struct SearchRowSkeleton: View {
     @Environment(\.koduTheme) private var T
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             // Each shape gets the shimmer modifier individually so the
             // gradient sweep masks the actual placeholder geometry rather
             // than a uniform rectangle behind everything. The cumulative
@@ -664,7 +664,7 @@ struct SearchRowSkeleton: View {
                 .fill(T.surface2)
                 .frame(width: 18, height: 18)
                 .shimmer(duration: 1.4)
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 RoundedRectangle(cornerRadius: StudioRadius.panel)
                     .fill(T.surface2)
                     .frame(height: 12)
@@ -681,7 +681,7 @@ struct SearchRowSkeleton: View {
                 .frame(width: 70, height: 24)
                 .shimmer(duration: 1.4)
         }
-        .padding(16)
+        .padding(StudioSpacing.l)
         .kGlass(cornerRadius: StudioRadius.sheet, fallbackFill: T.surface)
     }
 }

@@ -123,7 +123,7 @@ struct CodingWorkspaceView: View {
         HStack(spacing: ODLayout.elementGap) {
             if !sidebarPinned { ODAppMenuButton(action: onOpenMenu).frame(minWidth: ODLayout.minimumHit, minHeight: ODLayout.minimumHit) }
             Button { sheet = .repository } label: {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text("Code").font(.headline)
                     if let selection = workspace.draft?.selection {
                         Text(selection.fullName + " · " + selection.branch)
@@ -153,23 +153,23 @@ struct CodingWorkspaceView: View {
                     Image(systemName: "ellipsis").frame(minWidth: ODLayout.minimumHit, minHeight: ODLayout.minimumHit)
                 }.accessibilityLabel("Workspace actions").accessibilityIdentifier("coding.actions")
             }
-        }.padding(.horizontal, ODLayout.pageInset).padding(.vertical, 4)
+        }.padding(.horizontal, ODLayout.pageInset).padding(.vertical, StudioSpacing.xs)
     }
 
     @ViewBuilder private var status: some View {
         if let message = controller.error ?? controller.notice {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: StudioSpacing.s) {
                 Image(systemName: controller.error == nil ? "info.circle" : "exclamationmark.circle").accessibilityHidden(true)
                 Text(message).font(.footnote).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                 Button {
                     controller.error = nil; controller.notice = nil
                 } label: { Image(systemName: "xmark").frame(minWidth: 32, minHeight: 32) }.accessibilityLabel("Dismiss workspace message")
-            }.foregroundStyle(ODPalette.secondary).padding(.horizontal, ODLayout.pageInset).padding(.vertical, 6)
+            }.foregroundStyle(ODPalette.secondary).padding(.horizontal, ODLayout.pageInset).padding(.vertical, StudioSpacing.xs)
                 .background(ODPalette.surface).accessibilityIdentifier("coding.status")
         }
         if controller.isBusy {
             HStack { ProgressView(); Text("Working…").font(.caption); Spacer(); Button("Stop") { controller.cancel() } }
-                .padding(.horizontal, ODLayout.pageInset).padding(.vertical, 8)
+                .padding(.horizontal, ODLayout.pageInset).padding(.vertical, StudioSpacing.s)
         }
     }
 
@@ -178,7 +178,7 @@ struct CodingWorkspaceView: View {
             if let file = controller.activeFile {
                 fileTabs
                 Divider()
-                HStack(spacing: 4) {
+                HStack(spacing: StudioSpacing.xs) {
                     Text("Ln \(file.selectedLines.lowerBound)").font(.caption.monospacedDigit())
                         .foregroundStyle(ODPalette.secondary).accessibilityIdentifier("coding.position")
                     Spacer(minLength: 0)
@@ -203,7 +203,7 @@ struct CodingWorkspaceView: View {
                     } label: { Image(systemName: "wand.and.stars").frame(minWidth: ODLayout.minimumHit, minHeight: ODLayout.minimumHit) }
                         .accessibilityLabel("Code actions").accessibilityIdentifier("coding.file.actions")
                     Button("Stage") { Task { await controller.stage() } }
-                        .font(.subheadline.weight(.medium)).padding(.horizontal, 8).frame(minHeight: ODLayout.minimumHit)
+                        .font(.subheadline.weight(.medium)).padding(.horizontal, StudioSpacing.s).frame(minHeight: ODLayout.minimumHit)
                         .disabled(controller.isBusy || workspace.isRunning || !file.hasUnstagedChanges || !workspace.isAvailable)
                         .accessibilityIdentifier("coding.stage")
                 }.padding(.horizontal, ODLayout.pageInset)
@@ -225,11 +225,11 @@ struct CodingWorkspaceView: View {
 
     private var fileTabs: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 4) {
+            HStack(spacing: StudioSpacing.xs) {
                 ForEach(controller.state.files) { file in
-                    HStack(spacing: 4) {
+                    HStack(spacing: StudioSpacing.xs) {
                         Button { controller.select(file.path) } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: StudioSpacing.xs) {
                                 if file.hasUnstagedChanges { Circle().fill(ODPalette.text).frame(width: 5, height: 5) }
                                 Text((file.path as NSString).lastPathComponent).font(.caption.weight(.medium)).lineLimit(1)
                             }.frame(minHeight: 40)
@@ -246,29 +246,29 @@ struct CodingWorkspaceView: View {
                         } label: {
                             Image(systemName: "xmark").font(.caption2).frame(width: 32, height: 40)
                         }.accessibilityLabel("Close \(file.path)")
-                    }.padding(.leading, 10)
-                        .background(file.path == controller.state.activePath ? ODPalette.selected : .clear, in: RoundedRectangle(cornerRadius: 10))
+                    }.padding(.leading, StudioSpacing.s)
+                        .background(file.path == controller.state.activePath ? ODPalette.selected : .clear, in: RoundedRectangle(cornerRadius: StudioRadius.small))
                         .buttonStyle(.plain)
                 }
-            }.padding(.horizontal, ODLayout.pageInset).padding(.vertical, 5)
+            }.padding(.horizontal, ODLayout.pageInset).padding(.vertical, StudioSpacing.xs)
         }.scrollIndicators(.hidden)
     }
 
     private var contextComposer: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             if !controller.state.pinnedPaths.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
                         ForEach(controller.state.pinnedPaths, id: \.self) { path in
                             Button { controller.togglePin(path) } label: {
                                 Label((path as NSString).lastPathComponent, systemImage: "xmark.circle")
-                                    .font(.caption).padding(7).background(ODPalette.selected, in: Capsule())
+                                    .font(.caption).padding(StudioSpacing.s).background(ODPalette.selected, in: Capsule())
                             }.accessibilityLabel("Remove \(path) from context")
                         }
                     }
                 }.scrollIndicators(.hidden)
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: StudioSpacing.s) {
                 TextField("Ask about code… @file or @folder", text: $controller.question, axis: .vertical)
                     .lineLimit(1...3).font(.subheadline).focused($questionFocused)
                     .accessibilityIdentifier("coding.question")
@@ -278,7 +278,7 @@ struct CodingWorkspaceView: View {
                         .background(ODPalette.send, in: Circle())
                 }.disabled(controller.isBusy || controller.activeFile == nil)
                     .accessibilityLabel("Ask assistant about code").accessibilityIdentifier("coding.ask")
-            }.padding(10).background(ODPalette.input, in: RoundedRectangle(cornerRadius: 20))
+            }.padding(StudioSpacing.s).background(ODPalette.input, in: RoundedRectangle(cornerRadius: StudioRadius.panel))
             HStack {
                 Text("Selected code or open file → current chat").font(.caption2).foregroundStyle(ODPalette.secondary)
                 Spacer()
@@ -290,7 +290,7 @@ struct CodingWorkspaceView: View {
                 ShareLink(item: exportURL) { Label("Share export", systemImage: "square.and.arrow.up") }
                     .font(.caption).accessibilityIdentifier("coding.export.share")
             }
-        }.padding(.horizontal, ODLayout.pageInset).padding(.top, 8).padding(.bottom, 6)
+        }.padding(.horizontal, ODLayout.pageInset).padding(.top, StudioSpacing.s).padding(.bottom, StudioSpacing.xs)
     }
 
     @ViewBuilder private func sheetContent(_ destination: Sheet) -> some View {
@@ -370,7 +370,7 @@ struct CodingWorkspaceView: View {
                 List {
                     Section {
                         ForEach(controller.conflicts, id: \.self) { path in
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: StudioSpacing.s) {
                                 Text(path).font(.subheadline.weight(.medium))
                                 Picker("Resolution for \(path)", selection: Binding<Bool?>(
                                     get: { controller.conflictChoices[path] }, set: { controller.conflictChoices[path] = $0 })) {
@@ -435,7 +435,7 @@ private struct CodingFileBrowser: View {
                 TextField("Find file", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("coding.files.search")
                 if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Clear file search") }
-            }.padding(12).background(ODPalette.input, in: RoundedRectangle(cornerRadius: 12)).padding(ODLayout.pageInset)
+            }.padding(StudioSpacing.m).background(ODPalette.input, in: RoundedRectangle(cornerRadius: StudioRadius.tile)).padding(ODLayout.pageInset)
             if !controller.folder.isEmpty && controller.search.isEmpty {
                 Button {
                     controller.folder = (controller.folder as NSString).deletingLastPathComponent
@@ -449,7 +449,7 @@ private struct CodingFileBrowser: View {
                     if entry.isDirectory { query = ""; controller.search = ""; controller.folder = entry.path }
                     else { Task { await controller.open(entry.path); if controller.state.activePath == entry.path { onOpen() } } }
                 } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: StudioSpacing.s) {
                         Image(systemName: entry.isDirectory ? "folder" : "doc.text").foregroundStyle(ODPalette.secondary)
                         Text(controller.search.isEmpty ? (entry.path as NSString).lastPathComponent : entry.path)
                             .font(.subheadline).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)

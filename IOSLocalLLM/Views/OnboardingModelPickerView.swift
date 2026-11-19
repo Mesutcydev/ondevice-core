@@ -262,8 +262,8 @@ struct OnboardingModelPickerView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: StudioSpacing.m) {
+                VStack(alignment: .leading, spacing: StudioSpacing.s) {
                     Text(title).font(.body.weight(.medium)).foregroundStyle(ODPalette.text)
                     Text(summary).font(.footnote).foregroundStyle(.secondary)
                     Text(sizeLabel).font(.footnote).foregroundStyle(.secondary)
@@ -272,7 +272,7 @@ struct OnboardingModelPickerView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if selected { Image(systemName: "checkmark").foregroundStyle(ODPalette.text) }
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, StudioSpacing.s)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -288,34 +288,34 @@ struct OnboardingModelPickerView: View {
         case .fitsComfortably:
             EmptyView()
         case .marginal(let warning):
-            HStack(spacing: 4) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(.caption2, weight: .bold))
                 Text(warning)
                     .font(T.mono(9))
                     .fixedSize(horizontal: false, vertical: true)
 
             }
             .foregroundColor(T.warn)
-            .padding(.top, 4)
+            .padding(.top, StudioSpacing.xs)
         case .wontFit(let warning):
-            HStack(spacing: 4) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: "xmark.octagon.fill")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(.caption2, weight: .bold))
                 Text(warning)
                     .font(T.mono(9))
                     .fixedSize(horizontal: false, vertical: true)
 
             }
             .foregroundColor(T.bad)
-            .padding(.top, 4)
+            .padding(.top, StudioSpacing.xs)
         }
     }
 
     // MARK: - CTA bar
 
     private var ctaBar: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: StudioSpacing.xs) {
             KPrimaryButton(
                 label: ctaLabel,
                 systemImage: needsAnyDownload ? "arrow.down.circle" : "arrow.right",
@@ -323,10 +323,10 @@ struct OnboardingModelPickerView: View {
             ) {
                 commit()
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, StudioSpacing.l)
         }
-        .padding(.top, 12)
-        .padding(.bottom, 14)
+        .padding(.top, StudioSpacing.m)
+        .padding(.bottom, StudioSpacing.m)
         .background { ODPageBackground().ignoresSafeArea() }
     }
 
@@ -370,8 +370,8 @@ struct OnboardingModelPickerView: View {
     }
 
     private var gateBar: some View {
-        VStack(spacing: 14) {
-            VStack(spacing: 6) {
+        VStack(spacing: StudioSpacing.m) {
+            VStack(spacing: StudioSpacing.xs) {
                 Text("Setting up your models")
                     .font(T.sans(17, .semibold))
                     .foregroundColor(T.ink)
@@ -380,22 +380,22 @@ struct OnboardingModelPickerView: View {
                     .foregroundColor(T.ink2)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, StudioSpacing.s)
             }
 
-            VStack(spacing: 10) {
+            VStack(spacing: StudioSpacing.s) {
                 gateProgressRow(label: "Assistant", model: assistantDLModel, settled: assistantSettled)
                 gateProgressRow(label: "Vision", model: visualDLModel, settled: visualSettled)
             }
 
             if anyDownloadFailed {
                 Button { retryDownloads() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
+                    HStack(spacing: StudioSpacing.xs) {
+                        Image(systemName: "arrow.clockwise").font(.system(.caption2, weight: .semibold))
                         Text("Retry download").font(T.mono(11, .semibold))
                     }
                     .foregroundColor(T.bad)
-                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.s)
                     .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.bad.opacity(0.10)))
                     .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(T.bad.opacity(0.4), lineWidth: 0.5))
                 }
@@ -407,13 +407,13 @@ struct OnboardingModelPickerView: View {
                     .font(T.mono(10, .semibold))
                     .tracking(0.5)
                     .foregroundColor(T.ink3)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, StudioSpacing.xs)
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 18)
-        .padding(.bottom, 14)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.l)
+        .padding(.bottom, StudioSpacing.m)
         .frame(maxWidth: .infinity)
         .background(
             // Solid panel (no gradient): a rounded card edge fading the scrim
@@ -426,7 +426,7 @@ struct OnboardingModelPickerView: View {
                         RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
                             .stroke(T.glassBorder, lineWidth: 0.5)
                     )
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, StudioSpacing.s)
             }
             .ignoresSafeArea(edges: .bottom)
         )
@@ -436,7 +436,7 @@ struct OnboardingModelPickerView: View {
     private func gateProgressRow(label: String, model: DownloadableModel?, settled: Bool) -> some View {
         let failed = isFailed(model)
         let progress = settled ? 1.0 : (model?.progress ?? 0)
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             ZStack {
                 if settled {
                     Image(systemName: "checkmark.circle.fill").foregroundColor(T.good)
@@ -447,7 +447,7 @@ struct OnboardingModelPickerView: View {
                 }
             }
             .frame(width: 18, height: 18)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 HStack {
                     KMono(text: label, size: 11, color: T.ink2)
                     Spacer()
@@ -465,7 +465,7 @@ struct OnboardingModelPickerView: View {
                 .frame(height: 3)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.s)
         .kGlass(cornerRadius: StudioRadius.tile, fallbackFill: T.surface)
     }
 

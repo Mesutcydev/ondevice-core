@@ -21,7 +21,7 @@ struct VoiceUITestFixtureView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: StudioSpacing.m) {
             Text("Conversation model")
                 .font(.caption)
                 .accessibilityIdentifier("conversationModelLabel")

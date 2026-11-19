@@ -78,12 +78,12 @@ struct VisualModelComparisonView: View {
                 Section("Models and results") {
                     blindToggle
                     if horizontalSizeClass == .compact {
-                        VStack(spacing: 14) {
+                        VStack(spacing: StudioSpacing.m) {
                             panel(side: .left)
                             panel(side: .right)
                         }
                     } else {
-                        HStack(alignment: .top, spacing: 12) {
+                        HStack(alignment: .top, spacing: StudioSpacing.m) {
                             panel(side: .left)
                             panel(side: .right)
                         }
@@ -117,12 +117,12 @@ struct VisualModelComparisonView: View {
     // MARK: - Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KCaption(text: "CAMERA · A/B")
             KPageTitle(title: "compare vlms", size: 24)
             KMono(text: "run two models on the same image to see which suits you",
                   size: 11, color: T.ink3)
-                .padding(.top, 2)
+                .padding(.top, StudioSpacing.xs)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -131,7 +131,7 @@ struct VisualModelComparisonView: View {
     // MARK: - Image picker
 
     private var imagePickerCard: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: StudioSpacing.s) {
             if let img = image {
                 Image(uiImage: img)
                     .resizable()
@@ -142,7 +142,7 @@ struct VisualModelComparisonView: View {
                 ZStack {
                     Color.clear
                         .frame(height: 140)
-                    VStack(spacing: 6) {
+                    VStack(spacing: StudioSpacing.xs) {
                         Image(systemName: "photo.on.rectangle.angled")
                             .font(.system(size: 22, weight: .light))
                             .foregroundColor(T.ink3)
@@ -163,14 +163,14 @@ struct VisualModelComparisonView: View {
             PhotosPicker(selection: $photoSelection,
                          matching: .images,
                          photoLibrary: .shared()) {
-                HStack(spacing: 6) {
+                HStack(spacing: StudioSpacing.xs) {
                     Image(systemName: "photo")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(.caption2, weight: .medium))
                     Text(hasImage ? "change image" : "pick image")
                         .font(labelFont)
                 }
                 .foregroundColor(fgColor)
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.xs)
                 .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(bgColor))
             }
         }
@@ -179,7 +179,7 @@ struct VisualModelComparisonView: View {
     // MARK: - Prompt
 
     private var promptCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             Text("Ask both models")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(T.ink2)
@@ -187,7 +187,7 @@ struct VisualModelComparisonView: View {
                 .font(.body)
                 .foregroundColor(T.ink)
                 .lineLimit(2...4)
-                .padding(10)
+                .padding(StudioSpacing.s)
                 .background(T.surface2, in: RoundedRectangle(cornerRadius: StudioRadius.small))
         }
     }
@@ -196,7 +196,7 @@ struct VisualModelComparisonView: View {
 
     private var blindToggle: some View {
         Toggle(isOn: $blind) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text("Blind comparison")
                     .font(.body.weight(.medium))
                     .foregroundColor(T.ink)
@@ -218,10 +218,10 @@ struct VisualModelComparisonView: View {
 
     @ViewBuilder
     private var voteCard: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: StudioSpacing.s) {
             KCaption(text: "VERDICT")
             if let outcome = votedOutcome {
-                HStack(spacing: 6) {
+                HStack(spacing: StudioSpacing.xs) {
                     Image(systemName: "checkmark.seal.fill").foregroundColor(T.accent)
                     Text(verdictLabel(outcome))
                         .font(T.mono(10, .semibold))
@@ -234,14 +234,14 @@ struct VisualModelComparisonView: View {
                                   : "which model read the image better?",
                       size: 10, color: T.ink3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) {
+                HStack(spacing: StudioSpacing.s) {
                     voteButton(title: "← left", outcome: .aWins)
                     voteButton(title: "tie", outcome: .tie)
                     voteButton(title: "right →", outcome: .bWins)
                 }
             }
         }
-        .padding(12)
+        .padding(StudioSpacing.m)
         .kGlass(cornerRadius: StudioRadius.tile, fallbackFill: T.surface)
     }
 
@@ -255,7 +255,7 @@ struct VisualModelComparisonView: View {
                 .font(T.mono(11, .semibold))
                 .foregroundColor(T.ink)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
+                .padding(.vertical, StudioSpacing.s)
                 .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.surface2))
                 .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(T.rule, lineWidth: 1))
         }
@@ -304,15 +304,15 @@ struct VisualModelComparisonView: View {
         let output = side == .left ? leftOutput : rightOutput
         let tps = side == .left ? leftTPS : rightTPS
         let running = side == .left ? leftRunning : rightRunning
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             Text(side == .left ? "MODEL A" : "MODEL B")
                 .font(.caption2.weight(.semibold))
                 .tracking(0.7)
                 .foregroundStyle(T.ink3)
             modelPicker(side: side, currentID: id)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: StudioSpacing.s) {
                 if running {
-                    HStack(spacing: 6) {
+                    HStack(spacing: StudioSpacing.xs) {
                         ProgressView().controlSize(.small).tint(T.accent)
                         Text("Generating…")
                     }
@@ -326,7 +326,7 @@ struct VisualModelComparisonView: View {
                     .foregroundStyle(output.isEmpty ? T.ink3 : T.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(12)
+            .padding(StudioSpacing.m)
             .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
             .background(T.surface2, in: RoundedRectangle(cornerRadius: StudioRadius.panel))
         }
@@ -341,7 +341,7 @@ struct VisualModelComparisonView: View {
                 Button(m.displayName) { setID(m.sourceRepoID, for: side) }
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 // While judging blind, mask identity with a neutral slot
                 // label so panel position can't bias the vote.
                 let masked = blind && !revealed
@@ -362,7 +362,7 @@ struct VisualModelComparisonView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundColor(T.ink3)
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(T.surface2, in: RoundedRectangle(cornerRadius: StudioRadius.small))
         }
@@ -380,16 +380,16 @@ struct VisualModelComparisonView: View {
 
     private var runButton: some View {
         let reason = blockerReason
-        return VStack(spacing: 6) {
+        return VStack(spacing: StudioSpacing.xs) {
             Button {
                 Task { await runComparison() }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: StudioSpacing.xs) {
                     if leftRunning || rightRunning {
                         ProgressView().scaleEffect(0.7).tint(T.bg)
                     } else {
                         Image(systemName: "play.fill")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(.caption2, weight: .semibold))
                     }
                     Text(leftRunning ? "running left…"
                          : rightRunning ? "running right…"
@@ -398,7 +398,7 @@ struct VisualModelComparisonView: View {
                         .tracking(0.5)
                 }
                 .foregroundColor(T.bg)
-                .padding(.horizontal, 16).padding(.vertical, 10)
+                .padding(.horizontal, StudioSpacing.l).padding(.vertical, StudioSpacing.s)
                 .frame(maxWidth: .infinity)
                 .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(canRun ? T.ink : T.ink3))
             }

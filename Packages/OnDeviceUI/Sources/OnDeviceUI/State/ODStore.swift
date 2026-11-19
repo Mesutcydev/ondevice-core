@@ -166,6 +166,7 @@ public final class ODStore: ObservableObject {
         case .sendMessage, .sendMessageWithAttachments: reason = "Sending a chat message"
         case .generateImage: reason = "Creating an image"
         case .analyzeLens: reason = "Analyzing an image"
+        case .capture(let mode, _) where mode.needsOmni: reason = "Analyzing an image"
         case .selectLensModel, .openModelPicker: reason = "Changing the active model"
         default: reason = nil
         }

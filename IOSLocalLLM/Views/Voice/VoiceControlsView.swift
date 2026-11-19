@@ -23,14 +23,14 @@ struct VoiceControlsView: View {
             HapticManager.impact(.light)
             voiceService.speak(text)
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: "speaker.wave.2")
-                    .font(.system(size: 12))
+                    .font(.system(.caption))
                 Text("read")
                     .font(T.mono(12))
             }
             .foregroundColor(T.ink2)
-            .padding(.horizontal, 10).padding(.vertical, 8)
+            .padding(.horizontal, StudioSpacing.s).padding(.vertical, StudioSpacing.s)
             .kGlass(cornerRadius: StudioRadius.small, fallbackFill: T.surface)
         }
         .buttonStyle(.plain)
@@ -41,14 +41,14 @@ struct VoiceControlsView: View {
             HapticManager.impact(.light)
             voiceService.stop()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: "stop.circle")
-                    .font(.system(size: 12))
+                    .font(.system(.caption))
                 Text("stop")
                     .font(T.mono(12, .semibold))
             }
             .foregroundColor(T.warn)
-            .padding(.horizontal, 10).padding(.vertical, 8)
+            .padding(.horizontal, StudioSpacing.s).padding(.vertical, StudioSpacing.s)
             .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.warn.opacity(0.12)))
         }
         .buttonStyle(.plain)
@@ -63,7 +63,7 @@ struct VoicePlaybackStatusBadge: View {
 
     var body: some View {
         if voiceService.isPlaying {
-            HStack(spacing: 5) {
+            HStack(spacing: StudioSpacing.xs) {
                 SpeakerAnimationView()
                 KMono(text: "speaking via \(voiceService.currentEngineKind.shortName.lowercased())…",
                        size: 10, color: T.ink3)
@@ -83,7 +83,7 @@ struct SpeakerAnimationView: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion || scenePhase != .active)) { context in
             let phase = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate * .pi * 2
-            HStack(spacing: 2) {
+            HStack(spacing: StudioSpacing.xs) {
                 ForEach(0..<3) { i in
                     RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
                         .fill(T.ink2)
