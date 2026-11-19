@@ -1,0 +1,9 @@
+Design pass and fixes, on top of 2.1.7 (111):
+• One spacing, corner and text scale across the app. Home rows line up with their headers, Models cards and headers share one edge, the sidebar grid fills every row, and icons grow with your text size.
+• Bigger tap targets: the Use button in Models, the sidebar Search and Settings buttons, and Image studio prompt chips are now 44 pt.
+• Lens keeps the prompt you pick in Prompt and capture options (for example Review code) instead of resetting it on every capture.
+• Ending a minimized voice conversation from the bar now asks first. The "Talk to Token AI" shortcut starts a conversation.
+• A photo that can't be opened, or an image model that can't be deleted, now shows a message.
+• "New chat", "Search chats" and "On device" are used everywhere for the same things.
+
+Please try: pick Review code in Lens prompt options and take two captures; end voice from the bottom bar; open Models, Settings and the sidebar at a large text size; run the "Talk to Token AI" shortcut.
