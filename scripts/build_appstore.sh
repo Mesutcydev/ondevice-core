@@ -6,21 +6,27 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 usage() {
-  echo "Usage: $0 [--preflight] [--enable-pcc] [--lfm3] TEAM_ID"
+  echo "Usage: $0 [--preflight] [--enable-pcc] [--lfm3|--lfm3-omni|--bonsai25] TEAM_ID"
   echo "Select shipping Xcode with DEVELOPER_DIR; set ONDEVICE_DERIVED_DATA to reuse a cache."
   echo "Set ONDEVICE_SOURCE_PACKAGES to reuse the reviewed package checkout cache."
   echo "Optional API signing: ONDEVICE_ASC_KEY_PATH, ONDEVICE_ASC_KEY_ID, ONDEVICE_ASC_ISSUER_ID."
-  echo "--lfm3 selects the separately bootstrapped experimental LFM3 runtime."
+  echo "--lfm3 selects the separately bootstrapped experimental LFM3 runtime (b11938)."
+  echo "--lfm3-omni selects the b11960 LFM3-Omni runtime (Omni features)."
+  echo "--bonsai25 selects the PTQ1_0 port of b11960 (Omni features + Bonsai 2.5)."
 }
 PREFLIGHT=NO
 PCC=NO
 LFM3=NO
+LFM3_OMNI=NO
+BONSAI25=NO
 TEAM=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --preflight) PREFLIGHT=YES ;;
     --enable-pcc) PCC=YES ;;
     --lfm3) LFM3=YES ;;
+    --lfm3-omni) LFM3_OMNI=YES ;;
+    --bonsai25) BONSAI25=YES ;;
     --help|-h) usage; exit 0 ;;
     --*) usage; exit 2 ;;
     *) [[ -z "$TEAM" ]] || { usage; exit 2; }; TEAM="$1" ;;
@@ -31,6 +37,12 @@ done
 python3 scripts/verify_appstore.py --source
 if [[ "$LFM3" == YES ]]; then
   python3 scripts/bootstrap_lfm3_runtime.py --check
+fi
+if [[ "$LFM3_OMNI" == YES ]]; then
+  python3 scripts/bootstrap_lfm3_omni_runtime.py --check
+fi
+if [[ "$BONSAI25" == YES ]]; then
+  ./scripts/build_bonsai25_runtime.sh --check
 fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 # Verified against Apple's release page on 2026-10-09. Override only with a
@@ -128,7 +140,20 @@ xcodebuild archive -workspace TokenAI.xcworkspace -scheme TokenAI \
   > "$OUT/archive.log" 2>&1 \
   || { tail -60 "$OUT/archive.log"; exit 1; }
 }
-if [[ "$LFM3" == YES ]]; then
+if [[ "$BONSAI25" == YES ]]; then
+  archive_with_runtime -jobs 4 SWIFT_COMPILATION_MODE=singlefile \
+    ONDEVICE_LFM3_SWIFT_FLAG=LFM3_EXPERIMENTAL \
+    ONDEVICE_LFM3_OMNI_SWIFT_FLAG=LFM3_OMNI \
+    ONDEVICE_BONSAI25_SWIFT_FLAG=BONSAI25_PTQ1 \
+    "ONDEVICE_LLAMA_FRAMEWORK_DIR=$ROOT/build/LFM3OmniPrismNative" \
+    "ONDEVICE_LLAMA_SOURCE=$ROOT/build/bonsai25-port/llama.cpp"
+elif [[ "$LFM3_OMNI" == YES ]]; then
+  archive_with_runtime -jobs 4 SWIFT_COMPILATION_MODE=singlefile \
+    ONDEVICE_LFM3_SWIFT_FLAG=LFM3_EXPERIMENTAL \
+    ONDEVICE_LFM3_OMNI_SWIFT_FLAG=LFM3_OMNI \
+    "ONDEVICE_LLAMA_FRAMEWORK_DIR=$ROOT/build/LFM3OmniNative" \
+    "ONDEVICE_LLAMA_SOURCE=$ROOT/build/LFM3OmniNative/cache/llama.cpp-8642541b255bfb5dc39cd351a178be09013a55d6"
+elif [[ "$LFM3" == YES ]]; then
   archive_with_runtime -jobs 4 SWIFT_COMPILATION_MODE=singlefile \
     ONDEVICE_LFM3_SWIFT_FLAG=LFM3_EXPERIMENTAL \
     "ONDEVICE_LLAMA_FRAMEWORK_DIR=$ROOT/build/LFM3Native" \
