@@ -203,6 +203,11 @@ final class DownloadableModel: ObservableObject, Identifiable {
             ToastCenter.shared.error("Model needs more memory", detail: "MiniCPM 35B requires a device with at least 12 GB RAM. Choose the 1B model on this device.")
             return
         }
+        if Bonsai25Catalog.isPTQ1(sourceRepoID),
+           MemoryAdvisor.deviceTotalRAM < Bonsai25Catalog.ptq1MinimumPhysicalMemory {
+            ToastCenter.shared.error("Model needs more memory", detail: Bonsai25Catalog.ptq1MemoryRequirement)
+            return
+        }
         if let compatibility = platformCompatibility,
            !compatibility.supportsCurrentPlatform {
             ToastCenter.shared.error(
@@ -880,10 +885,18 @@ final class ModelDownloadCenter: ObservableObject {
                         destination: dest,
                         branch: preset.repoID == LFM3Catalog.text.repoID
                             ? LFM3Catalog.text.revision
-                            : (Edge0ModelFamily.resolve(repoID: preset.repoID)?.pinnedRevision ?? "main")
+                            : (preset.repoID == Bonsai25Catalog.ptq1RepoID
+                                ? Bonsai25Catalog.ptq1Revision
+                                : (Edge0ModelFamily.resolve(repoID: preset.repoID)?.pinnedRevision ?? "main"))
                     )
                     if preset.repoID == LFM3Catalog.text.repoID {
                         downloader.fileAllowlist = LFM3Catalog.text.fileAllowlist
+                    }
+                    // The GGUF repository also carries PQ2_0, Q2_0 and an mmproj
+                    // projector (21 GB together). Only the PTQ1_0 text file is a
+                    // validated, iPhone-sized download.
+                    if preset.repoID == Bonsai25Catalog.ptq1RepoID {
+                        downloader.fileAllowlist = Bonsai25Catalog.ptq1FileAllowlist
                     }
                     // One packed checkpoint + tokenizer/config. The repo may
                     // carry extra artifacts; a complete runnable model is
@@ -921,7 +934,9 @@ final class ModelDownloadCenter: ObservableObject {
                 capabilities: preset.capabilities,
                 longDescription: preset.repoID == LFM3Catalog.text.repoID
                     ? "Liquid AI's compact local text model. LFM Open License v1.0 applies, including a commercial revenue threshold."
-                    : nil,
+                    : (preset.repoID == Bonsai25Catalog.ptq1RepoID
+                        ? "PrismML's ternary 27B at 1.75 bits per weight, text only. Runs through the app's patched llama.cpp runtime with a 4K window; the 6 GB file fits the Metal budget on 12 GB phones. Apache-2.0, based on Qwen3.8-27B."
+                        : nil),
                 runtime: preset.runtime,
                 approxRAMBytes: preset.approxRAMBytes,
                 contextWindowTokens: preset.contextWindowTokens,

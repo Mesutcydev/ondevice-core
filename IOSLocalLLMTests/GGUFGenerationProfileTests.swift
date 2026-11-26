@@ -32,6 +32,35 @@ final class GGUFGenerationProfileTests: XCTestCase {
         XCTAssertEqual(profile, .standard)
     }
 
+    func test_bonsai25UsesLargerBoundedContextAndHonorsSafetyCap() {
+        let profile = GGUFGenerationProfile.resolve(
+            repoID: Bonsai25Catalog.ptq1RepoID,
+            displayName: "Ternary Bonsai 2.5 27B"
+        )
+        XCTAssertEqual(profile, .bonsai25)
+        XCTAssertEqual(profile.contextTokens, 8_192)
+        XCTAssertEqual(profile.inputBudget(requestedOutputTokens: 4_096), 4_080)
+        XCTAssertEqual(profile.clampedOutputTokens(4_096), 4_096)
+        XCTAssertEqual(GGUFGenerationProfile.outputTokenCap(
+            isGGUF: true, profile: profile, requested: 4_096, thermalCap: 1_536
+        ), 1_536)
+        XCTAssertGreaterThan(Bonsai25Catalog.ptq1AdditionalContextHeadroom, 0)
+    }
+
+    @MainActor
+    func test_bonsai25DefaultOutputAndSavedOverride() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let store = AssistantModelSettingsStore(defaults: defaults)
+        let app = AppSettings.shared
+        let repo = Bonsai25Catalog.ptq1RepoID
+        var profile = store.effectiveSettings(for: repo, supportsThinking: true, appSettings: app)
+        XCTAssertEqual(profile.maxTokens, 4_096)
+        profile.maxTokens = 1_024
+        store.save(profile, for: repo, supportsThinking: true)
+        XCTAssertEqual(store.effectiveSettings(for: repo, supportsThinking: true, appSettings: app).maxTokens, 1_024)
+    }
+
     func test_llamaAndGemma3Imports_getStandardProfile() {
         XCTAssertEqual(
             GGUFGenerationProfile.resolve(

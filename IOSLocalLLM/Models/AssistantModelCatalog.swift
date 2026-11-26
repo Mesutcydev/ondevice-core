@@ -560,7 +560,7 @@ enum AssistantModelCatalog {
             contextWindowTokens: 4096,
             capabilities: []
         ),
-    ]
+    ] + Bonsai25Catalog.ptq1Presets
 
     /// Returns the AssistantModel matching the stored settings, or the first
     /// preset if the stored ID is unknown.

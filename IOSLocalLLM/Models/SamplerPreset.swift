@@ -156,13 +156,20 @@ struct AssistantModelGenerationSettings: Codable, Equatable, Sendable {
         )
     }
 
-    /// A model card's recommended sampling, used when the user has not saved
-    /// a profile for that model. Nil keeps the app-wide settings.
+    /// Model-specific defaults used when no profile has been saved. Nil keeps
+    /// the app-wide settings.
     static func publisherDefaults(
         for repositoryID: String,
         from settings: AppSettings,
         supportsThinking: Bool
     ) -> Self? {
+        if Bonsai25Catalog.isPTQ1(repositoryID) {
+            // Give code generation room for a complete answer by default.
+            // A saved per-model profile still takes precedence.
+            var defaults = appDefaults(from: settings, supportsThinking: supportsThinking)
+            defaults.maxTokens = Bonsai25Catalog.ptq1DefaultOutputTokens
+            return defaults
+        }
         // Liquid's LFM3 card: --temp 0.1 --top-k 50 --repeat-penalty 1.1.
         guard LFM3Catalog.isFamily(repositoryID) else { return nil }
         var defaults = appDefaults(from: settings, supportsThinking: supportsThinking)

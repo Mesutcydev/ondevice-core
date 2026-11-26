@@ -203,13 +203,13 @@ struct AssistantModelSettingsView: View {
                     Toggle("Customize this model", isOn: $isCustomized)
                 } footer: {
                     Text(hasPublisherDefaults
-                         ? "Off uses the model card's recommended sampling with your other Assistant settings. Turn it on to save an independent profile for this model."
+                         ? "Off uses defaults for this model with your other Assistant settings. Turn it on to save an independent profile for this model."
                          : "Off uses the app-wide Assistant settings. Turn it on to save an independent profile for this model.")
                 }
 
                 AssistantModelSettingsSummarySection(
                     settings: displayedSettings,
-                    sourceLabel: isCustomized ? "Custom profile" : (hasPublisherDefaults ? "Model card defaults" : "App defaults")
+                    sourceLabel: isCustomized ? "Custom profile" : (hasPublisherDefaults ? "Model defaults" : "App defaults")
                 )
 
                 if isCustomized {
@@ -220,7 +220,7 @@ struct AssistantModelSettingsView: View {
                     AssistantModelSamplingSettingsSection(settings: $draft)
 
                     Section {
-                        Button(hasPublisherDefaults ? "Reset to model card defaults" : "Reset to app defaults", role: .destructive) {
+                        Button(hasPublisherDefaults ? "Reset to model defaults" : "Reset to app defaults", role: .destructive) {
                             isCustomized = false
                             HapticManager.selection()
                         }
@@ -257,8 +257,8 @@ struct AssistantModelSettingsView: View {
         isCustomized ? draft : baseline
     }
 
-    /// What generation uses without a saved profile: the model card's
-    /// recommendation when it has one, otherwise the app-wide settings.
+    /// What generation uses without a saved profile: model-specific defaults
+    /// when available, otherwise the app-wide settings.
     private var baseline: AssistantModelGenerationSettings {
         publisherDefaults ?? .appDefaults(from: appSettings, supportsThinking: target.supportsThinking)
     }

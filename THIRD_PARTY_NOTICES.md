@@ -264,3 +264,16 @@ use restrictions remain release checks described in the App Store audit.
 - Optional downloaded weights are not included in this source distribution.
 - Token's text and vision adapters use the pinned PrismML MLX Hadamard primitives and
   the existing Qwen3.5 implementation; no publisher Python code is shipped.
+
+### Ternary Bonsai 2.5 27B (optional download, GGUF)
+
+- Publisher: PrismML; https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF
+- Base model: Qwen/Qwen3.8-27B (Apache-2.0).
+- Audited revision: `28a7093cc25bc151cc2b284c5570f12ce343fdcf`.
+- License: [Apache-2.0](LICENSES/Models/Ternary-Bonsai-2.5-27B-LICENSE.txt);
+  [publisher notice](LICENSES/Models/Ternary-Bonsai-2.5-27B-NOTICE.txt).
+- Optional downloaded weights are not included in this source distribution. The
+  downloader fetches only `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf`; the PQ2_0, Q2_0,
+  mmproj and publisher runtime files are not downloaded.
+- The runtime decodes the PTQ1_0 tensor type with the tracked
+  `Patches/llama.cpp-b11960-ptq1_0.patch`; no publisher source is shipped.

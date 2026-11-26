@@ -352,6 +352,7 @@ enum AssistantGenerationBudget {
 enum GGUFGenerationProfile: Equatable, Sendable {
     case compact   // recurrent Gemma 3n / Gemma 4 E-series
     case standard  // every other imported GGUF
+    case bonsai25  // PTQ1 27B, with extra room for code generation
 
     static let compactContextTokens = 512
     /// Recurrent / sliding-window Gemma decodes with a fixed-size state, so
@@ -371,7 +372,8 @@ enum GGUFGenerationProfile: Equatable, Sendable {
     /// display name) so `local_gemma-4-e4b-…`-style imports are covered
     /// regardless of how the user named the folder.
     static func resolve(repoID: String, displayName: String) -> Self {
-        isRecurrentGemma("\(repoID) \(displayName)") ? .compact : .standard
+        if Bonsai25Catalog.isPTQ1(repoID) { return .bonsai25 }
+        return isRecurrentGemma("\(repoID) \(displayName)") ? .compact : .standard
     }
 
     /// Gemma 3n (all sizes) and Gemma 4 E2B/E4B share the recurrent /
@@ -392,6 +394,7 @@ enum GGUFGenerationProfile: Equatable, Sendable {
         switch self {
         case .compact:  return Self.compactContextTokens
         case .standard: return Self.standardContextTokens
+        case .bonsai25: return Bonsai25Catalog.ptq1ContextTokens
         }
     }
 
@@ -401,15 +404,15 @@ enum GGUFGenerationProfile: Equatable, Sendable {
         switch self {
         case .compact:
             return Self.compactInputBudget
-        case .standard:
+        case .standard, .bonsai25:
             // Reserve at most half the window for the reply, as the bridge
             // does (`LlamaCppBridge` trims prompts to context - min(maxTokens,
             // context / 2)). Reserving a 3072-token reply here left ~1000
             // prompt tokens, so a PDF summary saw ~250 tokens of the file
             // while CodeLens, with the same model, saw ~2000. A short prompt
             // still lets the bridge give the reply the rest of the window.
-            let outputReserve = min(max(1, requestedOutputTokens), Self.standardContextTokens / 2)
-            return max(256, Self.standardContextTokens - outputReserve - 16)
+            let outputReserve = min(max(1, requestedOutputTokens), contextTokens / 2)
+            return max(256, contextTokens - outputReserve - 16)
         }
     }
 
@@ -417,10 +420,10 @@ enum GGUFGenerationProfile: Equatable, Sendable {
     func clampedOutputTokens(_ requested: Int) -> Int {
         switch self {
         case .compact:  return min(requested, Self.compactMaxOutputTokens)
-        case .standard:
+        case .standard, .bonsai25:
             return min(
                 requested,
-                Self.standardContextTokens - Self.standardReservedInputTokens - 16
+                contextTokens - Self.standardReservedInputTokens - 16
             )
         }
     }
@@ -444,7 +447,7 @@ enum GGUFGenerationProfile: Equatable, Sendable {
     /// turns and keep them via their chat template.
     func messagesForRuntime(_ messages: [ChatMessage]) -> [ChatMessage] {
         switch self {
-        case .standard:
+        case .standard, .bonsai25:
             return messages
         case .compact:
             return messages.compactMap { message in
@@ -475,7 +478,7 @@ enum GGUFGenerationProfile: Equatable, Sendable {
         leaveLastAssistantOpen: Bool = false
     ) -> String {
         switch self {
-        case .standard:
+        case .standard, .bonsai25:
             return messages.formattedWithTemplate(
                 template,
                 enableThinking: enableThinking,
@@ -1997,9 +2000,8 @@ final class CodingAssistantService: ObservableObject {
                 // community quants abort while reserving the advertised 128K
                 // context on iOS, so only that family keeps the compact
                 // 512-token context (matching the upstream llama-simple
-                // execution path). Every other imported GGUF gets a bounded
-                // 4K window — the previous blanket 512 truncated all replies
-                // to ~128 tokens mid-sentence.
+                // execution path). Other imports get a bounded window, with
+                // extra context reserved for the Bonsai 2.5 code model.
                 let context = UInt32(ggufProfile.contextTokens)
                 let fileBytes = ((try? FileManager.default.attributesOfItem(atPath: modelURL.path))?[.size] as? NSNumber)?.int64Value ?? 0
                 let available = MemoryAdvisor.availableMemoryForModel
@@ -2022,9 +2024,11 @@ final class CodingAssistantService: ObservableObject {
                     }
                     try MiniCPMV47Artifacts.validate(in: directory)
                 }
-                let minimumNeeded = usesMiniCPM35B
+                let baseMinimumNeeded = usesMiniCPM35B
                     ? max(loadPolicy.minimumAvailableBytes, miniCPMTextProfile.minimumAvailableBytes)
                     : loadPolicy.minimumAvailableBytes
+                let minimumNeeded = baseMinimumNeeded + (ggufProfile == .bonsai25
+                    ? Bonsai25Catalog.ptq1AdditionalContextHeadroom : 0)
                 guard GGUFLoadAdmission.shouldAdmit(
                     fileBytes: fileBytes,
                     available: available,
@@ -2923,7 +2927,7 @@ final class CodingAssistantService: ObservableObject {
                 repetitionPenalty: Float(repPenalty),
                 seed: seed.map { UInt32(truncatingIfNeeded: $0) }
             )
-            let reuseGGUFContext = ggufProfile == .standard
+            let reuseGGUFContext = ggufProfile != .compact
             Diagnostics.shared.breadcrumb(
                 "GGUF generation start · footprint=\(MemoryAdvisor.physFootprint) · headroom=\(MemoryAdvisor.availableMemoryForModel)",
                 category: "assistant"

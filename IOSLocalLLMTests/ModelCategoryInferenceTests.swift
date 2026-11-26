@@ -531,17 +531,31 @@ final class ModelCategoryInferenceTests: XCTestCase {
         XCTAssertTrue(ModelCapability.inferred(repoID: "google/gemma-2-2b-it").contains(.multilingual))
     }
 
-    func test_bonsaiCatalog_containsAllPublishedMLXVariants() {
+    func test_bonsaiCatalog_containsAllPublishedVariants() {
         let bonsai = AssistantModelCatalog.presets.filter { $0.repoID.lowercased().contains("bonsai") }
-        XCTAssertEqual(bonsai.count, 9)
-        XCTAssertEqual(Set(bonsai.map(\.id)), [
+        let mlxIDs: Set<String> = [
             "bonsai-2-9b-ternary", "bonsai-27b-1bit", "bonsai-27b-ternary",
             "bonsai-8b-1bit", "bonsai-8b-ternary",
             "bonsai-4b-1bit", "bonsai-4b-ternary",
             "bonsai-1.7b-1bit", "bonsai-1.7b-ternary",
-        ])
+        ]
+        // The PTQ1_0 GGUF entry exists only when the patched runtime is selected.
+        var expected = mlxIDs
+        if Bonsai25Catalog.isEnabled { expected.insert("bonsai-2.5-27b-ptq1") }
+        XCTAssertEqual(bonsai.count, expected.count)
+        XCTAssertEqual(Set(bonsai.map(\.id)), expected)
         XCTAssertTrue(bonsai.allSatisfy { $0.downloadSizeBytes != nil })
         XCTAssertTrue(bonsai.allSatisfy { $0.supportsThinking })
+        let ptq1 = bonsai.first { $0.id == "bonsai-2.5-27b-ptq1" }
+        if Bonsai25Catalog.isEnabled {
+            XCTAssertNotNil(ptq1)
+            XCTAssertEqual(ptq1?.runtime, .llamaCpp)
+            XCTAssertEqual(ptq1?.contextWindowTokens, Bonsai25Catalog.ptq1ContextTokens)
+            XCTAssertEqual(ptq1?.downloadSizeBytes, Bonsai25Catalog.ptq1Bytes)
+            XCTAssertFalse(ptq1?.supportsVision ?? true)
+        } else {
+            XCTAssertNil(ptq1)
+        }
     }
 
     @MainActor
