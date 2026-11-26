@@ -370,14 +370,6 @@ targets:
           set -e
           # The PTQ1_0 catalog entry needs its runtime; the runtime only exists
           # for this entry. Refuse either half on its own.
-          if [ "${ONDEVICE_BONSAI25_SWIFT_FLAG}" = "BONSAI25_PTQ1" ] && [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" != "${SRCROOT}/build/LFM3OmniPrismNative" ]; then
-            echo "error: BONSAI25_PTQ1 requires ONDEVICE_LLAMA_FRAMEWORK_DIR=build/LFM3OmniPrismNative" >&2
-            exit 1
-          fi
-          if [ "${ONDEVICE_LFM3_SWIFT_FLAG}" = "LFM3_EXPERIMENTAL" ]; then
-          set -e
-          # The PTQ1_0 catalog entry needs its runtime; the runtime only exists
-          # for this entry. Refuse either half on its own.
           if [ "${ONDEVICE_BONSAI25_SWIFT_FLAG}" != "" ] && [ "${ONDEVICE_BONSAI25_SWIFT_FLAG}" != "BONSAI25_PTQ1" ]; then
             echo "error: unsupported ONDEVICE_BONSAI25_SWIFT_FLAG: ${ONDEVICE_BONSAI25_SWIFT_FLAG}" >&2
             exit 1
@@ -410,18 +402,6 @@ targets:
               test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/LFM3Native/cache/llama.cpp-19cce6919992fdffd92e0ac152caaf1e2b8f254e"
               test -z "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}"
               test -z "${ONDEVICE_BONSAI25_SWIFT_FLAG}"
-              python3 "${SRCROOT}/scripts/bootstrap_lfm3_runtime.py" --check
-            fi
-          else
-            test -z "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}"
-          fi
-              test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/LFM3OmniNative/cache/llama.cpp-8642541b255bfb5dc39cd351a178be09013a55d6"
-              test "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}" = "LFM3_OMNI"
-              python3 "${SRCROOT}/scripts/bootstrap_lfm3_omni_runtime.py" --check
-            else
-              test "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/LFM3Native"
-              test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/LFM3Native/cache/llama.cpp-19cce6919992fdffd92e0ac152caaf1e2b8f254e"
-              test -z "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}"
               python3 "${SRCROOT}/scripts/bootstrap_lfm3_runtime.py" --check
             fi
           else
