@@ -1,0 +1,5 @@
+• New optional model: Ternary Bonsai 2.5 27B for on-device text chat, reasoning and coding. The approximately 6 GB download requires a supported device with at least 12 GB RAM. This model supports text input.
+• More room for code and HTML: Bonsai 2.5 now uses an 8,192-token context and a default reply budget of 4,096 tokens. Saved model settings and device safety limits still apply.
+• Model settings now clearly identify model-specific defaults.
+
+Please test Bonsai 2.5 on a supported 12 GB device: download it from Models, ask for a complete HTML page, preview the result and check reply length, speed and memory behavior. If you saved a shorter custom reply limit, reset the model settings or select 4,096 tokens.

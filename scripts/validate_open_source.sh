@@ -112,13 +112,18 @@ if len(project_versions) != 1:
     )
 
 version = project_versions.pop()
+if version == "$(MARKETING_VERSION)":
+    marketing_versions = set(re.findall(r'MARKETING_VERSION:\s*"([^"]+)"', project_text))
+    if len(marketing_versions) != 1:
+        raise SystemExit("error: project.yml must declare one MARKETING_VERSION")
+    version = marketing_versions.pop()
 for plist_path in (
     Path("IOSLocalLLM/Info.plist"),
     Path("IOSLocalLLMShareExtension/Info.plist"),
 ):
     with plist_path.open("rb") as plist_file:
         plist_version = plistlib.load(plist_file)["CFBundleShortVersionString"]
-    if plist_version != version:
+    if plist_version not in (version, "$(MARKETING_VERSION)"):
         raise SystemExit(
             f"error: {plist_path} version {plist_version} does not match {version}"
         )

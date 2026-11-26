@@ -100,7 +100,7 @@ if [[ "$PREFLIGHT" == YES ]]; then
   exit 0
 fi
 
-VERSION="$(awk -F'"' '/CFBundleShortVersionString:/ {print $2; exit}' project.yml)"
+VERSION="$(awk -F'"' '/MARKETING_VERSION:/ {print $2; exit}' project.yml)"
 BUILD="$(awk -F'"' '/CURRENT_PROJECT_VERSION:/ {print $2; exit}' project.yml)"
 OUT="$ROOT/build/appstore/$VERSION-$BUILD"
 ARCHIVE="$OUT/TokenAI.xcarchive"

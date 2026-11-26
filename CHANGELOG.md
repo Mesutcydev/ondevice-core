@@ -3,6 +3,14 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and intends to use semantic version tags for source releases.
 
+## [2.3] - 2026-11-26
+
+- Added the optional Ternary Bonsai 2.5 27B PTQ1_0 text model for on-device
+  chat, reasoning and coding on supported devices with at least 12 GB RAM.
+- Increased Bonsai 2.5's bounded context to 8,192 tokens and its default reply
+  budget to 4,096 tokens, with additional memory admission headroom and existing
+  thermal safeguards. Saved per-model settings still take precedence.
+
 ## [2.1.1] - 2026-10-28
 
 - Added optional Liquid AI LFM3 1.7B (text) and LFM3 VL 2B (images)

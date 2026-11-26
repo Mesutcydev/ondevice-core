@@ -1,0 +1,4 @@
+{
+  "whatsNew": "• Nuevo modelo opcional: Ternary Bonsai 2.5 27B para chat de texto, razonamiento y programación en el dispositivo. La descarga de unos 6 GB requiere un dispositivo compatible con al menos 12 GB de RAM. Este modelo admite entradas de texto.\n• Más espacio para código y HTML: Bonsai 2.5 utiliza ahora un contexto de 8192 tokens y un límite predeterminado de 4096 tokens por respuesta. Se siguen aplicando los ajustes guardados del modelo y los límites de seguridad del dispositivo.\n• Los ajustes del modelo identifican con más claridad los valores predeterminados de cada modelo.",
+  "promotionalText": "Nuevo: Bonsai 2.5 27B para chat, razonamiento y código en el dispositivo, con respuestas HTML más largas. Requiere 12 GB de RAM y una descarga opcional de 6 GB."
+}

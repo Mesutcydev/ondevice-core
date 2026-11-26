@@ -176,6 +176,7 @@
 		496BCBBBE4F46B134ADA3CD8 /* SpeechAlignment.swift in Sources */ = {isa = PBXBuildFile; fileRef = C14EB6451DAEB70188C1D292 /* SpeechAlignment.swift */; };
 		49AA37133786FD9588873758 /* StudioTextBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = D51DF12BB690BE00CE61134F /* StudioTextBlocks.swift */; };
 		4A9CA9AECB01C3D8080BBEBF /* CoreAIInferenceError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EBC85517014954CF411E0EE /* CoreAIInferenceError.swift */; };
+		4B3E10423408E62543DE5966 /* Bonsai25Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26F3790BC230EF27A9254C7A /* Bonsai25Catalog.swift */; };
 		4B613FBDEC4D9BECD8B30247 /* Edge0QuantizedLinear.swift in Sources */ = {isa = PBXBuildFile; fileRef = 247D5EB429A9F6D73E040BC9 /* Edge0QuantizedLinear.swift */; };
 		4B74CBCC62ED7A838B875C43 /* BenchmarkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4954AE9927606B91D1E67C1A /* BenchmarkView.swift */; };
 		4B75AE93166B3E82CC159AE4 /* MLXGenerationGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A7461ED90B0239E6AB5A66C /* MLXGenerationGate.swift */; };
@@ -732,6 +733,7 @@
 		26103B7588A26C722C7B59D8 /* MiniCPMV47Artifacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniCPMV47Artifacts.swift; sourceTree = "<group>"; };
 		263A4FDF47531F081D745CF6 /* Edge0SpeedABRunnerCleanupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edge0SpeedABRunnerCleanupTests.swift; sourceTree = "<group>"; };
 		2641B32B79F166E84E7E8A69 /* IOSLocalLLM.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = IOSLocalLLM.entitlements; sourceTree = "<group>"; };
+		26F3790BC230EF27A9254C7A /* Bonsai25Catalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bonsai25Catalog.swift; sourceTree = "<group>"; };
 		27282978214298CD45E61F3A /* AgentProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentProtocol.swift; sourceTree = "<group>"; };
 		27F5E20F5D71D69FB1658B4B /* AnalysisPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalysisPanelView.swift; sourceTree = "<group>"; };
 		284A9AA2EBF4E7EC87C93C21 /* Edge0ExpertMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edge0ExpertMath.swift; sourceTree = "<group>"; };
@@ -1536,6 +1538,7 @@
 				78A18A4D10B58EBFE24F40E9 /* AssistantReplyPresentation.swift */,
 				8A6CD4F9CE331F4EB6D5B671 /* AssistantSourceFile.swift */,
 				42B5520E8F19E59652F05022 /* Bonsai2Compatibility.swift */,
+				26F3790BC230EF27A9254C7A /* Bonsai25Catalog.swift */,
 				17A1FF87E7F65AD55B4B37CC /* CaptureSessionDemand.swift */,
 				FC489AB618A02C748B2E9170 /* ChatMessage.swift */,
 				B940B5EE89CC6F1331C10D24 /* ChatTemplate.swift */,
@@ -2607,7 +2610,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\nif [ \"${ONDEVICE_LFM3_SWIFT_FLAG}\" = \"LFM3_EXPERIMENTAL\" ]; then\n  # b11960 (LFM3-Omni) or the earlier b11938 runtime, never a mix.\n  if [ \"${ONDEVICE_LLAMA_FRAMEWORK_DIR}\" = \"${SRCROOT}/build/LFM3OmniNative\" ]; then\n    test \"${ONDEVICE_LLAMA_SOURCE}\" = \"${SRCROOT}/build/LFM3OmniNative/cache/llama.cpp-8642541b255bfb5dc39cd351a178be09013a55d6\"\n    python3 \"${SRCROOT}/scripts/bootstrap_lfm3_omni_runtime.py\" --check\n  else\n    test \"${ONDEVICE_LLAMA_FRAMEWORK_DIR}\" = \"${SRCROOT}/build/LFM3Native\"\n    test \"${ONDEVICE_LLAMA_SOURCE}\" = \"${SRCROOT}/build/LFM3Native/cache/llama.cpp-19cce6919992fdffd92e0ac152caaf1e2b8f254e\"\n    python3 \"${SRCROOT}/scripts/bootstrap_lfm3_runtime.py\" --check\n  fi\nfi\n";
+			shellScript = "set -e\n# The PTQ1_0 catalog entry needs its runtime; the runtime only exists\n# for this entry. Refuse either half on its own.\nif [ \"${ONDEVICE_BONSAI25_SWIFT_FLAG}\" = \"BONSAI25_PTQ1\" ] && [ \"${ONDEVICE_LLAMA_FRAMEWORK_DIR}\" != \"${SRCROOT}/build/LFM3OmniPrismNative\" ]; then\n  echo \"error: BONSAI25_PTQ1 requires ONDEVICE_LLAMA_FRAMEWORK_DIR=build/LFM3OmniPrismNative\" >&2\n  exit 1\nfi\nif [ \"${ONDEVICE_LFM3_SWIFT_FLAG}\" = \"LFM3_EXPERIMENTAL\" ]; then\n  # b11960 (LFM3-Omni), the PTQ1_0 port of b11960, or the earlier b11938\n  # runtime, never a mix.\n  if [ \"${ONDEVICE_LLAMA_FRAMEWORK_DIR}\" = \"${SRCROOT}/build/LFM3OmniPrismNative\" ]; then\n    # PTQ1_0 port: b11960 source plus the tracked patch. Built by\n    # scripts/build_bonsai25_runtime.sh; never replaces LFM3OmniNative.\n    test \"${ONDEVICE_BONSAI25_SWIFT_FLAG}\" = \"BONSAI25_PTQ1\"\n    test \"${ONDEVICE_LLAMA_SOURCE}\" = \"${SRCROOT}/build/bonsai25-port/llama.cpp\"\n    test -d \"${SRCROOT}/build/LFM3OmniPrismNative/llama.xcframework\"\n  elif [ \"${ONDEVICE_LLAMA_FRAMEWORK_DIR}\" = \"${SRCROOT}/build/LFM3OmniNative\" ]; then\n    test \"${ONDEVICE_LLAMA_SOURCE}\" = \"${SRCROOT}/build/LFM3OmniNative/cache/llama.cpp-8642541b255bfb5dc39cd351a178be09013a55d6\"\n    python3 \"${SRCROOT}/scripts/bootstrap_lfm3_omni_runtime.py\" --check\n  else\n    test \"${ONDEVICE_LLAMA_FRAMEWORK_DIR}\" = \"${SRCROOT}/build/LFM3Native\"\n    test \"${ONDEVICE_LLAMA_SOURCE}\" = \"${SRCROOT}/build/LFM3Native/cache/llama.cpp-19cce6919992fdffd92e0ac152caaf1e2b8f254e\"\n    python3 \"${SRCROOT}/scripts/bootstrap_lfm3_runtime.py\" --check\n  fi\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -2805,6 +2808,7 @@
 				11513B7D35DB91C5C294E836 /* BenchmarkService.swift in Sources */,
 				4B74CBCC62ED7A838B875C43 /* BenchmarkView.swift in Sources */,
 				B2F4FB1120C7B8D57EC87751 /* BonjourPublisher.swift in Sources */,
+				4B3E10423408E62543DE5966 /* Bonsai25Catalog.swift in Sources */,
 				822FC8456873468E88E3232B /* Bonsai2Compatibility.swift in Sources */,
 				8B3818877D9538A2DB986E4F /* Bonsai2MLXModel.swift in Sources */,
 				C7FD956304A35383134B675C /* Bonsai2PackedLayers.swift in Sources */,
@@ -3261,7 +3265,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "IOSLocalLLM/IOSLocalLLM-Catalyst.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 118;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				ENABLE_TESTABILITY = YES;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -3293,9 +3297,9 @@
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = YES;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(ONDEVICE_MODEL_POLICY) $(ONDEVICE_LFM3_SWIFT_FLAG)";
-				"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]" = "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG)";
-				"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]" = "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(ONDEVICE_MODEL_POLICY) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]" = "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]" = "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/IOSLocalLLM/Services/LlamaCpp/IOSLocalLLM-Bridging-Header.h";
 				TARGETED_DEVICE_FAMILY = 1;
@@ -3309,7 +3313,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 118;
 				INFOPLIST_FILE = DownloadActivityExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -3333,7 +3337,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 118;
 				INFOPLIST_FILE = DownloadActivityExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -3363,7 +3367,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "IOSLocalLLM/IOSLocalLLM-Catalyst.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 118;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				ENABLE_TESTABILITY = YES;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -3395,9 +3399,9 @@
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = YES;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(ONDEVICE_LFM3_SWIFT_FLAG)";
-				"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]" = "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG)";
-				"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]" = "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]" = "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]" = "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/IOSLocalLLM/Services/LlamaCpp/IOSLocalLLM-Bridging-Header.h";
 				TARGETED_DEVICE_FAMILY = 1;
@@ -3465,9 +3469,10 @@
 					"$(SDKROOT)/System/iOSSupport/usr/lib",
 					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/maccatalyst",
 				);
-				MARKETING_VERSION = 2.1.3;
+				MARKETING_VERSION = 2.3;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
+				ONDEVICE_BONSAI25_SWIFT_FLAG = "";
 				ONDEVICE_LFM3_SWIFT_FLAG = "";
 				ONDEVICE_LLAMA_FRAMEWORK_DIR = "$(SRCROOT)/build/ClassifierNative";
 				ONDEVICE_LLAMA_SOURCE = "$(SRCROOT)/build/ClassifierNative/cache/llama.cpp-c83f3058b6f876f2f7e6ccbada858b2446860c85";
@@ -3487,7 +3492,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 118;
 				INFOPLIST_FILE = IOSLocalLLMShareExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -3543,7 +3548,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 118;
 				INFOPLIST_FILE = IOSLocalLLMShareExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -3658,9 +3663,10 @@
 					"$(SDKROOT)/System/iOSSupport/usr/lib",
 					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/maccatalyst",
 				);
-				MARKETING_VERSION = 2.1.3;
+				MARKETING_VERSION = 2.3;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
+				ONDEVICE_BONSAI25_SWIFT_FLAG = "";
 				ONDEVICE_LFM3_SWIFT_FLAG = "";
 				ONDEVICE_LLAMA_FRAMEWORK_DIR = "$(SRCROOT)/build/ClassifierNative";
 				ONDEVICE_LLAMA_SOURCE = "$(SRCROOT)/build/ClassifierNative/cache/llama.cpp-c83f3058b6f876f2f7e6ccbada858b2446860c85";

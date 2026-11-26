@@ -1,0 +1,4 @@
+{
+  "whatsNew": "• Yeni isteğe bağlı model: cihaz üzerinde metin sohbeti, akıl yürütme ve kodlama için Ternary Bonsai 2.5 27B. Yaklaşık 6 GB boyutundaki indirme, en az 12 GB RAM'e sahip desteklenen bir cihaz gerektirir. Bu model metin girdisini destekler.\n• Kod ve HTML için daha fazla alan: Bonsai 2.5 artık 8.192 token bağlam ve varsayılan olarak 4.096 token yanıt bütçesi kullanıyor. Kayıtlı model ayarlarınız ve cihaz güvenlik sınırları geçerliliğini koruyor.\n• Model ayarlarında modele özel varsayılanlar artık daha açık belirtiliyor.",
+  "promotionalText": "Yeni: cihaz üzerinde sohbet, akıl yürütme ve kodlama için Bonsai 2.5 27B; daha uzun HTML yanıtları. 12 GB RAM ve isteğe bağlı 6 GB model indirmesi gerektirir."
+}

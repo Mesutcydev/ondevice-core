@@ -54,7 +54,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "2.1.3"
+    MARKETING_VERSION: "2.3"
     # Restored product owner's team. Release packaging can override this value
     # with its explicit TEAM_ID argument; forks must select their own team.
     DEVELOPMENT_TEAM: PUH4GMFV56
@@ -96,6 +96,9 @@ settings:
     ONDEVICE_LLAMA_FRAMEWORK_DIR: "$(SRCROOT)/build/ClassifierNative"
     ONDEVICE_LLAMA_SOURCE: "$(SRCROOT)/build/ClassifierNative/cache/llama.cpp-c83f3058b6f876f2f7e6ccbada858b2446860c85"
     ONDEVICE_LFM3_SWIFT_FLAG: ""
+    # Enables the Ternary Bonsai 2.5 27B PTQ1_0 catalog entry. Only valid with
+    # build/LFM3OmniPrismNative (b11960 + the tracked PTQ1_0 patch).
+    ONDEVICE_BONSAI25_SWIFT_FLAG: ""
   configs:
     Release:
       SWIFT_OPTIMIZATION_LEVEL: "-O"
@@ -176,7 +179,7 @@ targets:
         # writes these into the generated Info.plist files on every run,
         # so hand-edits to those plists get reverted next regen — always
         # bump HERE first, then `xcodegen` to propagate.
-        CFBundleShortVersionString: "2.1.3"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         # Standard HTTPS only — answers the ASC export-compliance question
         # automatically so review submission doesn't stall on it.
@@ -220,19 +223,19 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLM/IOSLocalLLM.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "87"
+        CURRENT_PROJECT_VERSION: "118"
         # Release uses public-distribution entitlements. PCC is optional and
         # requires Apple's managed grant; the App Store script can select the
         # PCC variant without overriding the share extension's entitlements.
         ONDEVICE_DISTRIBUTION_ENTITLEMENTS: IOSLocalLLM/IOSLocalLLM-AppStore.entitlements
         ONDEVICE_MODEL_POLICY: APP_STORE
         ONDEVICE_RESEARCH_BUILD: NO
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_LFM3_SWIFT_FLAG)"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
         # PCC symbols exist only in the iOS 27 SDK. Enable the implementation
         # and its capability automatically for iOS 27 device/simulator builds;
         # Xcode 26 and iOS 18–26 builds keep the existing local-only binary.
-        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG)"
-        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG)"
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos27.*]": IOSLocalLLM/IOSLocalLLM-PCC.entitlements
         # iOS stays iPhone-only (family 1) so the iPhone app is unchanged.
         # Mac Catalyst is built against the macosx SDK and *requires* the
@@ -286,9 +289,9 @@ targets:
           - "$(SRCROOT)/ThirdParty/whisper.cpp/include"
       configs:
         Release:
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_MODEL_POLICY) $(ONDEVICE_LFM3_SWIFT_FLAG)"
-          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG)"
-          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG)"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_MODEL_POLICY) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
           CODE_SIGN_ENTITLEMENTS: "$(ONDEVICE_DISTRIBUTION_ENTITLEMENTS)"
           "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos27.*]": "$(ONDEVICE_DISTRIBUTION_ENTITLEMENTS)"
     dependencies:
@@ -358,9 +361,22 @@ targets:
       - name: Verify experimental LFM3 runtime
         script: |
           set -e
+          # The PTQ1_0 catalog entry needs its runtime; the runtime only exists
+          # for this entry. Refuse either half on its own.
+          if [ "${ONDEVICE_BONSAI25_SWIFT_FLAG}" = "BONSAI25_PTQ1" ] && [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" != "${SRCROOT}/build/LFM3OmniPrismNative" ]; then
+            echo "error: BONSAI25_PTQ1 requires ONDEVICE_LLAMA_FRAMEWORK_DIR=build/LFM3OmniPrismNative" >&2
+            exit 1
+          fi
           if [ "${ONDEVICE_LFM3_SWIFT_FLAG}" = "LFM3_EXPERIMENTAL" ]; then
-            # b11960 (LFM3-Omni) or the earlier b11938 runtime, never a mix.
-            if [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/LFM3OmniNative" ]; then
+            # b11960 (LFM3-Omni), the PTQ1_0 port of b11960, or the earlier b11938
+            # runtime, never a mix.
+            if [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/LFM3OmniPrismNative" ]; then
+              # PTQ1_0 port: b11960 source plus the tracked patch. Built by
+              # scripts/build_bonsai25_runtime.sh; never replaces LFM3OmniNative.
+              test "${ONDEVICE_BONSAI25_SWIFT_FLAG}" = "BONSAI25_PTQ1"
+              test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/bonsai25-port/llama.cpp"
+              test -d "${SRCROOT}/build/LFM3OmniPrismNative/llama.xcframework"
+            elif [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/LFM3OmniNative" ]; then
               test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/LFM3OmniNative/cache/llama.cpp-8642541b255bfb5dc39cd351a178be09013a55d6"
               python3 "${SRCROOT}/scripts/bootstrap_lfm3_omni_runtime.py" --check
             else
@@ -499,7 +515,7 @@ targets:
         CFBundleDisplayName: Token AI
         # Must match the main target's version above — App Store rejects
         # extension targets with mismatched marketing versions.
-        CFBundleShortVersionString: "2.1.3"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
         NSExtension:
@@ -520,7 +536,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "87"
+        CURRENT_PROJECT_VERSION: "118"
         APPLICATION_EXTENSION_API_ONLY: YES
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_EMIT_LOC_STRINGS: YES
@@ -542,7 +558,7 @@ targets:
       path: DownloadActivityExtension/Info.plist
       properties:
         CFBundleDisplayName: Token AI Downloads
-        CFBundleShortVersionString: "2.1.3"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
         NSExtension:
@@ -555,7 +571,7 @@ targets:
         INFOPLIST_FILE: DownloadActivityExtension/Info.plist
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "87"
+        CURRENT_PROJECT_VERSION: "118"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1"
