@@ -160,6 +160,15 @@ struct TTSEngineCapabilities: OptionSet, Sendable, Equatable {
         case .kokoro:
             // Duration stage is fused inside the CoreML graph — not exposed.
             return [.completePCMBuffers, .playbackMetering, .immediateCancellation]
+        case .lfm3Omni:
+            // One WAV per sentence from the Omni audio generator.
+            return [.completePCMBuffers, .playbackMetering, .immediateCancellation]
+        case .supertonic:
+            // Durations stay inside the ONNX graphs; one buffer per utterance.
+            return [.completePCMBuffers, .playbackMetering, .immediateCancellation]
+        case .paradee:
+            // One ONNX graph, one buffer per utterance.
+            return [.completePCMBuffers, .playbackMetering, .immediateCancellation]
         }
     }
 }

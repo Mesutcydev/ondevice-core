@@ -133,7 +133,7 @@ struct StudioGenerationRate: View {
 
     var body: some View {
         if tokensPerSecond.isFinite && tokensPerSecond > 0 {
-            HStack(spacing: 4) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: "speedometer").accessibilityHidden(true)
                 Text(tokensPerSecond, format: .number.precision(.fractionLength(1)))
                 Text("tok/s")

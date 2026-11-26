@@ -23,12 +23,12 @@ struct NativeDeviceView: View {
                             .accessibilityLabel("Model identifier, \(assistant.activeSelectionID)")
                             .accessibilityIdentifier("device.model.identifier")
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                             Text(ODPresentation.modelName(assistant.activeDisplayName, compact: true))
                                 .font(.body.weight(.semibold)).foregroundStyle(.primary)
                             Text("\(bridge.store.modelPhase.title) · \(bridge.store.executionLabel ?? "Unavailable")")
                                 .font(.subheadline).foregroundStyle(.secondary)
-                        }.padding(.vertical, 4)
+                        }.padding(.vertical, StudioSpacing.xs)
                     }
                 }
                 Section("Runtime") {

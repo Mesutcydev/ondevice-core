@@ -11,7 +11,7 @@ struct CoreAIDownloadControlsView: View {
     var body: some View {
         switch manager.state {
         case .enumerating, .downloading, .installing:
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 if manager.state == .enumerating {
                     ProgressView()
                         .controlSize(.small)
@@ -34,7 +34,7 @@ struct CoreAIDownloadControlsView: View {
                     .font(T.mono(9))
                     .foregroundStyle(T.ink3)
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: StudioSpacing.s) {
                     if manager.state != .installing {
                         StudioCompactSecondaryButton(title: "Pause", symbol: "pause.fill") {
                             manager.pause()
@@ -48,7 +48,7 @@ struct CoreAIDownloadControlsView: View {
             }
 
         case .paused:
-            HStack(spacing: 8) {
+            HStack(spacing: StudioSpacing.s) {
                 StudioCompactPrimaryButton(title: "Resume", symbol: "play.fill") {
                     manager.resume()
                     ToastCenter.shared.info("Resuming Core AI download")
@@ -60,12 +60,12 @@ struct CoreAIDownloadControlsView: View {
             }
 
         case .failed(let message):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(message)
                     .font(T.sans(10))
                     .foregroundStyle(T.bad)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
+                HStack(spacing: StudioSpacing.s) {
                     StudioCompactPrimaryButton(title: "Retry", symbol: "arrow.clockwise") {
                         manager.resume()
                         ToastCenter.shared.info("Retrying Core AI download")

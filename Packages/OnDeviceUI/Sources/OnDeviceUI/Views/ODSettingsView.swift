@@ -12,7 +12,7 @@ struct ODSettingsView: View {
             List {
                 Section(ODLocalizedString("Appearance")) {
                     ODAppearanceChoices(selection: $store.appearance)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                        .listRowInsets(EdgeInsets(top: ODLayout.elementGap, leading: ODLayout.pageInset, bottom: ODLayout.elementGap, trailing: ODLayout.pageInset))
                         .listRowBackground(Color.clear)
                 }
                 Section(ODLocalizedString("Language")) {
@@ -45,10 +45,10 @@ struct ODSettingsView: View {
                 }
                 Section(ODLocalizedString("Device")) {
                     Button { devicePresented = true } label: {
-                        Label(ODLocalizedString("Storage"), systemImage: "internaldrive")
+                        Label(ODLocalizedString("Storage"), systemImage: "internaldrive").foregroundStyle(ODPalette.text)
                     }
                     Button { devicePresented = true } label: {
-                        Label(ODLocalizedString("Diagnostics"), systemImage: "waveform.path.ecg")
+                        Label(ODLocalizedString("Diagnostics"), systemImage: "waveform.path.ecg").foregroundStyle(ODPalette.text)
                     }
                     .accessibilityHint(Text("Shows memory and thermal measurements", bundle: .module))
                 }

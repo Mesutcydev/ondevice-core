@@ -5,7 +5,7 @@ struct AssistantToolResultStrip: View {
     let messages: [ChatMessage]
     @Binding var isExpanded: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             ODAgentLabel()
             ODToolActivityGroup(events: messages.compactMap { message in
                 guard let payload = AssistantActivity.parseToolResult(message.content) else { return nil }

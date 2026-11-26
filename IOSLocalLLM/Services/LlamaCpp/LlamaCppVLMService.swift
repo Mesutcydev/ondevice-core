@@ -15,6 +15,18 @@ struct LlamaCppVLMExecutionProfile: Equatable, Sendable {
 
     static func resolve(repoID: String) -> Self {
         let id = repoID.lowercased()
+        if LFM3Catalog.isOmni(repoID) {
+            // Video frames plus their soundtrack need far more than one
+            // image's tokens (Omni allows 32K). LFM3 is a hybrid with few
+            // attention layers, so a 16K KV cache stays small.
+            // ponytail: fixed 16K; size it from measured device headroom if
+            // phones with less memory refuse to load.
+            return .init(
+                contextSize: 16_384,
+                maxOutputTokens: 512,
+                requiresSingleResidency: true
+            )
+        }
         if id == MiniCPMV47Catalog.oneB.repoID.lowercased() || MiniCPMV47Catalog.is35B(repoID)
             || LFM3Catalog.isVision(repoID) {
             // The 16x projector can expand a sliced image beyond 1K tokens.
@@ -53,7 +65,7 @@ struct LlamaCppVLMExecutionProfile: Equatable, Sendable {
 // extension); routes to LensInferenceLoop otherwise.
 //
 // State machine matches LensInferenceLoop's so the UI bindings
-// in ContentView / ModelsManagerView can switch backends without
+// in ContentView can switch backends without
 // caring which one is active.
 //
 // Memory ownership: one native vision backend at a time. Switching to a
@@ -586,6 +598,171 @@ final class LlamaCppVLMService: ObservableObject {
             }
         }
     }
+
+    #if LFM3_OMNI
+    /// Loads LFM3-Omni for speech when it is not the active visual model, then
+    /// runs `work` on the bridge off the main actor. Speech shares the visual
+    /// model slot, so the next Lens or video request reloads its own model.
+    /// Requests share one llama context, so each waits for the one before it
+    /// (a voice-chat reply finishes before its first sentence is spoken).
+    private func withOmni<T: Sendable>(_ work: @escaping @Sendable (LlamaCppVLM) throws -> T) async throws -> T {
+        let previous = omniQueue
+        let run = Task { @MainActor in
+            await previous?.value
+            return try await self.runOmni(work)
+        }
+        omniQueue = Task { _ = try? await run.value }
+        return try await run.value
+    }
+
+    private var omniQueue: Task<Void, Never>?
+
+    private func runOmni<T: Sendable>(_ work: @escaping @Sendable (LlamaCppVLM) throws -> T) async throws -> T {
+        // Same gates as describe(): Metal work while backgrounding aborts the
+        // process, and thermal/memory refusals are product behaviour.
+        guard !DeviceSafetyMonitor.shared.shouldStopHeavyWork,
+              UIApplication.shared.applicationState == .active else {
+            throw OmniSpeech.Failure.step("start: the device is too hot or the app is in the background")
+        }
+        if activeRepoID != LFM3Catalog.omni.repoID || vlm == nil {
+            await switchTo(repoID: LFM3Catalog.omni.repoID)
+        }
+        guard case .ready = state, let model = vlm?.standard, LFM3Catalog.isOmni(activeRepoID ?? "") else {
+            throw OmniSpeech.Failure.step("loading LFM3 Omni 2B (download it under Models)")
+        }
+        state = .generating
+        defer { if case .generating = state { state = .ready } }
+        return try await Task.detached(priority: .userInitiated) { try work(model) }.value
+    }
+
+    /// Speech to text with LFM3-Omni; `samples` are mono at 16 kHz.
+    func omniTranscribe(samples: [Float], language: String?) async throws -> String {
+        try await withOmni { try $0.transcribe(samples: samples, language: language) }
+    }
+
+    /// A voice-chat reply from LFM3-Omni itself, in LFM3's chat format with
+    /// thinking off. Drops the oldest turns while the history does not fit.
+    func omniChat(
+        _ messages: [ChatMessage], maxTokens: Int = 512,
+        onToken: @escaping @Sendable (String) -> Void
+    ) async throws {
+        var history = messages
+        if history.first?.role != .system {
+            history.insert(ChatMessage(role: .system, content: "You are a helpful voice assistant. Answer in short, natural spoken sentences without Markdown."), at: 0)
+        }
+        while true {
+            let prompt = ChatTemplate.lfm3.format(messages: history, enableThinking: false)
+            do {
+                try await withOmni { try $0.chat(prompt: prompt, maxTokens: maxTokens, onToken: onToken, onComplete: { _ in }) }
+                return
+            } catch LlamaCppError.promptTooLong where history.count > 2 {
+                history.remove(at: 1)   // oldest turn after the system prompt
+            }
+        }
+    }
+
+    /// LFM3-Omni's own voice for `text`.
+    func omniSpeak(_ text: String, language: String?, voice: String?) async throws -> OmniSpeech.Audio {
+        try await withOmni { try $0.speak(text: text, language: language, voice: voice) }
+    }
+
+    /// LFM3-Omni video question: decode the clip, then answer from its frames
+    /// and soundtrack. A clip that does not fit the context is retried with
+    /// proportionally fewer frames, down to the model's minimum of 4.
+    func describeVideo(
+        source: OmniVideoSource,
+        prompt: String,
+        maxTokens: Int = 512,
+        onPrepared: @Sendable @escaping (_ seconds: Double, _ frames: Int, _ heard: Bool) -> Void = { _, _, _ in },
+        onToken: @Sendable @escaping (String) -> Void,
+        onComplete: @Sendable @escaping (Double) -> Void
+    ) {
+        guard case .ready = state, let repoID = activeRepoID, LFM3Catalog.isOmni(repoID),
+              let model = vlm?.standard else {
+            onComplete(0)
+            return
+        }
+        if DeviceSafetyMonitor.shared.shouldStopHeavyWork
+            || UIApplication.shared.applicationState != .active {
+            onComplete(0)
+            return
+        }
+        let profile = LlamaCppVLMExecutionProfile.resolve(repoID: repoID)
+        let tokenCap = min(maxTokens, profile.maxOutputTokens, DeviceSafetyMonitor.shared.recommendedMaxTokens)
+        state = .generating
+        let startedAt = Date()
+        ModelResidency.shared.cancelPrefetch()
+        inferenceTask?.cancel()
+        let completionGuard = CompletionGuard(onComplete)
+        inferenceTask = Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let probe = try await source.probe()
+                let notVideo = LlamaCppError.unsupportedModel("This model cannot take video.")
+                guard let recommended = model.omniVideoConfig(width: probe.width, height: probe.height,
+                                                              sourceFrames: probe.sourceFrames, fps: probe.fps)
+                else { throw notVideo }
+                // ponytail: start at 64 frames (32 s at 2 fps); raise once
+                // device memory for longer clips has been measured.
+                var frames = min(recommended.frames, 64)
+                while true {
+                    // The frame size depends on the count; ask for the size
+                    // of a source that mtmd would sample to `frames`.
+                    let sized = frames == recommended.frames ? recommended
+                        : model.omniVideoConfig(width: probe.width, height: probe.height,
+                                                sourceFrames: Int((Double(frames) / 2 * probe.fps).rounded(.up)),
+                                                fps: probe.fps)
+                    guard let sized else { throw notVideo }
+                    // The soundtrack spans the whole clip (~12.5 tokens/s), so
+                    // fewer frames cannot make a very long one fit: past 10
+                    // minutes, watch without sound.
+                    let clip = try await source.clip(probe: probe, frameCount: frames,
+                                                     width: sized.width, height: sized.height,
+                                                     sampleRate: probe.duration <= 600 ? model.audioSampleRate : 0)
+                    do {
+                        onPrepared(probe.duration, frames, clip.hasSoundtrack)
+                        try model.describeVideo(clip: clip, prompt: prompt, maxTokens: tokenCap,
+                                                onToken: onToken, onComplete: { rate in
+                            Task { @MainActor in
+                                self?.lastTokensPerSecond = rate
+                                self?.lastInferenceMillis = Date().timeIntervalSince(startedAt) * 1000
+                                self?.inferenceTask = nil
+                                if case .generating = self?.state { self?.state = .ready }
+                                Diagnostics.shared.breadcrumb(
+                                    "Omni video · \(frames) frames · audio \(clip.hasSoundtrack) · \(Int(probe.duration)) s",
+                                    category: "lens"
+                                )
+                            }
+                            completionGuard.fire(rate)
+                        })
+                        return
+                    } catch LlamaCppError.promptTooLong(let tokens) where frames > 4 {
+                        let room = Int(profile.contextSize) - tokenCap - 1
+                        frames = max(4, Int(Double(frames) * Double(room) / Double(tokens) * 0.9) / 2 * 2)
+                    }
+                }
+            } catch is CancellationError {
+                Task { @MainActor in
+                    self?.inferenceTask = nil
+                    if case .generating = self?.state { self?.state = .ready }
+                }
+                completionGuard.fire(0)
+            } catch let llamaErr as LlamaCppError where llamaErr == LlamaCppError.cancelled {
+                Task { @MainActor in
+                    self?.inferenceTask = nil
+                    if case .generating = self?.state { self?.state = .ready }
+                }
+                completionGuard.fire(0)
+            } catch {
+                Task { @MainActor in
+                    self?.inferenceTask = nil
+                    if case .generating = self?.state { self?.state = .ready }
+                    ToastCenter.shared.error("Couldn't watch the video", detail: error.localizedDescription)
+                }
+                completionGuard.fire(0)
+            }
+        }
+    }
+    #endif
 }
 
 // MARK: - CompletionGuard

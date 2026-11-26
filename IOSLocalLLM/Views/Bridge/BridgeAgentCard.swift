@@ -37,7 +37,7 @@ struct BridgeAgentCard: View {
     // MARK: - Body
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             header
             buttonRow
             if let result = lastResult {
@@ -46,18 +46,18 @@ struct BridgeAgentCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
+        .padding(StudioSpacing.l)
         .kGlass(cornerRadius: StudioRadius.action, fallbackFill: T.surface)
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: StudioSpacing.s) {
             Text("AGENT (PREVIEW)")
                 .font(T.mono(11, .semibold))
                 .foregroundColor(T.ink3)
             Spacer()
             if case .running(let label) = state {
-                HStack(spacing: 6) {
+                HStack(spacing: StudioSpacing.xs) {
                     ProgressView().tint(T.accent).scaleEffect(0.6)
                     Text(label)
                         .font(T.mono(10, .regular))
@@ -70,8 +70,8 @@ struct BridgeAgentCard: View {
     // MARK: - Buttons
 
     private var buttonRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
+            HStack(spacing: StudioSpacing.s) {
                 probeButton(
                     label: "Heartbeat",
                     systemImage: "wave.3.right",
@@ -85,7 +85,7 @@ struct BridgeAgentCard: View {
                     action: runActiveContext
                 )
             }
-            HStack(spacing: 10) {
+            HStack(spacing: StudioSpacing.s) {
                 probeButton(
                     label: "Focus Xcode (asks approval)",
                     systemImage: "hammer",
@@ -104,15 +104,15 @@ struct BridgeAgentCard: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(.caption, weight: .medium))
                 Text(label)
                     .font(T.mono(12, .semibold))
             }
             .foregroundColor(running ? T.ink3 : T.ink)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, StudioSpacing.m)
+            .padding(.vertical, StudioSpacing.s)
             .background(
                 RoundedRectangle(cornerRadius: StudioRadius.panel)
                     .fill(running ? T.surface2 : T.surface3)
@@ -132,22 +132,22 @@ struct BridgeAgentCard: View {
     private func resultBlock(_ result: ProbeResult) -> some View {
         switch result {
         case .heartbeat(let hb):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 resultRow("Mac",      hb.macName)
                 resultRow("Tools",    "\(hb.toolCount)")
                 resultRow("Mac time", hb.macTime)
             }
         case .approval(let focusedApp):
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 12))
+                    .font(.system(.caption))
                     .foregroundColor(T.good)
                 Text("Approved on Mac → focused \(focusedApp)")
                     .font(T.mono(11, .regular))
                     .foregroundColor(T.ink2)
             }
         case .activeContext(let ctx):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 resultRow("App",       ctx.frontmostApp ?? "—")
                 if let bundle = ctx.bundleIdentifier, !bundle.isEmpty {
                     resultRow("Bundle",  bundle)
@@ -163,9 +163,9 @@ struct BridgeAgentCard: View {
                 }
             }
         case .error(let msg):
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: StudioSpacing.xs) {
                 Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 11))
+                    .font(.system(.caption2))
                     .foregroundColor(T.bad)
                 Text(msg)
                     .font(T.mono(11, .regular))
@@ -177,7 +177,7 @@ struct BridgeAgentCard: View {
 
     @ViewBuilder
     private func resultRow(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: StudioSpacing.s) {
             Text(label.uppercased())
                 .font(T.mono(9, .semibold))
                 .tracking(0.5)
@@ -192,16 +192,16 @@ struct BridgeAgentCard: View {
     }
 
     private func permissionHint(missing: [String]) -> some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: StudioSpacing.xs) {
             Image(systemName: "lock")
-                .font(.system(size: 10))
+                .font(.system(.caption2))
                 .foregroundColor(T.warn)
             Text(permissionMessage(for: missing))
                 .font(T.mono(10, .regular))
                 .foregroundColor(T.warn)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(8)
+        .padding(StudioSpacing.s)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.warn.opacity(0.10)))
     }
 

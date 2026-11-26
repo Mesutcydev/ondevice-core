@@ -66,7 +66,8 @@ final class DownloadableModel: ObservableObject, Identifiable {
         var roles: Set<Category> = [category]
         guard category == .assistant || category == .vlm else { return roles }
         if MiniCPMV47Catalog.downloadableModels.contains(where: { $0.repoID == sourceRepoID })
-            || sourceRepoID.caseInsensitiveCompare(LFM3Catalog.vision.repoID) == .orderedSame {
+            || sourceRepoID.caseInsensitiveCompare(LFM3Catalog.vision.repoID) == .orderedSame
+            || sourceRepoID.caseInsensitiveCompare(LFM3Catalog.omni.repoID) == .orderedSame {
             roles.formUnion([.assistant, .vlm])
         }
         if capabilities.contains(.vision)
@@ -253,8 +254,14 @@ final class ModelDownloadCenter: ObservableObject {
 
     // All registered downloadable models in display order.
     @Published private(set) var models: [DownloadableModel] = [] {
-        didSet { rebindDownloaders() }
+        didSet { rebindDownloaders(); receiptChanges.send() }
     }
+
+    /// Fires when a download's state or file changes, which is when its resume
+    /// receipt on disk can change. Unlike `objectWillChange` it stays quiet for
+    /// the throttled progress ticks, so a listener can re-read receipts without
+    /// doing so several times a second during a transfer.
+    let receiptChanges = PassthroughSubject<Void, Never>()
 
     private var cancellables: Set<AnyCancellable> = []
 
@@ -274,7 +281,10 @@ final class ModelDownloadCenter: ObservableObject {
         for m in models {
             m.downloader?.$state
                 .removeDuplicates()
-                .sink { [weak self] _ in self?.objectWillChange.send() }
+                .sink { [weak self] _ in
+                    self?.objectWillChange.send()
+                    self?.receiptChanges.send()
+                }
                 .store(in: &downloaderBindings)
             m.downloader?.$progress
                 .dropFirst()
@@ -283,7 +293,10 @@ final class ModelDownloadCenter: ObservableObject {
                 .sink { [weak self] _ in self?.objectWillChange.send() }
                 .store(in: &downloaderBindings)
             m.downloader?.$currentFile.removeDuplicates()
-                .sink { [weak self] _ in self?.objectWillChange.send() }
+                .sink { [weak self] _ in
+                    self?.objectWillChange.send()
+                    self?.receiptChanges.send()
+                }
                 .store(in: &downloaderBindings)
         }
     }
@@ -1074,6 +1087,21 @@ final class ModelDownloadCenter: ObservableObject {
                 runtime: .llamaCpp,
                 revision: LFM3Catalog.vision.revision
             ))
+            if LFM3Catalog.omniRuntimeAvailable {
+                // No .thinking: Omni's template defaults thinking off and the
+                // model card does not support enabling it.
+                curatedVLMs.append(CuratedVLM(
+                    repoID: LFM3Catalog.omni.repoID,
+                    displayName: "LFM3 Omni 2B (4-bit)",
+                    sizeLabel: "~1.56 GB",
+                    approxRAMBytes: 3_000_000_000,
+                    capabilities: [.newRelease],
+                    longDescription: "Liquid AI's model for text, images, audio and video. Ask about photos, videos with their sound and Lens clips, or pick it for voice. Downloads the 4-bit model and its matching projector. LFM Open License v1.0 applies, including a commercial revenue threshold.",
+                    fileAllowlist: LFM3Catalog.omni.fileAllowlist,
+                    runtime: .llamaCpp,
+                    revision: LFM3Catalog.omni.revision
+                ))
+            }
         }
         // Gemma 4 12B (4-bit) — Google's unified encoder-free multimodal
         // model. Loads via the `gemma4` type registered in mlx-swift-lm 3.x
@@ -1203,12 +1231,16 @@ final class ModelDownloadCenter: ObservableObject {
             id: "kokoro-82m",
             displayName: "Kokoro-82M",
             subtitle: "aufklarer/Kokoro-82M-CoreML · 57 voices, 9 languages",
-            sizeLabel: "~100 MB",
+            sizeLabel: "~330 MB",
             category: .voice,
             docURL: "https://huggingface.co/aufklarer/Kokoro-82M-CoreML",
             downloader: HFModelDownloadManager(
                 repoID: "aufklarer/Kokoro-82M-CoreML",
                 destination: kokoroDest,
+                // Same revision AuditedModelRevisions.json pins for App Store
+                // builds. Upstream re-exported kokoro_5s on 2026-10-23; research
+                // builds stay on the export KokoroTTSService was tested with.
+                branch: "f8ff771e4cab0bb3368e8af3a090a7e847485401",
                 fileAllowlist: [
                     "kokoro_5s.mlmodelc/",
                     "G2PEncoder.mlmodelc/",
@@ -1222,6 +1254,46 @@ final class ModelDownloadCenter: ObservableObject {
             ),
             approxRAMBytes: 400_000_000,
             supportedVoiceEngine: .kokoro
+        ))
+
+        // ── 5b. Supertonic 3 — multilingual neural TTS on ONNX Runtime ───────
+        // Supertone/supertonic-3 (OpenRAIL-M weights): four ONNX models plus
+        // ten preset voice styles; 31 languages, 44.1 kHz.
+        models.append(DownloadableModel(
+            id: "supertonic-3",
+            displayName: "Supertonic 3",
+            subtitle: "Supertone/supertonic-3 · 10 voices, 31 languages",
+            sizeLabel: "~400 MB",
+            category: .voice,
+            docURL: "https://huggingface.co/Supertone/supertonic-3",
+            downloader: HFModelDownloadManager(
+                repoID: "Supertone/supertonic-3",
+                destination: docs.appendingPathComponent("VoiceModels/Supertonic"),
+                branch: "3cadd1ee6394adea1bd021217a0e650ede09a323",
+                fileAllowlist: ["onnx/", "voice_styles/", "LICENSE"]
+            ),
+            approxRAMBytes: 700_000_000,
+            supportedVoiceEngine: .supertonic
+        ))
+
+        // ── 5c. Paradee-8M — tiny English neural TTS on ONNX Runtime ─────────
+        // sahilmahendrakar/Paradee-8M-v1.2 (Apache-2.0): Kokoro distilled
+        // into one 8.5 MB int8 graph; uses the app's own phonemizer.
+        models.append(DownloadableModel(
+            id: "paradee-8m",
+            displayName: "Paradee-8M",
+            subtitle: "sahilmahendrakar/Paradee-8M-v1.2 · 2 English voices",
+            sizeLabel: "~9 MB",
+            category: .voice,
+            docURL: "https://huggingface.co/sahilmahendrakar/Paradee-8M-v1.2",
+            downloader: HFModelDownloadManager(
+                repoID: "sahilmahendrakar/Paradee-8M-v1.2",
+                destination: docs.appendingPathComponent("VoiceModels/Paradee"),
+                branch: "ed2934d4df8a4fd891e29584c5e1104649409765",
+                fileAllowlist: ["onnx/paradee_int8.onnx", "config.json", "LICENSE"]
+            ),
+            approxRAMBytes: 60_000_000,
+            supportedVoiceEngine: .paradee
         ))
 
         // ── 6. Whisper.cpp base.en — on-device English STT ────────────────────
@@ -1264,6 +1336,62 @@ final class ModelDownloadCenter: ObservableObject {
                 fileAllowlist: ["ggml-base.bin"]
             )
         ))
+
+        // ── 6a. Parakeet TDT 0.6B v3 — 25-language STT on ONNX Runtime ──────
+        // istupakov/parakeet-tdt-0.6b-v3-onnx (NVIDIA weights, CC-BY-4.0):
+        // only the int8 files ParakeetTranscriber loads.
+        models.append(DownloadableModel(
+            id: "parakeet-tdt-v3",
+            displayName: "Parakeet TDT 0.6B v3",
+            subtitle: "nvidia/parakeet-tdt-0.6b-v3 · 25 European languages, on-device",
+            sizeLabel: "~670 MB",
+            category: .voice,
+            docURL: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx",
+            downloader: HFModelDownloadManager(
+                repoID: "istupakov/parakeet-tdt-0.6b-v3-onnx",
+                destination: docs.appendingPathComponent("VoiceModels/Parakeet"),
+                branch: "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+                fileAllowlist: VoiceModelBundleValidator.parakeetFiles
+            ),
+            approxRAMBytes: 900_000_000
+        ))
+
+        // ── 6a'. Nemotron 3.5 ASR — every interface language, ONNX Runtime ──
+        // soniqo/Nemotron-3.5-ASR-Streaming-Multilingual-0.6B-ONNX-INT8 (NVIDIA Open Model License):
+        // the int8 encoder, decoder and joint plus the vocab and language prompts.
+        models.append(DownloadableModel(
+            id: "nemotron-3.5-asr",
+            displayName: "Nemotron 3.5 ASR",
+            subtitle: "nvidia/nemotron-3.5-asr-streaming-0.6b · 40+ languages, on-device",
+            sizeLabel: "~755 MB",
+            category: .voice,
+            docURL: "https://huggingface.co/soniqo/Nemotron-3.5-ASR-Streaming-Multilingual-0.6B-ONNX-INT8",
+            downloader: HFModelDownloadManager(
+                repoID: "soniqo/Nemotron-3.5-ASR-Streaming-Multilingual-0.6B-ONNX-INT8",
+                destination: docs.appendingPathComponent("VoiceModels/Nemotron"),
+                branch: "1ce4daedd303e01d4e603634a72c28562f1a6855",
+                fileAllowlist: VoiceModelBundleValidator.nemotronFiles
+            ),
+            approxRAMBytes: 1_300_000_000
+        ))
+
+        // ── 6b. More whisper.cpp sizes — same runtime, same staged dir ───────
+        // WhisperModelCatalog.preferredFilenames picks the best one on disk.
+        for extra in Self.whisperExtras {
+            models.append(DownloadableModel(
+                id: extra.id,
+                displayName: extra.name,
+                subtitle: "ggerganov/whisper.cpp · \(extra.detail)",
+                sizeLabel: extra.size,
+                category: .voice,
+                docURL: "https://huggingface.co/ggerganov/whisper.cpp",
+                downloader: HFModelDownloadManager(
+                    repoID: "ggerganov/whisper.cpp",
+                    destination: whisperDest,
+                    fileAllowlist: [extra.file]
+                )
+            ))
+        }
         models.removeAll { AppStoreModelPolicy.restriction(for: $0.sourceRepoID) != nil
             || AppStoreModelPolicy.restriction(for: $0.id) != nil
             || (AppStoreModelPolicy.isPublicDistribution && $0.downloader != nil
@@ -1312,6 +1440,9 @@ final class ModelDownloadCenter: ObservableObject {
                 FastVLMService.shared.unload()
             } else {
                 MLXVisionService.shared.unload()
+                // A GGUF Lens model runs in llama.cpp, not MLX. Left loaded, its
+                // unlinked weights keep their memory and disk space.
+                LlamaCppVLMService.shared.unload()
             }
         }
         if let variant = KittenVariant(rawValue: model.id),
@@ -1541,8 +1672,12 @@ final class ModelDownloadCenter: ObservableObject {
             protected.insert(hf.appendingPathComponent("hub/models--\(parts[0])--\(parts[1])").standardizedFileURL.path)
         }
 
+        // An image model that is still downloading is in flight, not an orphan:
+        // from the Models card, or as the first step of a generation.
         let imageGen = ImageGenerationService.shared
-        for m in ImageGenerationService.catalog where imageGen.isInstalled(m) {
+        for m in ImageGenerationService.catalog
+        where imageGen.isInstalled(m) || imageGen.isDownloading(m)
+            || (imageGen.isWorking && m.id == imageGen.selectedModelID) {
             protected.insert(imageGen.repoDirectory(m.id).standardizedFileURL.path)
         }
         return protected
@@ -1671,4 +1806,17 @@ extension FileManager {
         }
         return total
     }
+}
+
+extension ModelDownloadCenter {
+    /// whisper.cpp files beyond base/base.en, all in the pinned
+    /// ggerganov/whisper.cpp revision. Quantized small/turbo keep the
+    /// download and Metal footprint phone-sized.
+    static let whisperExtras: [(id: String, name: String, detail: String, file: String, size: String)] = [
+        ("whisper-tiny-en", "Whisper tiny.en", "English STT, fastest", "ggml-tiny.en.bin", "~78 MB"),
+        ("whisper-tiny-multi", "Whisper tiny (multilingual)", "99 languages, fastest", "ggml-tiny.bin", "~78 MB"),
+        ("whisper-small-en", "Whisper small.en", "English STT, more accurate", "ggml-small.en-q5_1.bin", "~190 MB"),
+        ("whisper-small-multi", "Whisper small (multilingual)", "99 languages, more accurate", "ggml-small-q5_1.bin", "~190 MB"),
+        ("whisper-large-v3-turbo", "Whisper large-v3-turbo", "99 languages, most accurate", "ggml-large-v3-turbo-q5_0.bin", "~574 MB"),
+    ]
 }

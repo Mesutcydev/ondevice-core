@@ -99,6 +99,13 @@ settings:
     # Enables the Ternary Bonsai 2.5 27B PTQ1_0 catalog entry. Only valid with
     # build/LFM3OmniPrismNative (b11960 + the tracked PTQ1_0 patch).
     ONDEVICE_BONSAI25_SWIFT_FLAG: ""
+    # whisper.cpp headers and framework come from one root, so they cannot
+    # mismatch. build/WhisperNative (scripts/bootstrap_whisper_runtime.py)
+    # holds v1.9.5 in the same layout as the pinned 1.8.4 submodule.
+    ONDEVICE_WHISPER_ROOT: "$(SRCROOT)/ThirdParty/whisper.cpp"
+    # LFM3_OMNI compiles the b11960-only LFM3-Omni code; only valid with
+    # the build/LFM3OmniNative runtime (checked by the pre-build script).
+    ONDEVICE_LFM3_OMNI_SWIFT_FLAG: ""
   configs:
     Release:
       SWIFT_OPTIMIZATION_LEVEL: "-O"
@@ -230,12 +237,12 @@ targets:
         ONDEVICE_DISTRIBUTION_ENTITLEMENTS: IOSLocalLLM/IOSLocalLLM-AppStore.entitlements
         ONDEVICE_MODEL_POLICY: APP_STORE
         ONDEVICE_RESEARCH_BUILD: NO
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
         # PCC symbols exist only in the iOS 27 SDK. Enable the implementation
         # and its capability automatically for iOS 27 device/simulator builds;
         # Xcode 26 and iOS 18–26 builds keep the existing local-only binary.
-        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
-        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos27.*]": IOSLocalLLM/IOSLocalLLM-PCC.entitlements
         # iOS stays iPhone-only (family 1) so the iPhone app is unchanged.
         # Mac Catalyst is built against the macosx SDK and *requires* the
@@ -286,12 +293,12 @@ targets:
           # whisper.h lives inside the framework, but adding the source
           # include dir makes the bridging header importable without
           # full module-map gymnastics.
-          - "$(SRCROOT)/ThirdParty/whisper.cpp/include"
+          - "$(ONDEVICE_WHISPER_ROOT)/include"
       configs:
         Release:
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_MODEL_POLICY) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
-          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
-          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_MODEL_POLICY) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
           CODE_SIGN_ENTITLEMENTS: "$(ONDEVICE_DISTRIBUTION_ENTITLEMENTS)"
           "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos27.*]": "$(ONDEVICE_DISTRIBUTION_ENTITLEMENTS)"
     dependencies:
@@ -337,7 +344,7 @@ targets:
       # scripts/build_native_frameworks.sh. Provides libwhisper with the Metal backend
       # for on-device speech-to-text without SFSpeechRecognizer's
       # cloud-fallback dependency.
-      - framework: ThirdParty/whisper.cpp/build-apple/whisper.xcframework
+      - framework: "$(ONDEVICE_WHISPER_ROOT)/build-apple/whisper.xcframework"
         embed: true
       - target: IOSLocalLLMShareExtension
         embed: true
@@ -368,8 +375,25 @@ targets:
             exit 1
           fi
           if [ "${ONDEVICE_LFM3_SWIFT_FLAG}" = "LFM3_EXPERIMENTAL" ]; then
-            # b11960 (LFM3-Omni), the PTQ1_0 port of b11960, or the earlier b11938
-            # runtime, never a mix.
+          set -e
+          # The PTQ1_0 catalog entry needs its runtime; the runtime only exists
+          # for this entry. Refuse either half on its own.
+          if [ "${ONDEVICE_BONSAI25_SWIFT_FLAG}" != "" ] && [ "${ONDEVICE_BONSAI25_SWIFT_FLAG}" != "BONSAI25_PTQ1" ]; then
+            echo "error: unsupported ONDEVICE_BONSAI25_SWIFT_FLAG: ${ONDEVICE_BONSAI25_SWIFT_FLAG}" >&2
+            exit 1
+          fi
+          if [ "${ONDEVICE_BONSAI25_SWIFT_FLAG}" = "BONSAI25_PTQ1" ]; then
+            if [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" != "${SRCROOT}/build/LFM3OmniPrismNative" ]; then
+              echo "error: BONSAI25_PTQ1 requires ONDEVICE_LLAMA_FRAMEWORK_DIR=build/LFM3OmniPrismNative" >&2
+              exit 1
+            fi
+            test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/bonsai25-port/llama.cpp"
+            test -d "${SRCROOT}/build/LFM3OmniPrismNative/llama.xcframework"
+          fi
+          if [ "${ONDEVICE_LFM3_SWIFT_FLAG}" = "LFM3_EXPERIMENTAL" ]; then
+            # b11960 (LFM3-Omni), the PTQ1_0 port of b11960, or the earlier
+            # b11938 runtime, never a mix. The LFM3_OMNI code needs b11960
+            # headers and vice versa.
             if [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/LFM3OmniPrismNative" ]; then
               # PTQ1_0 port: b11960 source plus the tracked patch. Built by
               # scripts/build_bonsai25_runtime.sh; never replaces LFM3OmniNative.
@@ -378,12 +402,30 @@ targets:
               test -d "${SRCROOT}/build/LFM3OmniPrismNative/llama.xcframework"
             elif [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/LFM3OmniNative" ]; then
               test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/LFM3OmniNative/cache/llama.cpp-8642541b255bfb5dc39cd351a178be09013a55d6"
+              test "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}" = "LFM3_OMNI"
+              test -z "${ONDEVICE_BONSAI25_SWIFT_FLAG}"
               python3 "${SRCROOT}/scripts/bootstrap_lfm3_omni_runtime.py" --check
             else
               test "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/LFM3Native"
               test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/LFM3Native/cache/llama.cpp-19cce6919992fdffd92e0ac152caaf1e2b8f254e"
+              test -z "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}"
+              test -z "${ONDEVICE_BONSAI25_SWIFT_FLAG}"
               python3 "${SRCROOT}/scripts/bootstrap_lfm3_runtime.py" --check
             fi
+          else
+            test -z "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}"
+          fi
+              test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/LFM3OmniNative/cache/llama.cpp-8642541b255bfb5dc39cd351a178be09013a55d6"
+              test "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}" = "LFM3_OMNI"
+              python3 "${SRCROOT}/scripts/bootstrap_lfm3_omni_runtime.py" --check
+            else
+              test "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/LFM3Native"
+              test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/LFM3Native/cache/llama.cpp-19cce6919992fdffd92e0ac152caaf1e2b8f254e"
+              test -z "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}"
+              python3 "${SRCROOT}/scripts/bootstrap_lfm3_runtime.py" --check
+            fi
+          else
+            test -z "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}"
           fi
         basedOnDependencyAnalysis: false
 
@@ -609,7 +651,7 @@ targets:
           - "$(ONDEVICE_LLAMA_SOURCE)/tools/mtmd"
           - "$(ONDEVICE_LLAMA_SOURCE)/include"
           - "$(ONDEVICE_LLAMA_SOURCE)/ggml/include"
-          - "$(SRCROOT)/ThirdParty/whisper.cpp/include"
+          - "$(ONDEVICE_WHISPER_ROOT)/include"
 
   IOSLocalLLMUITests:
     type: bundle.ui-testing

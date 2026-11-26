@@ -53,7 +53,7 @@ struct VoiceConversationView: View {
     }
 
     private var accessories: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: StudioSpacing.m) {
             if conv.phase == .thinking || conv.phase == .speaking {
                 Button("Interrupt and speak", systemImage: "hand.raised") {
                     VoicePerformanceMonitor.shared.noteInterruptRequested()
@@ -63,13 +63,20 @@ struct VoiceConversationView: View {
                 }
                 .buttonStyle(.glass).controlSize(.large)
             }
+            if conv.isInterrupted {
+                // iOS doesn't always say when a call or Siri is over.
+                Button(L("Resume"), systemImage: "play.fill") {
+                    conv.resumeAfterInterruption()
+                }
+                .buttonStyle(.glass).controlSize(.large)
+            }
             if case .failed = conv.phase {
                 if AVAudioApplication.shared.recordPermission == .denied || SFSpeechRecognizer.authorizationStatus() == .denied {
                     Button("Open permission settings", systemImage: "gearshape") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }.buttonStyle(.glass)
                 }
-                Button("Try again", systemImage: "arrow.clockwise") {
+                Button(L("Try again"), systemImage: "arrow.clockwise") {
                     Task { _ = await conv.start() }
                 }.buttonStyle(.glass)
             }
@@ -189,9 +196,9 @@ private struct VoiceModelPickerSheet: View {
                     chooseModel(nil)
                 }
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: StudioSpacing.s) {
                     radio(isSelected: isMatching)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         Text(loc.t("match chat tab"))
                             .font(T.mono(13, .semibold))
                             .foregroundColor(T.ink)
@@ -200,7 +207,7 @@ private struct VoiceModelPickerSheet: View {
                     }
                     Spacer()
                 }
-                .padding(.horizontal, 14).padding(.vertical, 12)
+                .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.m)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -236,9 +243,9 @@ private struct VoiceModelPickerSheet: View {
                 chooseModel(modelID)
             }
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: StudioSpacing.s) {
                 radio(isSelected: isSelected)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text(name)
                         .font(T.mono(13, .semibold))
                         .foregroundColor(T.ink)
@@ -248,7 +255,7 @@ private struct VoiceModelPickerSheet: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 14).padding(.vertical, 12)
+            .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.m)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -266,8 +273,8 @@ private struct VoiceModelPickerSheet: View {
             size: 10, color: T.ink3
         )
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.m)
     }
 }
 

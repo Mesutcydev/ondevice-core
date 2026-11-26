@@ -20,7 +20,7 @@ struct WebActivityLogView: View {
                         }
                     }
                 }
-                .padding(.bottom, 32)
+                .padding(.bottom, StudioSpacing.section)
             }
             .background(StudioPageBackground())
             .navigationTitle("Web Activity")
@@ -44,8 +44,8 @@ struct WebActivityLogView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "tray").font(.system(size: 28)).foregroundColor(T.ink3)
+        VStack(spacing: StudioSpacing.s) {
+            Image(systemName: "tray").font(.system(.title)).foregroundColor(T.ink3)
             KMono(text: "no web activity yet", size: 12, color: T.ink2)
             KMono(text: "every request the Web Tool makes lands here", size: 10, color: T.ink3)
         }
@@ -71,7 +71,7 @@ struct WebActivityLogView: View {
             case .error: return "error"
             }
         }()
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             HStack {
                 Text(label.uppercased())
                     .font(T.mono(9, .semibold))
@@ -97,7 +97,7 @@ struct WebActivityLogView: View {
                 .foregroundColor(T.ink)
                 .lineLimit(2)
                 .truncationMode(.middle)
-            HStack(spacing: 10) {
+            HStack(spacing: StudioSpacing.s) {
                 if let s = e.statusCode { KMono(text: "\(s)", size: 9, color: T.ink3) }
                 if let b = e.bytesIn { KMono(text: "\(b)B", size: 9, color: T.ink3) }
                 if let d = e.durationMs { KMono(text: "\(d)ms", size: 9, color: T.ink3) }
@@ -109,7 +109,7 @@ struct WebActivityLogView: View {
                     .lineLimit(2)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, StudioSpacing.m)
+        .padding(.vertical, StudioSpacing.s)
     }
 }

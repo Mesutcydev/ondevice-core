@@ -11,6 +11,119 @@ and intends to use semantic version tags for source releases.
   budget to 4,096 tokens, with additional memory admission headroom and existing
   thermal safeguards. Saved per-model settings still take precedence.
 
+## [Unreleased]
+
+## [2.1.7] - 2026-11-10 (TestFlight, not yet on the App Store)
+
+- The Local API Server answers every request on a reused connection; the
+  second request used to wait 30 seconds and then fail.
+- "Wipe all on-device data" also stops downloads in progress, so a wiped
+  model no longer comes back.
+- Leaving the app while a web lookup, document search or image is being
+  prepared returns the prompt to the input box instead of starting the model
+  in the background, and background cleanup always ends its background task.
+- Web pages larger than 2 MB are refused while loading, not after.
+- Lens captions on LFM3 vision models no longer carry the previous caption's
+  repetition penalty.
+- A tool call is recognised when the text before it has an unpaired quote.
+- Voice history drops a turn that never got a reply, Lens Live stops when
+  Stop is tapped while the model is busy, and a chat keeps its newest five
+  unsent drafts.
+- The voice screen no longer closes by itself after an audio interruption;
+  after a call or Siri, tap Resume.
+- A neural voice that is not downloaded or fails to load falls back to
+  Apple Voice with a notice instead of blocking voice mode or going silent.
+- If speech stalls after a reply, the microphone returns within 15 seconds,
+  and it waits for the reply to finish playing.
+- JSON mode in Settings no longer affects voice replies.
+- The Voice engines screen shows one card per engine, with size, an "in
+  use" check, a confirmation before downloading and a progress bar.
+- Large downloads no longer risk the app being closed when they finish.
+- Storage Cleanup no longer removes an image model that is still
+  downloading, starts with every model and partial download kept (clearing
+  partial downloads restarts paused ones), reports freed space from measured
+  sizes, lists image, Core AI and classifier models, and says so when a model
+  could not be removed instead of reporting success.
+- Image-model downloads can be cancelled from Models, Downloads and Image
+  studio.
+- Deleting the loaded GGUF Lens model now unloads it, so its memory and disk
+  space are released.
+- The Models page no longer re-reads download receipts from disk for every
+  streamed token or download progress tick.
+- A download that failed because the repository needs a Hugging Face token
+  opens the token sheet from its Resume button, then retries.
+- Model search keeps "Search Hugging Face" visible while typing and passes
+  the query on; an empty "On device" search offers the catalog.
+- Importing a model shows the Import button as busy until the copy ends.
+- Hub downloads show the amount transferred and an estimate of time left.
+- French, Portuguese, Italian, Greek, Romanian, Russian, Simplified Chinese
+  and Korean are translated across the main interface, model management,
+  settings, chat, the coding workspace and the permission prompts.
+  Developer diagnostics, the voice validation tools, parts of the GitHub
+  workspace and the text of toasts are still English. Mistranslated Greek
+  and Romanian buttons are corrected.
+- Titles, rows and captions built from the app's shared components now take
+  their text from the translation catalog.
+- The drawer's destination grid switches to two columns when a language's
+  labels would not fit three, so names such as "Студия изображений" are no
+  longer cut off.
+- Cancelling an image-model download while that model is generating now
+  explains why nothing happened, and a gated-model retry only follows a newly
+  saved token.
+- The "Manage model storage" subtitle is translated, and model summaries are
+  no longer cut short at the largest text sizes.
+- Removed the unused legacy model manager and repository repair sheet.
+
+## [2.1.6] - 2026-11-08
+
+- Fixed a freeze on iOS 27 that could close the app in the middle of a
+  voice conversation.
+- Spoken replies no longer go silent when Apple's voice stalls or audio
+  switches to AirPods: voice mode recovers and the microphone turns back on.
+- Voice chat answers directly and briefly, without hidden reasoning.
+- Leaving the app pauses voice mode; "Try again" continues the same
+  conversation. A failed voice reply now says why.
+- When a downloaded voice does not fit in memory beside the chat model, the
+  Apple voice speaks instead.
+- Fixed voice chat failing with "Error reading 'config.json'" when the chat
+  model was a GGUF imported from Files.
+
+## [2.1.5] - 2026-11-04
+
+- Lens Live: LFM3 Omni watches the camera and writes a short comment every
+  few seconds, newest first, until stopped.
+- Lens results and Live comments can be read aloud with "speak in lens" in
+  Voice settings.
+- The Voices page shows installed voices again.
+- Supertonic 3 joins the voice catalog: one downloadable neural voice model
+  (~400 MB) that speaks 31 languages, every interface language among them,
+  with ten voices. Replies are read in their own language.
+- Paradee-8M is a 9 MB English neural voice (two voices) that reads far
+  faster than real time.
+- Apple's on-device SpeechAnalyzer is a new hold-to-talk speech-to-text
+  choice that needs no download.
+- Parakeet TDT 0.6B v3 (~670 MB) is a downloadable speech-to-text choice
+  for 25 European languages, detected automatically.
+- Nemotron 3.5 ASR (~755 MB) is a downloadable speech-to-text choice that
+  covers every interface language, Turkish, Hindi, Arabic and Japanese
+  included. ONNX Runtime moves from 1.23.0 to 1.30.0 to run it.
+- An optional whisper.cpp v1.9.5 runtime can be built beside 1.8.4 and
+  selected with ONDEVICE_WHISPER_ROOT.
+- Whisper tiny, small and large-v3-turbo can be downloaded alongside base;
+  dictation uses the most accurate one installed.
+- KittenTTS and Kokoro say "er" sounds again: "her bird heard" used to come
+  out as "her bed head" because the phonemizers spelled the vowel in a way
+  neither model was trained on.
+- Research builds download the same audited Kokoro revision as the App
+  Store build, and the catalog shows its real size (~330 MB).
+
+## [2.1.4] - 2026-10-31
+
+- The assistant starts an image only when the user asked for one, so a
+  request for code or text right after an image gets an answer.
+- Opening Voice settings or choosing the System voice no longer freezes the
+  app on iOS 27.2: Apple's voice list now loads off the main thread.
+
 ## [2.1.1] - 2026-10-28
 
 - Added optional Liquid AI LFM3 1.7B (text) and LFM3 VL 2B (images)

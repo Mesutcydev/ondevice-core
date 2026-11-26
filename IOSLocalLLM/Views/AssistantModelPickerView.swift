@@ -215,7 +215,7 @@ struct AssistantModelPickerView: View {
     private var unavailableDownloadedSection: some View {
         Section("Downloaded · unavailable") {
             ForEach(unavailableDownloadedModels) { model in
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text(model.displayName)
                         .font(.body.weight(.semibold))
                     if let destination = model.downloader?.destination,
@@ -265,7 +265,7 @@ struct AssistantModelPickerView: View {
                     }
                     if !installedCoreAIAssistants.isEmpty {
                         modelSection(title: "Core AI · Installed") {
-                            LazyVStack(spacing: 12) {
+                            LazyVStack(spacing: StudioSpacing.m) {
                                 ForEach(installedCoreAIAssistants) { model in
                                     row(for: model)
                                 }
@@ -366,11 +366,11 @@ struct AssistantModelPickerView: View {
             if allowsApplePrivateCloud && ApplePrivateCloud.isSupportedOnCurrentOS && assistant.applePrivateCloudStatus.canSend {
                 Section("Apple Private Cloud") {
                     Button(action: chooseApplePrivateCloud) {
-                        HStack(spacing: 12) {
+                        HStack(spacing: StudioSpacing.m) {
                             Image(systemName: "apple.intelligence")
                                 .font(.title3)
                                 .frame(width: 34, height: 34)
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                                 Text(ApplePrivateCloud.displayName).font(.body.weight(.semibold))
                                 Text("Uses a network connection")
                                     .font(.caption).foregroundStyle(.secondary)
@@ -398,7 +398,7 @@ struct AssistantModelPickerView: View {
         let isActive = assistant.activeModel.id == model.id && !assistant.activeExecutionLocation.isCloud
         let isDefault = settings.assistantModelID == model.id
         let runsHere = model.platformCompatibility?.supportsCurrentPlatform ?? true
-        return HStack(spacing: 8) {
+        return HStack(spacing: StudioSpacing.s) {
             Button {
                 guard !isActivating else { return }
                 selectedID = model.id
@@ -410,13 +410,13 @@ struct AssistantModelPickerView: View {
                     dismiss()
                 }
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: StudioSpacing.m) {
                     Image(systemName: model.runtime == .coreAI ? "cpu" : "internaldrive")
                         .font(.body.weight(.medium))
                         .foregroundStyle(T.accent)
                         .frame(width: 34, height: 34)
-                        .background(T.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
-                    VStack(alignment: .leading, spacing: 3) {
+                        .background(T.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: StudioRadius.small))
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         Text(model.displayName)
                             .font(.body.weight(.semibold))
                             .foregroundStyle(T.ink)
@@ -462,7 +462,7 @@ struct AssistantModelPickerView: View {
 
     private var coreAIEmptySection: some View {
         modelSection(title: "Core AI · iOS 27") {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: StudioSpacing.s) {
                 Label("No Core AI pack installed", systemImage: "cpu")
                     .font(T.sans(14, .semibold))
                     .foregroundColor(T.ink)
@@ -482,12 +482,12 @@ struct AssistantModelPickerView: View {
                 }
                 .buttonStyle(StudioPressStyle())
                 .foregroundStyle(T.studio.paper)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, StudioSpacing.m)
                 .frame(minHeight: 36)
                 .background(T.studio.ink,
                             in: RoundedRectangle(cornerRadius: StudioRadius.action, style: .continuous))
             }
-            .padding(16)
+            .padding(StudioSpacing.l)
             .frame(maxWidth: .infinity, alignment: .leading)
             .kGlass(cornerRadius: StudioRadius.sheet, fallbackFill: T.surface)
         }
@@ -539,11 +539,11 @@ struct AssistantModelPickerView: View {
             default:       return T.ink2
             }
         }()
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             Image(systemName: "thermometer.medium")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(.subheadline, weight: .semibold))
                 .foregroundColor(color)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(text)
                     .font(T.mono(11, .semibold))
                     .foregroundColor(color)
@@ -555,17 +555,17 @@ struct AssistantModelPickerView: View {
             }
             Spacer()
         }
-        .padding(10)
+        .padding(StudioSpacing.s)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(color.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(color.opacity(0.4), lineWidth: 1))
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.s)
     }
 
     // MARK: - Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KCaption(text: "ASSISTANT")
             KPageTitle(
                 title: downloadedOnly ? "Switch model" : "Choose default model",
@@ -579,11 +579,11 @@ struct AssistantModelPickerView: View {
                 .font(T.sans(13))
                 .foregroundColor(T.ink2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
+                .padding(.top, StudioSpacing.xs)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.s)
     }
 
     private func recommendedSection(model: AssistantModel) -> some View {
@@ -599,7 +599,7 @@ struct AssistantModelPickerView: View {
                     dismiss()
                 }
             } label: {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: StudioSpacing.s) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundColor(T.accent)
@@ -609,8 +609,8 @@ struct AssistantModelPickerView: View {
                                 .fill(T.accentSoft)
                         )
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .center, spacing: 6) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                        HStack(alignment: .center, spacing: StudioSpacing.xs) {
                             KModelName(model.displayName,
                                        font: T.sans(17, .semibold),
                                        color: T.ink)
@@ -639,10 +639,10 @@ struct AssistantModelPickerView: View {
                     Spacer(minLength: 4)
 
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(T.accent)
                 }
-                .padding(16)
+                .padding(StudioSpacing.l)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .kGlass(cornerRadius: StudioRadius.sheet, fallbackFill: T.surface)
                 .contentShape(Rectangle())
@@ -671,7 +671,7 @@ struct AssistantModelPickerView: View {
         let recommendedID = recommendedAssistant?.id
         let remainingPresets = visiblePresets.filter { $0.id != recommendedID }
         return modelSection(title: "Models") {
-            LazyVStack(spacing: 12) {
+            LazyVStack(spacing: StudioSpacing.m) {
                 ForEach(remainingPresets) { model in
                     row(for: model)
                 }
@@ -695,7 +695,7 @@ struct AssistantModelPickerView: View {
         let avgTPS = ModelUsageTracker.shared.avgTPS(for: model.id)
         let isDefault = settings.assistantModelID == model.id
 
-        VStack(alignment: .trailing, spacing: 8) {
+        VStack(alignment: .trailing, spacing: StudioSpacing.s) {
             Button {
                 guard !isActivating else { return }
                 selectedID = model.id
@@ -714,12 +714,12 @@ struct AssistantModelPickerView: View {
                     dismiss()
                 }
             } label: {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: StudioSpacing.m) {
+                    HStack(alignment: .top, spacing: StudioSpacing.m) {
                         KVendorThumb(vendor: vendor, size: .card)
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .center, spacing: 6) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                            HStack(alignment: .center, spacing: StudioSpacing.xs) {
                                 KModelName(model.displayName,
                                            font: T.sans(17, .semibold),
                                            color: T.ink)
@@ -754,7 +754,7 @@ struct AssistantModelPickerView: View {
                                     .frame(width: 12, height: 12)
                             }
                         }
-                        .padding(.top, 2)
+                        .padding(.top, StudioSpacing.xs)
                     }
 
                     KFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
@@ -780,7 +780,7 @@ struct AssistantModelPickerView: View {
                         }
                     }
                 }
-                .padding(16)
+                .padding(StudioSpacing.l)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .kGlass(cornerRadius: StudioRadius.sheet, fallbackFill: T.surface)
                 .overlay(
@@ -824,8 +824,8 @@ struct AssistantModelPickerView: View {
             .font(T.mono(8, .semibold))
             .tracking(0.6)
             .foregroundColor(T.ink2)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
+            .padding(.horizontal, StudioSpacing.xs)
+            .padding(.vertical, StudioSpacing.xs)
             .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.ink2.opacity(0.10)))
             .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(T.ink2.opacity(0.28), lineWidth: 0.5))
             .fixedSize(horizontal: true, vertical: false)
@@ -840,15 +840,15 @@ struct AssistantModelPickerView: View {
             case .wontFit:         return T.bad
             }
         }()
-        HStack(spacing: 4) {
+        HStack(spacing: StudioSpacing.xs) {
             Rectangle().fill(color).frame(width: 6, height: 6)
             Text(bytes.formattedBytes)
                 .font(T.mono(8, .semibold))
                 .tracking(0.4)
                 .foregroundColor(T.ink2)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2.5)
+        .padding(.horizontal, StudioSpacing.xs)
+        .padding(.vertical, StudioSpacing.xs)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(color.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(color.opacity(0.32), lineWidth: 0.5))
         .fixedSize(horizontal: true, vertical: false)
@@ -857,16 +857,16 @@ struct AssistantModelPickerView: View {
     @ViewBuilder
     private func assistantPerfPill(tokensPerSecond: Double) -> some View {
         let label = String(format: "%.0f tok/s", tokensPerSecond)
-        HStack(spacing: 4) {
+        HStack(spacing: StudioSpacing.xs) {
             Image(systemName: "bolt.fill")
-                .font(.system(size: 8, weight: .bold))
+                .font(.system(.caption2, weight: .bold))
             Text(label)
                 .font(T.mono(8, .semibold))
                 .tracking(0.4)
         }
         .foregroundColor(T.accent)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2.5)
+        .padding(.horizontal, StudioSpacing.xs)
+        .padding(.vertical, StudioSpacing.xs)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.accent.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(T.accent.opacity(0.32), lineWidth: 0.5))
         .fixedSize(horizontal: true, vertical: false)
@@ -874,16 +874,16 @@ struct AssistantModelPickerView: View {
 
     @ViewBuilder
     private func assistantCompatibilityPill(_ compatibility: ModelPlatformCompatibility) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: StudioSpacing.xs) {
             Image(systemName: compatibility.symbol)
-                .font(.system(size: 8, weight: .semibold))
+                .font(.system(.caption2, weight: .semibold))
             Text(compatibility.label)
                 .font(T.mono(8, .semibold))
                 .tracking(0.2)
         }
         .foregroundColor(T.ink2)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2.5)
+        .padding(.horizontal, StudioSpacing.xs)
+        .padding(.vertical, StudioSpacing.xs)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.ink2.opacity(0.08)))
         .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(T.ink2.opacity(0.24), lineWidth: 0.5))
         .fixedSize(horizontal: true, vertical: false)
@@ -894,7 +894,7 @@ struct AssistantModelPickerView: View {
 
     private var downloadedSection: some View {
         modelSection(title: "Downloaded") {
-            LazyVStack(spacing: 12) {
+            LazyVStack(spacing: StudioSpacing.m) {
                 ForEach(downloadedModels) { model in
                     row(for: assistantModel(from: model))
                 }
@@ -923,14 +923,14 @@ struct AssistantModelPickerView: View {
                 showLocalImport = true
                 HapticManager.impact(.light)
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: StudioSpacing.m) {
                     Image(systemName: "tray.and.arrow.down")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(T.good)
                         .frame(width: 32, height: 32)
                         .background(RoundedRectangle(cornerRadius: StudioRadius.panel)
                             .fill(T.good.opacity(0.12)))
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         Text("import from files")
                             .font(T.mono(13, .semibold))
                             .foregroundColor(T.ink)
@@ -943,12 +943,12 @@ struct AssistantModelPickerView: View {
                         ProgressView().tint(T.good).scaleEffect(0.7)
                     } else {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10))
+                            .font(.system(.caption2))
                             .foregroundColor(T.ink3)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.horizontal, StudioSpacing.m)
+                .padding(.vertical, StudioSpacing.m)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -997,7 +997,7 @@ struct AssistantModelPickerView: View {
 
     private var customSection: some View {
         KSection(title: "custom_repo") {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: StudioSpacing.s) {
                 KMono(text: "load any mlx-compatible model directly from huggingface.",
                        size: 10, color: T.ink3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1005,7 +1005,7 @@ struct AssistantModelPickerView: View {
                           text: $customRepoID)
                     .font(T.mono(11))
                     .foregroundColor(T.ink)
-                    .padding(8)
+                    .padding(StudioSpacing.s)
                     .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.surface2))
                     .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(T.rule, lineWidth: 1))
                     .autocorrectionDisabled()
@@ -1029,19 +1029,19 @@ struct AssistantModelPickerView: View {
                         dismiss()
                     }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: StudioSpacing.xs) {
                         Image(systemName: "arrow.down.circle")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(.caption2, weight: .medium))
                         Text("load this repo")
                             .font(T.mono(11, .semibold))
                     }
                     .foregroundColor(T.bg)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.xs)
                     .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.ink))
                 }
                 .buttonStyle(.plain)
             }
-            .padding(14)
+            .padding(StudioSpacing.m)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -1062,15 +1062,15 @@ private struct ApplePrivateCloudPickerSection: View {
     @Environment(\.koduTheme) private var T
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
+            HStack(spacing: StudioSpacing.s) {
                 KCaption(text: "APPLE PRIVATE CLOUD")
                 Rectangle().fill(T.rule).frame(height: 1)
             }
 
-            VStack(alignment: .trailing, spacing: 8) {
+            VStack(alignment: .trailing, spacing: StudioSpacing.s) {
                 Button(action: onSelect) {
-                    HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .top, spacing: StudioSpacing.m) {
                         Image(systemName: "apple.intelligence")
                             .font(.system(size: 22, weight: .semibold))
                             .foregroundStyle(T.accent)
@@ -1080,8 +1080,8 @@ private struct ApplePrivateCloudPickerSection: View {
                                     .fill(T.accentSoft)
                             )
 
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                            HStack(spacing: StudioSpacing.xs) {
                                 KModelName(
                                     ApplePrivateCloud.displayName,
                                     font: T.sans(17, .semibold),
@@ -1109,11 +1109,11 @@ private struct ApplePrivateCloudPickerSection: View {
                             ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(.caption, weight: .semibold))
                                 .foregroundStyle(T.accent)
                         }
                     }
-                    .padding(16)
+                    .padding(StudioSpacing.l)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .kGlass(cornerRadius: StudioRadius.sheet, fallbackFill: T.surface)
                     .contentShape(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous))
@@ -1160,8 +1160,8 @@ private struct ApplePrivateCloudPickerSection: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 22)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.xxl)
     }
 
     private var statusTitle: String {
@@ -1232,7 +1232,7 @@ private struct ApplePrivateCloudPrivacyDisclosureView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: StudioSpacing.l) {
                     Image(systemName: "lock.icloud.fill")
                         .font(.system(size: 38, weight: .semibold))
                         .foregroundStyle(T.accent)
@@ -1247,7 +1247,7 @@ private struct ApplePrivateCloudPrivacyDisclosureView: View {
                     .font(T.sans(15))
                     .foregroundStyle(T.ink2)
 
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.m) {
                         disclosureRow(
                             symbol: "text.bubble",
                             text: "This can include recent messages, system instructions, and text extracted from files, web pages, or images."
@@ -1269,14 +1269,14 @@ private struct ApplePrivateCloudPrivacyDisclosureView: View {
                         Text("Agree and Continue")
                             .font(T.sans(15, .semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
+                            .padding(.vertical, StudioSpacing.m)
                     }
                     .buttonStyle(StudioPressStyle())
                     .foregroundStyle(T.studio.paper)
                     .background(T.studio.ink,
                                 in: RoundedRectangle(cornerRadius: StudioRadius.action, style: .continuous))
                 }
-                .padding(22)
+                .padding(StudioSpacing.xxl)
             }
             .background(StudioPageBackground())
             .toolbar {

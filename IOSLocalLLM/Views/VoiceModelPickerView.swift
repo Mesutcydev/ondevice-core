@@ -36,24 +36,38 @@ struct VoiceModelPickerView: View {
     @State private var selectedCatalogEntry: VoiceCatalogEntry?
     @State private var pendingEngine: VoiceEngineKind?
     @State private var pendingModel: DownloadableModel?
+    @State private var pendingKittenVariant: KittenVariant?
     @State private var confirmInterruption = false
+    @State private var downloadEntry: VoiceCatalogEntry?
+    @State private var downloadModelCandidate: DownloadableModel?
+    @State private var confirmDownload = false
+    @State private var showUnavailable = false
+    @ObservedObject private var loc = LocalizationService.shared
 
     var body: some View {
         NavigationStack {
             List {
+                Group {
+                    header
                     catalogSearch
-                    catalogSections
-                    hintCard
-
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                catalogSections
+                Group { hintCard }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 12, trailing: 0))
             }
             .listStyle(.insetGrouped).scrollContentBackground(.hidden)
-            .navigationTitle("Voice engines")
+            .navigationTitle("")
             .background(StudioPageBackground())
             .navigationBarTitleDisplayMode(.inline)
 
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }.foregroundColor(T.ink)
+                    Button(loc.t("Done")) { dismiss() }.foregroundColor(T.ink)
                 }
             }
             .onAppear { center.refreshAllStates() }
@@ -66,19 +80,38 @@ struct VoiceModelPickerView: View {
                 Button("End voice and continue", role: .destructive) {
                     guard let kind = pendingEngine else { return }
                     let model = pendingModel
+                    let variant = pendingKittenVariant
                     pendingEngine = nil
                     pendingModel = nil
+                    pendingKittenVariant = nil
                     Task { @MainActor in
                         await VoiceConversationService.shared.stopAndRestoreSelection()
-                        choose(kind, model: model)
+                        choose(kind, model: model, kittenVariant: variant)
                     }
                 }
                 Button("Keep voice conversation", role: .cancel) {
                     pendingEngine = nil
                     pendingModel = nil
+                    pendingKittenVariant = nil
                 }
             } message: {
                 Text("This changes the speech engine used by the ongoing conversation.")
+            }
+            .confirmationDialog(
+                downloadEntry.map { "Download \($0.name)?" } ?? "",
+                isPresented: $confirmDownload, titleVisibility: .visible
+            ) {
+                Button(downloadEntry?.sizeLabel.map { "Download \($0)" } ?? "Download") {
+                    if let entry = downloadEntry, let model = downloadModelCandidate { activate(entry, model: model) }
+                    downloadEntry = nil
+                    downloadModelCandidate = nil
+                }
+                Button("Cancel", role: .cancel) {
+                    downloadEntry = nil
+                    downloadModelCandidate = nil
+                }
+            } message: {
+                Text("The model downloads once and then runs on this iPhone without a network connection.")
             }
             .sheet(item: $selectedCatalogEntry) { entry in
                 VoiceCatalogDetailView(entry: entry)
@@ -89,21 +122,22 @@ struct VoiceModelPickerView: View {
     // MARK: - Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KCaption(text: "VOICE")
-            KPageTitle(title: "model catalog", size: 28)
-            KMono(text: "all speech model families — unavailable runtimes remain visible",
-                  size: 11, color: T.ink3)
-                .padding(.top, 2)
+            KPageTitle(title: "Voice engines", size: 28)
+            Text("Pick the voice that reads replies aloud, and models for hold-to-talk dictation.")
+                .font(T.sans(13))
+                .foregroundColor(T.ink2)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, StudioSpacing.xs)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.xs)
     }
 
     private var catalogSearch: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: StudioSpacing.s) {
             Image(systemName: "magnifyingglass").foregroundColor(T.ink3)
             TextField("Search voice models", text: $query)
                 .textInputAutocapitalization(.never)
@@ -113,126 +147,285 @@ struct VoiceModelPickerView: View {
                     .buttonStyle(.plain)
             }
         }
-        .padding(12)
+        .padding(StudioSpacing.m)
         .kGlass(cornerRadius: StudioRadius.tile, fallbackFill: T.surface)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, StudioSpacing.l)
     }
 
     private var visibleCatalogEntries: [VoiceCatalogEntry] {
         catalog.entries(query: query)
     }
 
+    /// Runs on this iPhone: built in, or downloadable here.
+    private func isUsable(_ entry: VoiceCatalogEntry) -> Bool {
+        entry.id == "tts.apple.system" || entry.isDownloadEnabled
+    }
+
     @ViewBuilder
     private var catalogSections: some View {
         switch catalog.loadState {
         case .idle, .loading:
-            ProgressView("Loading complete voice catalog…").padding(30)
+            ProgressView("Loading voice catalog…").padding(StudioSpacing.section)
+                .listRowBackground(Color.clear)
         case .loaded, .failed:
             if catalog.loadState == .failed, let error = catalog.loadError {
-                VStack(spacing: 8) {
+                VStack(spacing: StudioSpacing.s) {
                     Text(error).font(T.sans(11)).foregroundColor(T.bad)
                     Button("Retry") { catalog.load() }
-                }.padding()
+                }
+                .padding()
+                .listRowBackground(Color.clear)
             }
-            catalogSection(title: "text to speech", task: .textToSpeech)
-            catalogSection(title: "speech recognition", task: .speechRecognition)
+            engineSection(title: "Text to speech", task: .textToSpeech)
+            engineSection(title: "Speech recognition", task: .speechRecognition)
+            unavailableSection
         }
     }
 
-    private func catalogSection(title: String, task: VoiceCatalogTask) -> some View {
-        let entries = visibleCatalogEntries.filter { $0.task == task }
-        return Group {
-            if !entries.isEmpty {
-                KSection(title: title) {
+    @ViewBuilder
+    private func engineSection(title: String, task: VoiceCatalogTask) -> some View {
+        let entries = visibleCatalogEntries.filter { $0.task == task && isUsable($0) }
+        if !entries.isEmpty {
+            Section {
+                ForEach(entries) { entry in
+                    engineCard(entry)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                }
+            } header: {
+                KCaption(text: title.uppercased())
+            }
+        }
+    }
+
+    /// Families that can't run on this iPhone (catalog only, Mac only,
+    /// license review) stay out of the way in one collapsed group; a search
+    /// opens it.
+    @ViewBuilder
+    private var unavailableSection: some View {
+        let entries = visibleCatalogEntries.filter { !isUsable($0) }
+        if !entries.isEmpty {
+            Section {
+                DisclosureGroup(isExpanded: Binding(
+                    get: { showUnavailable || !query.isEmpty },
+                    set: { showUnavailable = $0 }
+                )) {
                     ForEach(entries) { entry in
-                        catalogCard(entry)
-                        if entry.id != entries.last?.id {
-                            Rectangle().fill(T.rule).frame(height: 1)
+                        Button { selectedCatalogEntry = entry } label: {
+                            HStack(spacing: StudioSpacing.s) {
+                                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                                    Text(entry.name).font(T.sans(14, .medium)).foregroundColor(T.ink)
+                                    Text(entry.statusLabel).font(T.sans(11)).foregroundColor(T.ink3)
+                                }
+                                Spacer()
+                                Image(systemName: "info.circle").foregroundColor(T.ink3)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows details")
                     }
+                } label: {
+                    Text("More models · \(entries.count)")
+                        .font(T.sans(14, .medium))
+                        .foregroundColor(T.ink2)
                 }
-                .padding(.top, 12)
+            } header: {
+                KCaption(text: "UNAVAILABLE ON IPHONE")
             }
         }
     }
 
-    private func catalogCard(_ entry: VoiceCatalogEntry) -> some View {
-        let downloadable = entry.legacyDownloadID.flatMap(downloadModel)
-        return VStack(alignment: .leading, spacing: 9) {
-            Button { selectedCatalogEntry = entry } label: {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: entry.task == .textToSpeech ? "waveform" : "mic")
-                        .frame(width: 32, height: 32)
-                        .foregroundColor(T.accent)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(entry.name).font(T.mono(13, .semibold)).foregroundColor(T.ink)
-                        Text(entry.summary).font(T.sans(11)).foregroundColor(T.ink3)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(entry.statusLabel.uppercased())
-                            .font(T.mono(9, .semibold))
-                            .foregroundColor(entry.isDownloadEnabled ? T.good : T.warn)
+    private func engineCard(_ entry: VoiceCatalogEntry) -> some View {
+        let model = entry.legacyDownloadID.flatMap(downloadModel)
+        let inUse = isInUse(entry, model: model)
+        let note = badge(entry, model: model, inUse: inUse)
+        return VStack(alignment: .leading, spacing: StudioSpacing.m) {
+            HStack(alignment: .top, spacing: StudioSpacing.s) {
+                Button { cardTapped(entry, model: model, inUse: inUse) } label: {
+                    HStack(alignment: .top, spacing: StudioSpacing.m) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: StudioRadius.glyph, style: .continuous)
+                                .fill(inUse ? T.accent : T.accentSoft)
+                            Image(systemName: inUse ? "checkmark" : (entry.task == .textToSpeech ? "waveform" : "mic"))
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundColor(inUse ? T.bg : T.accent)
+                        }
+                        .frame(width: 44, height: 44)
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                            HStack(alignment: .center, spacing: StudioSpacing.xs) {
+                                Text(entry.name)
+                                    .font(T.sans(17, .semibold))
+                                    .foregroundColor(T.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if inUse { KActivePill(text: "in use") }
+                                if entry.supportLevel == .experimental { KTag(text: "experimental", size: 9) }
+                            }
+                            Text(entry.summary)
+                                .font(T.sans(12))
+                                .foregroundColor(T.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let note {
+                                Text(note.text.uppercased())
+                                    .font(T.mono(9, .semibold))
+                                    .tracking(0.4)
+                                    .foregroundColor(note.color)
+                            }
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer()
-                    Image(systemName: "chevron.right").foregroundColor(T.ink3)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+                .buttonStyle(.plain)
+                .accessibilityHint(tapHint(entry, model: model, inUse: inUse))
 
-            HStack(spacing: 8) {
-                if entry.id == "tts.apple.system" {
-                    StudioCompactPrimaryButton(title: "Select", height: 32) {
-                        choose(.appleSystem, model: nil)
-                    }
-                } else if entry.isDownloadEnabled, let model = downloadable {
-                    StudioCompactPrimaryButton(title: primaryTitle(for: model), height: 32) {
-                        activate(entry, model: model)
-                    }
-                } else {
-                    StudioCompactSecondaryButton(title: entry.statusLabel, enabled: false, height: 32) {}
+                Button { selectedCatalogEntry = entry } label: {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 17))
+                        .foregroundColor(T.ink3)
+                        .frame(width: 44, height: 44)
                 }
-                StudioCompactSecondaryButton(title: "Details", height: 32) {
-                    selectedCatalogEntry = entry
+                .buttonStyle(.plain)
+                .accessibilityLabel("Details for \(entry.name)")
+            }
+            cardFooter(entry, model: model)
+        }
+        .padding(StudioSpacing.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .kGlass(cornerRadius: StudioRadius.panel, fallbackFill: T.surface)
+        .overlay(
+            RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
+                .stroke(inUse ? T.accent.opacity(0.35) : Color.clear, lineWidth: 1)
+        )
+        .accessibilityIdentifier("voiceCatalogCard.\(entry.id)")
+    }
+
+    /// Only when there is something to do or watch: a download (asks
+    /// first), its progress, or a retry.
+    @ViewBuilder
+    private func cardFooter(_ entry: VoiceCatalogEntry, model: DownloadableModel?) -> some View {
+        if entry.isDownloadEnabled, let model {
+            switch model.state {
+            case .downloading, .enumerating:
+                HStack(spacing: StudioSpacing.s) {
+                    ProgressView(value: model.progress).tint(T.accent)
+                    Text("\(Int((model.progress * 100).rounded()))%")
+                        .font(T.mono(11, .semibold))
+                        .foregroundColor(T.ink2)
+                        .monospacedDigit()
                 }
-                if let source = entry.sourceURL, let url = URL(string: source) {
-                    Link("Open Project", destination: url)
-                        .font(T.sans(11, .semibold))
-                        .foregroundStyle(T.ink2)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Downloading \(Int((model.progress * 100).rounded())) percent")
+            case .paused:
+                StudioCompactPrimaryButton(title: "Resume download", height: 34) { activate(entry, model: model) }
+            case .failed:
+                StudioCompactPrimaryButton(title: "Retry download", height: 34) { activate(entry, model: model) }
+            case .idle:
+                StudioCompactPrimaryButton(title: entry.sizeLabel.map { "Download \($0)" } ?? "Download", height: 34) {
+                    askToDownload(entry, model: model)
                 }
+            case .ready:
+                EmptyView()
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .accessibilityIdentifier("voiceCatalogCard.\(entry.id)")
+    }
+
+    private func askToDownload(_ entry: VoiceCatalogEntry, model: DownloadableModel) {
+        downloadEntry = entry
+        downloadModelCandidate = model
+        confirmDownload = true
+    }
+
+    /// Built in or downloaded: use it. Not downloaded: ask, then download.
+    /// Otherwise (in use, downloading): details.
+    private func cardTapped(_ entry: VoiceCatalogEntry, model: DownloadableModel?, inUse: Bool) {
+        if inUse { selectedCatalogEntry = entry; return }
+        if entry.id == "tts.apple.system" { choose(.appleSystem, model: nil); return }
+        guard entry.isDownloadEnabled, let model else { selectedCatalogEntry = entry; return }
+        switch model.state {
+        case .ready, .paused, .failed: activate(entry, model: model)
+        case .idle: askToDownload(entry, model: model)
+        case .downloading, .enumerating: selectedCatalogEntry = entry
+        }
+    }
+
+    private func tapHint(_ entry: VoiceCatalogEntry, model: DownloadableModel?, inUse: Bool) -> String {
+        if inUse { return "In use. Shows details." }
+        if entry.id == "tts.apple.system" || model?.state == .ready { return "Uses this model." }
+        if model?.state == .idle { return "Asks before downloading." }
+        return "Shows details."
+    }
+
+    /// A status line only where it adds information; the footer covers
+    /// downloads in progress and not-yet-downloaded models.
+    private func badge(_ entry: VoiceCatalogEntry, model: DownloadableModel?, inUse: Bool) -> (text: String, color: Color)? {
+        if inUse { return nil }
+        if entry.id == "tts.apple.system" { return ("Built in · no download", T.ink3) }
+        guard let model else { return nil }
+        switch model.state {
+        case .ready: return (["Downloaded", entry.sizeLabel].compactMap { $0 }.joined(separator: " · "), T.good)
+        case .paused: return ("Download paused", T.warn)
+        case .failed: return ("Download failed", T.bad)
+        case .idle, .downloading, .enumerating: return nil
+        }
+    }
+
+    /// Hold-to-talk provider for a speech-recognition entry. Conversations
+    /// always use Apple's streaming recognizer.
+    private static func sttProvider(for entry: VoiceCatalogEntry) -> String? {
+        if entry.id.hasPrefix("stt.whisper") { return "whisper" }
+        if entry.id.hasPrefix("stt.parakeet") { return "parakeet" }
+        if entry.id.hasPrefix("stt.nemotron") { return "nemotron" }
+        return nil
+    }
+
+    /// The row the app actually uses. Whisper sizes share one provider (the
+    /// best installed file wins), so no single Whisper row is marked.
+    private func isInUse(_ entry: VoiceCatalogEntry, model: DownloadableModel?) -> Bool {
+        if entry.id == "tts.apple.system" { return voiceSettings.selectedEngine == .appleSystem }
+        if let variant = KittenVariant(rawValue: entry.id) {
+            return voiceSettings.selectedEngine == .kittenTTS
+                && voiceSettings.selectedKittenVariant == variant
+                && model?.state == .ready
+        }
+        if let model, let kind = LocalModelRegistry.voiceEngine(for: model) {
+            return voiceSettings.selectedEngine == kind && model.state == .ready
+        }
+        if let provider = Self.sttProvider(for: entry), provider != "whisper" {
+            return settings.sttProvider == provider && model?.state == .ready
+        }
+        return false
     }
 
     private func downloadModel(id: String) -> DownloadableModel? {
         center.models.first { $0.id == id }
     }
 
-    private func primaryTitle(for model: DownloadableModel) -> String {
-        switch model.state {
-        case .ready: return "Select"
-        case .downloading, .enumerating: return "Downloading…"
-        case .paused: return "Resume"
-        case .idle, .failed: return "Download"
-        }
-    }
-
     private func activate(_ entry: VoiceCatalogEntry, model: DownloadableModel) {
-        if let kind = LocalModelRegistry.voiceEngine(for: model) {
+        if let variant = KittenVariant(rawValue: entry.id) {
+            // Catalog ids are the variant raw values. Selecting only the
+            // engine kept the old variant, so voice could load a different
+            // (maybe undownloaded) one and quietly fall back to Apple Voice.
+            choose(.kittenTTS, model: model, kittenVariant: variant)
+        } else if let kind = LocalModelRegistry.voiceEngine(for: model) {
             choose(kind, model: model)
-        } else if model.state != .ready {
-            model.start()
+        } else {
+            // Speech recognition: committed now so the finished download is
+            // used for hold-to-talk; "Use" on an installed model used to do nothing.
+            if let provider = Self.sttProvider(for: entry) { settings.sttProvider = provider }
+            if model.state != .ready { model.start() }
         }
     }
 
     // MARK: - One-tap action
 
-    private func choose(_ kind: VoiceEngineKind, model: DownloadableModel?) {
+    private func choose(_ kind: VoiceEngineKind, model: DownloadableModel?, kittenVariant: KittenVariant? = nil) {
         if VoiceConversationService.shared.hasSession {
             pendingEngine = kind
             pendingModel = model
+            pendingKittenVariant = kittenVariant
             confirmInterruption = true
             return
         }
@@ -243,7 +436,13 @@ struct VoiceModelPickerView: View {
         // that's still downloading/loading never breaks playback — and the
         // download-complete observer keys off `voiceEngine`, so we must set
         // it BEFORE kicking the download.
-        voiceSettings.selectEngine(kind)
+        if let kittenVariant {
+            // A loaded Kitten keeps its variant until unloaded.
+            if voiceSettings.selectedKittenVariant != kittenVariant { voiceService.unloadAll() }
+            voiceSettings.selectKittenVariant(kittenVariant)
+        } else {
+            voiceSettings.selectEngine(kind)
+        }
         let voices = voiceList(for: kind)
         if !voices.contains(where: { $0.id == settings.voiceID }),
            let first = voices.first {
@@ -282,6 +481,9 @@ struct VoiceModelPickerView: View {
         case .appleSystem: return true
         case .kittenTTS:   return VoiceModelBundleValidator.isKittenTTSAvailable()
         case .kokoro:      return VoiceModelBundleValidator.isKokoroAvailable()
+        case .lfm3Omni:    return LFM3Catalog.isEnabled && LFM3Catalog.omniRuntimeAvailable
+        case .supertonic:  return VoiceModelBundleValidator.isSupertonicAvailable()
+        case .paradee:  return VoiceModelBundleValidator.isParadeeAvailable()
         }
     }
 
@@ -290,6 +492,9 @@ struct VoiceModelPickerView: View {
         case .appleSystem: return voiceService.systemState
         case .kittenTTS:   return voiceService.kittenState
         case .kokoro:      return voiceService.kokoroState
+        case .lfm3Omni:    return voiceService.omniState
+        case .supertonic:  return voiceService.supertonicState
+        case .paradee:  return voiceService.paradeeState
         }
     }
 
@@ -298,27 +503,30 @@ struct VoiceModelPickerView: View {
         case .appleSystem: return voiceService.systemEngine.availableVoices
         case .kittenTTS:   return KittenTTSService.kittenVoices
         case .kokoro:      return KokoroTTSService.kokoroVoices
+        case .lfm3Omni:    return OmniVoiceEngine.voices
+        case .supertonic:  return SupertonicTTSService.supertonicVoices
+        case .paradee:  return ParadeeTTSService.paradeeVoices
         }
     }
 
     // MARK: - Hint
 
     private var hintCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             Text("tip")
                 .font(T.mono(9, .semibold))
                 .tracking(0.5)
                 .foregroundColor(T.ink3)
-            Text("Apple System Voice ships with iOS premium voices and works offline out of the box — it's the most reliable choice. On-device neural voices (KittenTTS, Kokoro) are smaller English voices that some people prefer; if one ever fails its self-check, the app reads replies through System Voice automatically. Pick the specific voice and speed in Voice settings.")
+            Text("Apple System Voice ships with iOS premium voices and works offline out of the box — it's the most reliable choice. On-device neural voices (KittenTTS, Kokoro) are smaller English voices that some people prefer; if one ever fails its self-check, the app reads replies through System Voice automatically. Pick the specific voice and speed in Voice settings. Speech recognition models here are for hold-to-talk dictation; voice conversations always use Apple's on-device recognizer.")
                 .font(T.sans(11))
                 .foregroundColor(T.ink2)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(12)
+        .padding(StudioSpacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .kGlass(cornerRadius: StudioRadius.tile, fallbackFill: T.surface)
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.m)
     }
 
 }
@@ -327,25 +535,37 @@ struct VoiceCatalogDetailView: View {
     let entry: VoiceCatalogEntry
     @Environment(\.dismiss) private var dismiss
     @Environment(\.koduTheme) private var T
+    @ObservedObject private var loc = LocalizationService.shared
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    // The voice's proper name — editorial content, so it gets
-                    // the serif display face like every other named thing in
-                    // the product (model names, voice names, session titles).
-                    Text(entry.name).font(T.serif(24, .semibold)).foregroundColor(T.ink)
-                    Text(entry.summary).font(T.sans(15)).foregroundColor(T.ink2)
-                    LabeledContent("Task", value: entry.task == .textToSpeech ? "Text to Speech" : "Speech Recognition")
-                    LabeledContent("Support", value: entry.statusLabel)
+                VStack(alignment: .leading, spacing: StudioSpacing.l) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                        KCaption(text: entry.task == .textToSpeech ? "TEXT TO SPEECH" : "SPEECH RECOGNITION")
+                        // The model's proper name gets the serif display face
+                        // like every other named thing in the product.
+                        Text(entry.name).font(T.serif(24, .semibold)).foregroundColor(T.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(entry.summary).font(T.sans(15)).foregroundColor(T.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, StudioSpacing.xs)
+                    }
+                    VStack(spacing: 0) {
+                        detailRow("Task", entry.task == .textToSpeech ? "Text to speech" : "Speech recognition")
+                        Rectangle().fill(T.rule).frame(height: 1)
+                        detailRow("Support", entry.statusLabel)
+                        Rectangle().fill(T.rule).frame(height: 1)
+                        detailRow("Storage", entry.sizeLabel ?? (entry.id == "tts.apple.system" ? "Built in" : "—"))
+                    }
+                    .kGlass(cornerRadius: StudioRadius.panel, fallbackFill: T.surface)
                     if let source = entry.sourceURL, let url = URL(string: source) {
                         Link(destination: url) {
-                            Text("Open Project")
-                                .font(T.sans(13, .medium))
+                            Label("Open Project", systemImage: "arrow.up.right.square")
+                                .font(T.sans(13, .semibold))
                                 .foregroundStyle(T.studio.ink)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 36)
+                                .padding(.horizontal, StudioSpacing.m)
+                                .frame(minHeight: 44)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: StudioRadius.action, style: .continuous)
                                         .strokeBorder(T.studio.rule2, lineWidth: 1)
@@ -354,10 +574,23 @@ struct VoiceCatalogDetailView: View {
                         .buttonStyle(StudioPressStyle())
                     }
                 }
-                .padding(20)
+                .padding(StudioSpacing.l)
             }
-            .navigationTitle("Model Details")
-            .toolbar { Button("Done") { dismiss() } }
+            .background(StudioPageBackground())
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(loc.t("Done")) { dismiss() } }
         }
+    }
+
+    private func detailRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).font(T.sans(13)).foregroundColor(T.ink3)
+            Spacer()
+            Text(value).font(T.sans(13, .medium)).foregroundColor(T.ink).multilineTextAlignment(.trailing)
+        }
+        .padding(.horizontal, StudioSpacing.m)
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
     }
 }

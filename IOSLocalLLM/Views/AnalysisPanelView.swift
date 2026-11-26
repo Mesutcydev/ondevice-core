@@ -37,7 +37,7 @@ struct AnalysisPanelView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
+            VStack(spacing: StudioSpacing.m) {
                 headerView
                 if result.mode == .visual {
                     visualDescriptionTab
@@ -46,7 +46,7 @@ struct AnalysisPanelView: View {
                         Text("Code").tag(0)
                         Text("Review").tag(1)
                     }
-                    .pickerStyle(.segmented).padding(.horizontal, 20)
+                    .pickerStyle(.segmented).padding(.horizontal, StudioSpacing.l)
                     if selectedTab == 0 { codeTab } else { reviewWithQATab }
                 }
             }
@@ -110,7 +110,7 @@ struct AnalysisPanelView: View {
     // MARK: - Header
 
     private var headerView: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             HStack {
                 Text(result.detection.label).font(.footnote).foregroundStyle(.secondary)
                 Spacer()
@@ -123,12 +123,12 @@ struct AnalysisPanelView: View {
             }
             if !result.extractedCode.isEmpty {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { resultActions }
-                    VStack(alignment: .leading, spacing: 12) { resultActions }
+                    HStack(spacing: StudioSpacing.m) { resultActions }
+                    VStack(alignment: .leading, spacing: StudioSpacing.m) { resultActions }
                 }
             }
         }
-        .padding(.horizontal, 20).padding(.top, 8)
+        .padding(.horizontal, StudioSpacing.l).padding(.top, StudioSpacing.s)
     }
 
     @ViewBuilder private var resultActions: some View {
@@ -158,20 +158,20 @@ struct AnalysisPanelView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.m) {
                         // Tappable area to dismiss keyboard
                         Color.clear.frame(height: 0)
                         if result.extractedCode.isEmpty && result.isStreaming {
-                            HStack(spacing: 6) {
+                            HStack(spacing: StudioSpacing.xs) {
                                 StreamingCaret()
                                 KMono(text: "describing scene…", size: 11, color: T.ink3)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding()
                         } else if result.extractedCode.isEmpty {
-                            VStack(spacing: 12) {
+                            VStack(spacing: StudioSpacing.m) {
                                 Image(systemName: "eye.slash")
-                                    .font(.system(size: 28))
+                                    .font(.system(.title))
                                     .foregroundColor(T.ink3)
                                 Text(result.fallbackReason ?? "FastVLM pipeline required for Visual mode.")
                                     .font(T.sans(12))
@@ -195,7 +195,7 @@ struct AnalysisPanelView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                     .modifier(StreamSafeTextSelection(streaming: result.isStreaming))
                                 if result.isStreaming {
-                                    StreamingCaret().padding(.top, 4)
+                                    StreamingCaret().padding(.top, StudioSpacing.xs)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -230,11 +230,11 @@ struct AnalysisPanelView: View {
     // MARK: - Q&A bubble
 
     private func qaBubble(_ qa: AnalysisResult.QAExchange) -> some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xxl) {
             HStack {
                 Spacer(minLength: 24)
-                Text(qa.question).font(.body).padding(.horizontal, 16).padding(.vertical, 12)
-                    .background(ODPalette.input, in: RoundedRectangle(cornerRadius: 20))
+                Text(qa.question).font(.body).padding(.horizontal, StudioSpacing.l).padding(.vertical, StudioSpacing.m)
+                    .background(ODPalette.input, in: RoundedRectangle(cornerRadius: StudioRadius.panel))
             }
             if qa.answer.isEmpty && qa.isStreaming {
                 Text("Thinking…").font(.body)
@@ -246,16 +246,16 @@ struct AnalysisPanelView: View {
     }
 
     private var askQuestionBar: some View {
-        HStack(alignment: .bottom, spacing: 12) {
+        HStack(alignment: .bottom, spacing: StudioSpacing.m) {
             TextField("Ask about this image", text: $pendingQuestion, axis: .vertical)
                 .font(.body).lineLimit(1...6).focused($questionFocused).submitLabel(.return)
-                .padding(12).background(ODPalette.surface, in: RoundedRectangle(cornerRadius: 20))
+                .padding(StudioSpacing.m).background(ODPalette.surface, in: RoundedRectangle(cornerRadius: StudioRadius.panel))
             Button("Send question", systemImage: "arrow.up", action: submitQuestion)
                 .labelStyle(.iconOnly).buttonStyle(.glassProminent).buttonBorderShape(.circle)
                 .controlSize(.large).odInkProminent()
                 .disabled(!canSendQuestion || result.isStreaming)
         }
-        .padding(20)
+        .padding(StudioSpacing.l)
     }
 
     private var canSendQuestion: Bool {
@@ -274,10 +274,10 @@ struct AnalysisPanelView: View {
 
     private var codeTab: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: StudioSpacing.m) {
                 if result.extractedCode.isEmpty && result.isStreaming {
                     // Streaming placeholder
-                    HStack(spacing: 6) {
+                    HStack(spacing: StudioSpacing.xs) {
                         StreamingCaret()
                         KMono(text: "waiting for first token…", size: 11, color: T.ink3)
                     }
@@ -285,7 +285,7 @@ struct AnalysisPanelView: View {
                 } else if result.extractedCode.isEmpty {
                     KMono(text: "no code extracted.", size: 12, color: T.ink3).padding()
                 } else {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.s) {
                         CodeBlock(language: detectLanguage(result.extractedCode), code: result.extractedCode)
                         if result.isStreaming {
                             StreamingCaret()
@@ -314,7 +314,7 @@ struct AnalysisPanelView: View {
     private var reviewWithQATab: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: StudioSpacing.m) {
                     if !result.reviewMarkdown.isEmpty {
                         MarkdownTextView(markdown: result.reviewMarkdown)
                     } else if result.questionAnswers.isEmpty {
@@ -365,16 +365,16 @@ struct AnalysisPanelView: View {
             HapticManager.impact(.light)
             handleSuggestedAction(action)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(.caption2, weight: .semibold))
                 Text(label)
                     .font(T.mono(11, .semibold))
                     .tracking(0.3)
             }
             .foregroundColor(tint)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, StudioSpacing.s)
+            .padding(.vertical, StudioSpacing.xs)
             .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(tint.opacity(0.12)))
             .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(tint.opacity(0.40), lineWidth: 0.5))
         }

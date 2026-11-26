@@ -59,6 +59,62 @@ final class VoiceConversationService: ObservableObject {
     var isCapturingInput: Bool { dictation.isCapturingInput }
 
     private func owns(_ operation: UUID) -> Bool { sessionOperationID == operation }
+
+    /// With LFM3-Omni's voice, Omni also writes the replies. Speaking needs
+    /// Omni in the visual slot, and loading it unloads the chat model, which
+    /// would cancel a reply still being streamed; one resident model avoids
+    /// that swap on every turn.
+    private var usesOmniVoiceChat: Bool {
+        #if LFM3_OMNI
+        AppSettings.shared.voiceEngine == VoiceEngineKind.lfm3Omni.rawValue
+        #else
+        false
+        #endif
+    }
+
+    /// The reply: LFM3-Omni itself in Omni voice chat, otherwise the chat model.
+    private func generateReply(
+        messages: [ChatMessage],
+        onToken: @escaping @Sendable (String) -> Void,
+        onComplete: @escaping @Sendable (Double) -> Void
+    ) {
+        #if LFM3_OMNI
+        if usesOmniVoiceChat {
+            Task { @MainActor in
+                do {
+                    try await LlamaCppVLMService.shared.omniChat(messages, onToken: onToken)
+                } catch {
+                    ToastCenter.shared.error("LFM3 Omni could not reply", detail: error.localizedDescription)
+                }
+                onComplete(0)
+            }
+            return
+        }
+        #endif
+        // No hidden reasoning in voice: the reply is only spoken after the
+        // whole <think> block, which meant long silences, or nothing at all
+        // when the reasoning used up the token budget.
+        assistant.generate(
+            messages: messages,
+            maxTokensOverride: Self.voiceMaxTokens,
+            forceNoThinking: true,
+            // Settings' JSON mode would make TTS read braces aloud.
+            ignoreGlobalJSONMode: true,
+            onToken: onToken,
+            onComplete: onComplete,
+            onError: { message in
+                // Without this a failed voice turn was silent: empty bubble,
+                // no audio, no reason. Keep a more specific toast (thermal,
+                // memory, load failure) if one is already up.
+                Task { @MainActor in
+                    Diagnostics.shared.error("voice reply failed: \(message)", category: "voiceconversation")
+                    if ToastCenter.shared.current == nil {
+                        ToastCenter.shared.error("Couldn't answer", detail: message)
+                    }
+                }
+            }
+        )
+    }
     private func event(_ name: String, operation: UUID) {
         #if DEBUG
         Logger(subsystem: "com.token.TokenAI", category: "sensor-ownership")
@@ -146,6 +202,35 @@ final class VoiceConversationService: ObservableObject {
     /// Phase we were in when an interruption began — used to restore the
     /// state machine to the same point once iOS hands the session back.
     private var phaseBeforeInterruption: Phase?
+    /// Last time the VAD loop tried to revive a dead mic (rate limit).
+    private var lastMicRecovery = Date.distantPast
+    /// Set by `suspendForBackground()`: the next start() keeps the history.
+    private var resumeKeepsHistory = false
+
+    /// Output cap for one spoken turn (about two minutes of speech). Chat's
+    /// default (2K tokens) made each turn a long, hot decode on a 3–4B model.
+    static var voiceMaxTokens: Int { min(AppSettings.shared.assistantMaxTokens, 512) }
+
+    /// Voice turns can end without a reply (barge-in before the first token,
+    /// a refused or failed generation). Drop empty assistant turns and merge
+    /// the user turns they leave back to back: some chat templates (Gemma,
+    /// Mistral) reject non-alternating roles, and an empty assistant turn
+    /// teaches the model to answer with nothing.
+    nonisolated static func sanitizedHistory(_ messages: [ChatMessage]) -> [ChatMessage] {
+        var out: [ChatMessage] = []
+        for message in messages {
+            if message.role == .assistant,
+               message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                continue
+            }
+            if message.role == .user, let last = out.last, last.role == .user {
+                out[out.count - 1].content += "\n" + message.content
+                continue
+            }
+            out.append(message)
+        }
+        return out
+    }
     /// Continuous-dictation transcript sink. Kept so a hard resume after TTS
     /// can rebuild the recognition session when `resumeRecognition()` fails
     /// (the "Listening but dead mic after first reply" path).
@@ -199,6 +284,8 @@ final class VoiceConversationService: ObservableObject {
     /// first use. Returns false if either is denied.
     func start() async -> Bool {
         guard !isStarting else { return false }
+        // Read before stop() clears it: a background pause resumes with history.
+        let keepHistory = resumeKeepsHistory
         if case .failed = phase { stop() }
         modelRestoreTask?.cancel()
         modelRestoreTask = nil
@@ -250,15 +337,11 @@ final class VoiceConversationService: ObservableObject {
 
         await applyVoiceModelOverrideIfNeeded()
         guard owns(operation), !Task.isCancelled else { return false }
+        // A neural voice that doesn't fit next to the chat model, isn't
+        // downloaded or failed to load no longer blocks voice mode: replies
+        // fall back to Apple Voice with a notice (VoiceService.speakStream).
         await voice.load()
         guard owns(operation), !Task.isCancelled else { return false }
-
-        let preferredVoice = VoiceEngineKind(rawValue: AppSettings.shared.voiceEngine) ?? .appleSystem
-        if preferredVoice != .appleSystem, !voice.isPreferredEngineReady {
-            teardownPlaybackSession()
-            phase = .failed("Download \(preferredVoice.shortName) in Voice settings before starting a conversation.")
-            return false
-        }
 
         // The assistant LLM must be resident to answer — start() previously
         // loaded only the TTS engine, so first-use voice (no chat model
@@ -267,23 +350,28 @@ final class VoiceConversationService: ObservableObject {
         // time the user finishes their first sentence. switchTo (from the
         // override path) may already have it loading; load() is a no-op then.
         switch assistant.state {
+        case _ where usesOmniVoiceChat: break   // Omni was loaded by voice.load()
         case .ready, .loading, .generating: break
         // The model on screen, which may be the open chat's own choice.
         default: modelLoadTask = Task { [assistant] in await assistant.load(reselectFromSettings: false) }
         }
 
         // Same builder as chat, in spoken mode: replies are read aloud, so
-        // Markdown, lists and code would be spoken literally.
+        // Markdown, lists and code would be spoken literally. After a
+        // background pause the conversation continues with its history.
         let persona = PersonaStore.shared.active
-        session = [ChatMessage(
-            role: .system,
-            content: CodingAssistantService.composeSystemPrompt(.init(
-                persona: persona.systemPrompt,
-                memory: MemoryStore.shared.contextBlock(forPersonaID: persona.id),
-                inputBudget: assistant.currentInputBudget,
-                spoken: true
-            ))
-        )]
+        if !(keepHistory && session.contains(where: { $0.role == .user })) {
+            session = [ChatMessage(
+                role: .system,
+                content: CodingAssistantService.composeSystemPrompt(.init(
+                    persona: persona.systemPrompt,
+                    memory: MemoryStore.shared.contextBlock(forPersonaID: persona.id),
+                    inputBudget: assistant.currentInputBudget,
+                    spoken: true
+                ))
+            )]
+        }
+        resumeKeepsHistory = false
         resetLiveReply()
         liveTranscript = ""
         pendingTranscript = ""
@@ -309,9 +397,19 @@ final class VoiceConversationService: ObservableObject {
         do {
             try dictation.start(continuous: true, handler)
         } catch {
-            teardownPlaybackSession()
-            phase = .failed(error.localizedDescription)
-            return false
+            // Right after the first permission prompt the input route can
+            // still report 0 Hz for a moment, so first-time users got
+            // "Microphone isn't ready" on their first try. One short retry.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard owns(operation), !Task.isCancelled else { return false }
+            do {
+                try applyConversationSession(forSpeaking: false)
+                try dictation.start(continuous: true, handler)
+            } catch {
+                teardownPlaybackSession()
+                phase = .failed(error.localizedDescription)
+                return false
+            }
         }
 
         if microphoneMuted { dictation.pauseEngineForTTS() }
@@ -351,8 +449,38 @@ final class VoiceConversationService: ObservableObject {
     }
     private let liveUserPresentationID = UUID()
 
+    /// App went to the background. The mic can't record there (no background
+    /// audio mode) and LifecycleController cancels generation; the reply's
+    /// completion then tried to reopen the mic and the session came back
+    /// broken. End it cleanly but keep the history: "Try again" continues
+    /// the same conversation.
+    func suspendForBackground() {
+        pauseKeepingHistory("Voice mode paused while Token AI was in the background.")
+    }
+
+    /// Ends capture and playback but keeps the conversation on screen with
+    /// its history; "Try again" continues it.
+    private func pauseKeepingHistory(_ message: String) {
+        guard sessionOperationID != nil else { return }
+        if case .failed = phase { return }
+        let kept = session
+        stop()
+        session = kept
+        resumeKeepsHistory = true
+        phase = .failed(message)
+    }
+
+    /// The "Resume" button while interrupted. iOS doesn't always send a
+    /// resumption recommendation after Siri or a call, and without this the
+    /// screen sat on "Interrupted" with only End available.
+    func resumeAfterInterruption() {
+        guard isInterrupted else { return }
+        reactivateSessionAndResume()
+    }
+
     /// End the conversation entirely — closes mic, stops playback, resets.
     func stop() {
+        resumeKeepsHistory = false
         guard let operation = sessionOperationID else { return }
         // Invalidate before stopping: synchronous and queued callbacks now have no owner.
         sessionOperationID = nil
@@ -440,6 +568,10 @@ final class VoiceConversationService: ObservableObject {
     func prepareForTTSPlayback() {
         guard sessionOperationID != nil else { return }
         try? applyConversationSession(forSpeaking: true)
+        // A one-shot (Test audio / Replay) is the assistant speaking with the
+        // mic off. Staying `.listening` would trip the dead-mic watchdog into
+        // reopening the mic mid-playback.
+        if phase == .listening { phase = .speaking }
         // Standalone speak()/Test audio never went through streamReply's
         // phase bind — without this the orb stayed on listening and ignored
         // playback levels (glass output gate stayed closed).
@@ -449,7 +581,7 @@ final class VoiceConversationService: ObservableObject {
     /// Restore mic-capable session after a one-shot TTS (Test audio) while
     /// still in voice mode. No-op when conversation isn't listening.
     func restoreListeningAfterTTS() {
-        guard sessionOperationID != nil, !isInterrupted, case .listening = phase else { return }
+        guard sessionOperationID != nil, !isInterrupted, phase == .listening || phase == .speaking else { return }
         try? applyConversationSession(forSpeaking: false)
         _ = resumeListeningOrFail()
     }
@@ -547,7 +679,13 @@ final class VoiceConversationService: ObservableObject {
     func setVoiceModel(_ id: String?) async {
         AppSettings.shared.voiceConversationModelID = id ?? ""
         if phase != .idle {
-            await applyVoiceModelOverrideIfNeeded(force: true)
+            if id == nil {
+                // "Match chat": the override path is a no-op for nil, so the
+                // voice model used to stay active for the rest of the session.
+                await restoreChatModelIfNeeded()
+            } else {
+                await applyVoiceModelOverrideIfNeeded(force: true)
+            }
         }
     }
 
@@ -629,6 +767,22 @@ final class VoiceConversationService: ObservableObject {
                 default:         break
                 }
                 lastPhase = current
+            }
+
+            // Dead-mic watchdog. iOS stops the input engine on route changes
+            // (AirPods connect/disconnect), Siri, or another app taking the
+            // mic, with no callback to us: the transcript never moved and the
+            // screen said "Listening" forever. Rebuild it, at most once a second.
+            if current == .listening, !microphoneMuted, !isInterrupted,
+               !dictation.isEngineRunning,
+               Date().timeIntervalSince(lastMicRecovery) > 1 {
+                lastMicRecovery = Date()
+                Diagnostics.shared.warning("mic engine stopped while listening; restarting", category: "voiceconversation")
+                pendingTranscript = ""
+                liveTranscript = ""
+                try? applyConversationSession(forSpeaking: false)
+                _ = resumeListeningOrFail()
+                continue
             }
 
             // VAD only matters while listening (turn-taking) or speaking
@@ -728,7 +882,7 @@ final class VoiceConversationService: ObservableObject {
 
     private func handleEndOfTurn(_ text: String) async {
         guard let operation = sessionOperationID, !microphoneMuted, !isInterrupted, !Task.isCancelled else { return }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             // Heard "speech" but the recogniser produced nothing — probably
             // a cough or a non-speech sound. Reset state and keep listening.
@@ -741,6 +895,19 @@ final class VoiceConversationService: ObservableObject {
         // conversation audio lease while inference and playback continue.
         dictation.pauseEngineForTTS()
         phase = .thinking
+        #if LFM3_OMNI
+        // Apple Speech ended the turn; LFM3-Omni transcribes what was said.
+        if SpeechDictationService.usesOmni {
+            let audio = dictation.takeTurnAudio()
+            if let heard = try? await LlamaCppVLMService.shared.omniTranscribe(
+                samples: audio, language: Locale.current.language.languageCode?.identifier),
+               !heard.isEmpty {
+                trimmed = heard
+                liveTranscript = heard
+            }
+            guard owns(operation), !isInterrupted, !Task.isCancelled else { return }
+        }
+        #endif
         resetLiveReply()
         SpeechPlaybackCoordinator.shared.beginUtterance()
         SpeechPlaybackCoordinator.shared.bindSessionPhase(.thinking)
@@ -748,26 +915,34 @@ final class VoiceConversationService: ObservableObject {
         session.append(ChatMessage(role: .user, content: trimmed))
         let assistantMsg = ChatMessage(role: .assistant, content: "", isStreaming: true)
         session.append(assistantMsg)
+        // Until a reply starts this turn is provisional. Every early exit
+        // below backs it out, so the history never keeps an unanswered user
+        // turn with an empty reply that streams forever.
+        func discardProvisionalTurn() {
+            guard session.last?.id == assistantMsg.id else { return }
+            session.removeLast(2)
+        }
 
         // Ensure the assistant LLM is resident before generating. If it isn't
         // (first turn before the proactive load finished, or a prior load
         // failed), bring it up and wait briefly here rather than latching
         // .failed and stranding the mic on a dead orb.
-        if assistant.state != .ready {
+        if assistant.state != .ready, !usesOmniVoiceChat {
             switch assistant.state {
             case .unloaded, .failed: await assistant.load(reselectFromSettings: false)
             default: break   // .loading already in progress
             }
             var waited = 0
             while assistant.state != .ready && waited < 100 {   // up to ~10 s
-                guard owns(operation), !isInterrupted, !Task.isCancelled else { return }
+                guard owns(operation), !isInterrupted, !Task.isCancelled else { discardProvisionalTurn(); return }
                 if case .failed = assistant.state { break }
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 waited += 1
             }
         }
-        guard owns(operation), !isInterrupted, !Task.isCancelled else { return }
-        guard assistant.state == .ready else {
+        guard owns(operation), !isInterrupted, !Task.isCancelled else { discardProvisionalTurn(); return }
+        guard assistant.state == .ready || usesOmniVoiceChat else {
+            discardProvisionalTurn()
             if case .failed(let msg) = assistant.state {
                 // Genuine load failure (e.g. model too big for this device).
                 pendingTranscript = ""
@@ -802,13 +977,13 @@ final class VoiceConversationService: ObservableObject {
         // `.generating`. Wait briefly so turn 2 isn't dropped if turn 1's
         // native decode hasn't flipped back to `.ready` yet.
         var spins = 0
-        while case .generating = assistant.state, spins < 80, !Task.isCancelled {
+        while case .generating = assistant.state, !usesOmniVoiceChat, spins < 80, !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 50_000_000)
             spins += 1
         }
         guard owns(operation), turnOperationID == turn, !Task.isCancelled else { return }
 
-        let history = session.dropLast()
+        let history = Self.sanitizedHistory(Array(session.dropLast()))
         let speakAloud = AppSettings.shared.voiceAnswerEnabled
         let audioQueue: AudioQueue?
         if speakAloud {
@@ -854,8 +1029,8 @@ final class VoiceConversationService: ObservableObject {
         var startedSpeaking = false
 
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            assistant.generate(
-                messages: Array(history),
+            generateReply(
+                messages: history,
                 onToken: { [weak self] token in
                     Task { @MainActor [weak self] in
                         guard let self, self.owns(operation), self.turnOperationID == turn else { return }
@@ -959,6 +1134,14 @@ final class VoiceConversationService: ObservableObject {
                                 self.voice.speakStream(audioQueue)
                             }
                             await self.waitForSpeechCompletion(operation: operation, turn: turn)
+                            // A buffer counts as done once consumed, before its
+                            // end leaves the speaker (longer on Bluetooth).
+                            // Reopening the mic at once let the recognizer hear
+                            // the reply's own tail as a new turn.
+                            if startedSpeaking {
+                                try? await Task.sleep(nanoseconds: UInt64(
+                                    (AudioVisualClock.currentOutputPresentationLatency() + 0.25) * 1_000_000_000))
+                            }
                             // Always return the mic after a spoken reply unless
                             // the user already interrupted back to listening or
                             // ended the session. Previously we required
@@ -999,11 +1182,22 @@ final class VoiceConversationService: ObservableObject {
         // path means we're only blocking until the queue drains — not
         // generation). The deadline is a safety net against deadlocks.
         let deadline = Date().addingTimeInterval(300)
+        // Generation is done by now, so a long stretch with no audio and no
+        // engine load means synthesis or playback hung; the 5-minute
+        // deadline alone left a silent "speaking" orb with the mic closed.
+        var lastAudio = Date()
         while !Task.isCancelled
                 && owns(operation) && turnOperationID == turn
                 && voice.isPlaying
                 && phase == .speaking
                 && Date() < deadline {
+            if AudioPlaybackService.shared.isPlaying || voice.isLoadingEngine {
+                lastAudio = Date()
+            } else if Date().timeIntervalSince(lastAudio) > 15 {
+                Diagnostics.shared.warning("no speech audio for 15 s; giving the mic back", category: "voiceconversation")
+                voice.stop()
+                return
+            }
             do {
                 try await Task.sleep(nanoseconds: 100_000_000)
             } catch {
@@ -1101,6 +1295,10 @@ final class VoiceConversationService: ObservableObject {
         phaseBeforeInterruption = phase
         isInterrupted = true
         turnOperationID = UUID()
+        // A half-heard sentence must not become a turn when the call ends.
+        pendingTranscript = ""
+        liveTranscript = ""
+        lastTranscriptChangeAt = nil
         replyTask?.cancel()
         editedTurnTask?.cancel()
         currentAudioQueue.stop()
@@ -1113,11 +1311,13 @@ final class VoiceConversationService: ObservableObject {
     }
 
     private func handleInterruptionEnded(shouldResume: Bool) {
+        // Only answer an interruption we saw begin. A stray recommendation
+        // used to reach stop(), which closed the whole voice screen.
+        guard isInterrupted else { return }
         guard shouldResume else {
-            // iOS says don't resume automatically. Stop cleanly so the
-            // user can re-enter voice mode when they're ready instead
-            // of leaving a half-dead session on screen.
-            stop()
+            // iOS says don't resume automatically. Keep the conversation and
+            // let the user continue when they're ready.
+            pauseKeepingHistory("Audio was interrupted. Tap Try again to continue.")
             return
         }
         reactivateSessionAndResume()

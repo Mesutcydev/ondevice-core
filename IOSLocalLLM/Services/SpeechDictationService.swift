@@ -154,6 +154,13 @@ final class SpeechDictationService: ObservableObject {
     /// session down (`isRecording = false`) and `resumeRecognition()` becomes
     /// a silent no-op — UI shows Listening but the mic never comes back.
     private var recognitionGeneration: UInt64 = 0
+    /// When the current recognition request started, and how many requests in
+    /// a row failed within a second of starting (see `restartAfterRecognitionError`).
+    private var recognitionStartedAt = Date()
+    /// False when iOS stopped the input engine behind our back (route
+    /// change, Siri, another app taking the mic); voice mode then rebuilds it.
+    var isEngineRunning: Bool { audioEngine.isRunning }
+    private var fastRecognitionFailures = 0
 
     /// When true (continuous / voice-conversation mode) the tap resamples each
     /// buffer to 16 kHz mono and accumulates it for the neural VAD. Kept hot
@@ -177,6 +184,29 @@ final class SpeechDictationService: ObservableObject {
         let cap = 32_000   // ~2 s @ 16 kHz
         if vadFrames.count > cap { vadFrames.removeFirst(vadFrames.count - cap) }
         vadFrameLock.unlock()
+    }
+
+    /// Voice conversation with LFM3-Omni listening: the user's audio for the
+    /// current turn (16 kHz mono, never the assistant's own voice), which Omni
+    /// re-transcribes when Apple Speech's endpointing ends the turn.
+    nonisolated(unsafe) private var captureTurnAudio: Bool = false
+    private let turnAudioLock = NSLock()
+    private nonisolated(unsafe) var turnAudio: [Float] = []
+
+    private nonisolated func captureTurnFrames(_ buffer: AVAudioPCMBuffer) {
+        guard let samples = WhisperContext.resampleTo16kMonoFloat(buffer), !samples.isEmpty else { return }
+        turnAudioLock.lock()
+        turnAudio.append(contentsOf: samples)
+        let cap = 960_000   // 60 s @ 16 kHz
+        if turnAudio.count > cap { turnAudio.removeFirst(turnAudio.count - cap) }
+        turnAudioLock.unlock()
+    }
+
+    /// Hands over and clears the current turn's audio.
+    func takeTurnAudio() -> [Float] {
+        turnAudioLock.lock()
+        defer { turnAudio.removeAll(keepingCapacity: true); turnAudioLock.unlock() }
+        return turnAudio
     }
 
     /// Pulls and clears the 16 kHz frames captured since the last call.
@@ -229,8 +259,32 @@ final class SpeechDictationService: ObservableObject {
         return ok
     }
 
+    /// LFM3-Omni transcription: chosen in Settings, and only in builds that
+    /// can load Omni. Hold-to-talk records like Whisper; conversation keeps
+    /// Apple Speech for turn-taking and has Omni re-transcribe each turn.
+    static var usesOmni: Bool {
+        AppSettings.shared.sttProvider == "omni" && LFM3Catalog.isEnabled && LFM3Catalog.omniRuntimeAvailable
+    }
+
+    /// Apple SpeechAnalyzer: chosen in Settings; hold-to-talk records the
+    /// clip like Whisper, conversation keeps SFSpeechRecognizer streaming.
+    static var usesAnalyzer: Bool {
+        AppSettings.shared.sttProvider == "analyzer" && AppleSpeechAnalyzerTranscriber.isAvailable
+    }
+
+    /// Parakeet TDT v3: chosen in Settings once downloaded; hold-to-talk only.
+    static var usesParakeet: Bool {
+        AppSettings.shared.sttProvider == "parakeet" && VoiceModelBundleValidator.isParakeetAvailable()
+    }
+
+    /// Nemotron 3.5 ASR: chosen in Settings once downloaded; hold-to-talk only.
+    static var usesNemotron: Bool {
+        AppSettings.shared.sttProvider == "nemotron" && VoiceModelBundleValidator.isNemotronAvailable()
+    }
+
     var supportsLocalDictation: Bool {
-        (AppSettings.shared.sttProvider == "whisper" && WhisperModelCatalog.isInstalled)
+        Self.usesOmni || Self.usesAnalyzer || Self.usesParakeet || Self.usesNemotron
+            || (AppSettings.shared.sttProvider == "whisper" && WhisperModelCatalog.isInstalled)
             || (recognizer?.isAvailable == true && recognizer?.supportsOnDeviceRecognition == true)
     }
 
@@ -266,7 +320,9 @@ final class SpeechDictationService: ObservableObject {
         // user isn't silently broken if they enabled the toggle then
         // deleted the model.
         let wantsWhisper = AppSettings.shared.sttProvider == "whisper"
-        if wantsWhisper, !continuous, WhisperModelCatalog.isInstalled {
+        if (wantsWhisper && WhisperModelCatalog.isInstalled) || Self.usesOmni || Self.usesAnalyzer || Self.usesParakeet
+            || Self.usesNemotron, !continuous {
+            // Same 16 kHz hold-to-talk capture; the provider picks the transcriber.
             try startWhisperSingleShot(onTranscript)
             return
         }
@@ -290,8 +346,11 @@ final class SpeechDictationService: ObservableObject {
         self.inputPaused = false
         // Feed the neural VAD only in conversation mode. Cleared in cleanup().
         self.captureVADFrames = continuous
+        self.captureTurnAudio = continuous && Self.usesOmni
+        _ = takeTurnAudio()
         vadFrameLock.lock(); vadFrames.removeAll(keepingCapacity: true); vadFrameLock.unlock()
         lastError = nil
+        fastRecognitionFailures = 0
 
         let session = AVAudioSession.sharedInstance()
         if continuous {
@@ -374,6 +433,7 @@ final class SpeechDictationService: ObservableObject {
             if self.captureVADFrames { self.captureFramesForVAD(buffer) }
             // Drop audio into the recogniser only when not paused.
             guard !self.inputPaused else { return }
+            if self.captureTurnAudio { self.captureTurnFrames(buffer) }
             self.appendToCurrentRequest(buffer)
         }
 
@@ -413,6 +473,7 @@ final class SpeechDictationService: ObservableObject {
         req.shouldReportPartialResults = true
         req.requiresOnDeviceRecognition = true
         request = req
+        recognitionStartedAt = Date()
 
         task = recognizer.recognitionTask(with: req) { [weak self] result, error in
             Task { @MainActor [weak self] in
@@ -420,6 +481,7 @@ final class SpeechDictationService: ObservableObject {
                 // Stale callback from a paused/rotated/stopped request.
                 guard generation == self.recognitionGeneration else { return }
                 if let result {
+                    self.fastRecognitionFailures = 0
                     let text = result.bestTranscription.formattedString
                     self.onTranscript?(text, result.isFinal)
                 }
@@ -437,13 +499,43 @@ final class SpeechDictationService: ObservableObject {
                         // Transient recognizer failure must not kill the
                         // conversation loop (that was the "listening but dead
                         // mic after first reply" path when cancel → cleanup).
-                        self.startRecognitionRequest()
+                        self.restartAfterRecognitionError()
                     }
                 } else {
                     self.cleanup()
                 }
             }
         }
+    }
+
+    /// A request that ran a while and then errored (a silence timeout, a
+    /// dropped phrase) restarts at once, as before. One that failed within a
+    /// second of starting means the recognizer itself is failing: restarting
+    /// at once spun up a new task per callback, so back off and tell the user.
+    private func restartAfterRecognitionError() {
+        let failedFast = Date().timeIntervalSince(recognitionStartedAt) < 1
+        fastRecognitionFailures = failedFast ? fastRecognitionFailures + 1 : 0
+        let delay = Self.recognitionRetryDelay(fastFailures: fastRecognitionFailures)
+        guard delay > 0 else { startRecognitionRequest(); return }
+        if fastRecognitionFailures == 5 {
+            lastError = "Speech recognition keeps failing."
+            ToastCenter.shared.error("Speech recognition isn't responding",
+                                     detail: "Still retrying. End and restart voice mode if it doesn't recover.")
+        }
+        let generation = recognitionGeneration
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            // A pause, resume or stop in the meantime owns the next request.
+            guard let self, generation == self.recognitionGeneration,
+                  self.isRecording, self.continuous, !self.inputPaused else { return }
+            self.startRecognitionRequest()
+        }
+    }
+
+    /// 0 for an ordinary restart; then 0.25, 0.5, 1, 2, 2… seconds.
+    nonisolated static func recognitionRetryDelay(fastFailures: Int) -> Double {
+        guard fastFailures > 0 else { return 0 }
+        return min(2, 0.25 * pow(2, Double(min(fastFailures, 8) - 1)))
     }
 
     private func rotateRecognitionRequest() {
@@ -495,6 +587,7 @@ final class SpeechDictationService: ObservableObject {
         try? audioEngine.inputNode.setVoiceProcessingEnabled(false)
         levelMeter = 0
         captureVADFrames = false
+        captureTurnAudio = false
         vadFrameLock.lock(); vadFrames.removeAll(keepingCapacity: true); vadFrameLock.unlock()
     }
 
@@ -520,6 +613,9 @@ final class SpeechDictationService: ObservableObject {
         }
         inputPaused = false
         captureVADFrames = continuous
+        captureTurnAudio = continuous && Self.usesOmni
+        // A new turn starts after the reply: drop audio from before it.
+        _ = takeTurnAudio()
         // After TTS we may have stopped the engine entirely (pauseEngineForTTS).
         // After a route change it may also be dead. Rebuild the tap + start
         // before opening a new recognition request.
@@ -567,9 +663,11 @@ final class SpeechDictationService: ObservableObject {
             }
             if self.captureVADFrames { self.captureFramesForVAD(buffer) }
             guard !self.inputPaused else { return }
+            if self.captureTurnAudio { self.captureTurnFrames(buffer) }
             self.appendToCurrentRequest(buffer)
         }
         captureVADFrames = continuous
+        captureTurnAudio = continuous && Self.usesOmni
     }
 
     private func cleanup() {
@@ -586,6 +684,7 @@ final class SpeechDictationService: ObservableObject {
         levelMeter = 0
         inputPaused = false
         captureVADFrames = false
+        captureTurnAudio = false
         vadFrameLock.lock(); vadFrames.removeAll(keepingCapacity: true); vadFrameLock.unlock()
         // Continuous mode: the VoiceConversationService owns the session.
         // It needs to stay active so the very next TTS utterance plays
@@ -710,6 +809,94 @@ final class SpeechDictationService: ObservableObject {
             callback?("", true)
             return
         }
+        #if LFM3_OMNI
+        if Self.usesOmni {
+            cleanup()
+            Task { @MainActor in
+                do {
+                    let text = try await LlamaCppVLMService.shared.omniTranscribe(
+                        samples: buffer, language: Locale.current.language.languageCode?.identifier)
+                    callback?(text, true)
+                } catch {
+                    ToastCenter.shared.error("LFM3 Omni transcription failed", detail: error.localizedDescription)
+                    callback?("", true)
+                }
+            }
+            return
+        }
+        #endif
+        if Self.usesAnalyzer {
+            cleanup()
+            Task { @MainActor in
+                do {
+                    let text = try await AppleSpeechAnalyzerTranscriber.transcribe(samples: buffer) {
+                        ToastCenter.shared.info("Downloading Apple's speech model",
+                                                detail: "iOS installs it once for this language.")
+                    }
+                    callback?(text, true)
+                } catch {
+                    ToastCenter.shared.error("Apple transcription failed", detail: error.localizedDescription)
+                    callback?("", true)
+                }
+            }
+            return
+        }
+        if Self.usesParakeet, let directory = VoiceModelBundleValidator.parakeetDirectoryURL() {
+            cleanup()
+            // ~700 MB once loaded, so it loads per dictation, behind the same
+            // gates as the other heavy runtimes, and is freed right after.
+            let needed = Int64(Double(VoiceModelBundleValidator.parakeetModelBytes) * MemoryAdvisor.loadSpikeMultiplier)
+                + MemoryAdvisor.loadHeadroomReserve
+            guard !DeviceSafetyMonitor.shared.shouldStopHeavyWork,
+                  MemoryAdvisor.availableMemoryForModel >= needed else {
+                ToastCenter.shared.error("Parakeet can't run right now",
+                                         detail: "The phone is too warm or low on memory. Try again, or switch speech-to-text to System.")
+                callback?("", true)
+                return
+            }
+            Task.detached(priority: .userInitiated) { [callback] in
+                do {
+                    let text = try ParakeetTranscriber(directory: directory).transcribe(buffer)
+                    await MainActor.run { callback?(text, true) }
+                } catch {
+                    Diagnostics.shared.error("transcription failed: \(error)", category: "parakeet")
+                    await MainActor.run {
+                        ToastCenter.shared.error("Parakeet transcription failed", detail: error.localizedDescription)
+                        callback?("", true)
+                    }
+                }
+            }
+            return
+        }
+        if Self.usesNemotron, let directory = VoiceModelBundleValidator.nemotronDirectoryURL() {
+            cleanup()
+            // Same per-dictation load and gates as Parakeet (~1.2 GB at peak).
+            let needed = Int64(Double(VoiceModelBundleValidator.nemotronModelBytes) * MemoryAdvisor.loadSpikeMultiplier)
+                + MemoryAdvisor.loadHeadroomReserve
+            guard !DeviceSafetyMonitor.shared.shouldStopHeavyWork,
+                  MemoryAdvisor.availableMemoryForModel >= needed else {
+                ToastCenter.shared.error("Nemotron can't run right now",
+                                         detail: "The phone is too warm or low on memory. Try again, or switch speech-to-text to System.")
+                callback?("", true)
+                return
+            }
+            // The language prompt follows the device locale (e.g. tr_TR); an
+            // unknown one falls back to the model's automatic slot.
+            let language = Locale.current.identifier
+            Task.detached(priority: .userInitiated) { [callback] in
+                do {
+                    let text = try NemotronTranscriber(directory: directory).transcribe(buffer, language: language)
+                    await MainActor.run { callback?(text, true) }
+                } catch {
+                    Diagnostics.shared.error("transcription failed: \(error)", category: "nemotron")
+                    await MainActor.run {
+                        ToastCenter.shared.error("Nemotron transcription failed", detail: error.localizedDescription)
+                        callback?("", true)
+                    }
+                }
+            }
+            return
+        }
         guard let modelPath = WhisperModelCatalog.installedModelPath() else {
             cleanup()
             lastError = "No whisper model installed."
@@ -755,5 +942,89 @@ final class SpeechDictationService: ObservableObject {
                 }
             }
         }
+    }
+}
+
+// MARK: - Apple SpeechAnalyzer (hold-to-talk)
+//
+// iOS 26+ on-device transcription: the system owns and updates the model,
+// so there is nothing for the app to download. Hold-to-talk records the
+// same 16 kHz clip as Whisper and hands it over when the user lets go;
+// conversation mode keeps SFSpeechRecognizer's streaming partials.
+
+enum AppleSpeechAnalyzerTranscriber {
+    enum Failure: LocalizedError {
+        case unsupportedLocale(String)
+        case noAudioFormat
+
+        var errorDescription: String? {
+            switch self {
+            case .unsupportedLocale(let id):
+                return "Apple's on-device transcriber doesn't support \(id) yet. Switch speech-to-text back to System."
+            case .noAudioFormat:
+                return "Apple's on-device transcriber couldn't agree on an audio format."
+            }
+        }
+    }
+
+    static var isAvailable: Bool { SpeechTranscriber.isAvailable }
+
+    /// Transcribes 16 kHz mono Float32 samples. When iOS hasn't installed
+    /// this language's speech model yet, `onAssetDownload` runs first so the
+    /// caller can tell the user Apple is downloading it.
+    static func transcribe(samples: [Float],
+                           locale: Locale = .current,
+                           onAssetDownload: @escaping @MainActor () -> Void) async throws -> String {
+        guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
+            throw Failure.unsupportedLocale(locale.identifier)
+        }
+        let transcriber = SpeechTranscriber(locale: supported, preset: .transcription)
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            await onAssetDownload()
+            try await request.downloadAndInstall()
+        }
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]),
+              let buffer = pcmBuffer(samples, in: format) else {
+            throw Failure.noAudioFormat
+        }
+
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let (input, feed) = AsyncStream<AnalyzerInput>.makeStream()
+        async let text = transcriber.results.reduce(into: "") { text, result in
+            text += String(result.text.characters)
+        }
+        try await analyzer.start(inputSequence: input)
+        feed.yield(AnalyzerInput(buffer: buffer))
+        feed.finish()
+        try await analyzer.finalizeAndFinishThroughEndOfInput()
+        return try await text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The recorded clip as one buffer in the analyzer's preferred format.
+    private static func pcmBuffer(_ samples: [Float], in format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        guard !samples.isEmpty,
+              let source = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
+                                         channels: 1, interleaved: false),
+              let clip = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(samples.count)),
+              let channel = clip.floatChannelData?[0] else { return nil }
+        clip.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: samples.count) }
+        if format == source { return clip }
+
+        guard let converter = AVAudioConverter(from: source, to: format) else { return nil }
+        let capacity = AVAudioFrameCount(Double(samples.count) * format.sampleRate / 16_000 + 1024)
+        guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return nil }
+        var error: NSError?
+        var fed = false
+        let status = converter.convert(to: out, error: &error) { _, inputStatus in
+            if fed {
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            fed = true
+            inputStatus.pointee = .haveData
+            return clip
+        }
+        return error == nil && status != .error ? out : nil
     }
 }

@@ -86,7 +86,7 @@ public struct ODToolActivityGroup: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .font(.footnote)
+                .font(.subheadline)
                 .foregroundStyle(ODPalette.text)
                 .frame(maxWidth: .infinity, minHeight: ODLayout.minimumHit, alignment: .leading)
                 .contentShape(Rectangle())
@@ -104,10 +104,10 @@ public struct ODToolActivityGroup: View {
                                 Text(event.title).foregroundStyle(ODPalette.text)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
-                                Text(event.status.label).font(.caption2).foregroundStyle(ODPalette.secondary)
+                                Text(event.status.label).font(.caption).foregroundStyle(ODPalette.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            .font(.system(.footnote, design: .monospaced))
+                            .font(.system(.caption, design: .monospaced))
                             .padding(ODLayout.elementGap)
                             .frame(maxWidth: .infinity, minHeight: ODLayout.minimumHit, alignment: .leading)
                             .contentShape(Rectangle())
@@ -117,7 +117,7 @@ public struct ODToolActivityGroup: View {
                         .accessibilityIdentifier("chat.tool.\(event.id.uuidString)")
                     }
                 }
-                .background(ODPalette.input, in: RoundedRectangle(cornerRadius: 12))
+                .background(ODPalette.input, in: RoundedRectangle(cornerRadius: ODLayout.cornerMedium))
             } else {
                 ODToolPillStrip(events: summary.events)
             }
@@ -153,9 +153,9 @@ private struct ODToolDetailView: View {
                 VStack(alignment: .leading, spacing: ODLayout.elementGap) {
                     Text(event.title).font(.headline).textSelection(.enabled)
                     Label { Text(event.status.label) } icon: { ODToolStatusIcon(status: event.status) }
-                        .font(.footnote).foregroundStyle(ODPalette.secondary)
+                        .font(.subheadline).foregroundStyle(ODPalette.secondary)
                     Text(String(output.prefix(visibleCharacters)))
-                        .font(.system(.footnote, design: .monospaced))
+                        .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("chat.tool.details")
@@ -194,7 +194,7 @@ public struct ODAgentLabel: View {
     public init() {}
     public var body: some View {
         Text("AGENT", bundle: .module)
-            .font(.system(.caption2, design: .monospaced, weight: .semibold))
+            .font(.system(.caption, design: .monospaced, weight: .semibold))
             .tracking(1.4)
             .foregroundStyle(ODPalette.secondary)
             .accessibilityLabel(Text("Assistant", bundle: .module))
@@ -239,7 +239,7 @@ public struct ODStreamingText: View {
     }
 
     public var body: some View {
-        HStack(alignment: .lastTextBaseline, spacing: 2) {
+        HStack(alignment: .lastTextBaseline, spacing: ODLayout.unit) {
             Text(content)
                 .font(font)
                 .foregroundStyle(color)
@@ -262,21 +262,21 @@ public struct ODToolPillStrip: View {
 
     public var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: ODLayout.unit) {
                 ForEach(events) { event in
                     Button { selectedEvent = event } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: ODLayout.unit) {
                             statusIcon(event.status)
                             Text(event.title)
-                                .font(.system(.caption2, design: .monospaced))
+                                .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(ODPalette.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .frame(maxWidth: titleMaximumWidth, alignment: .leading)
                         }
                         .font(.footnote)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, ODLayout.elementGap)
+                        .padding(.vertical, ODLayout.unit)
                         .background(ODPalette.input, in: Capsule())
                         .overlay { Capsule().strokeBorder(ODPalette.line, lineWidth: 1) }
                         .fixedSize()
@@ -318,7 +318,7 @@ public struct ODActivityDots: View {
     public init() {}
 
     public var body: some View {
-        ODBrandMark(height: 10, motion: .live)
+        ODBrandMark(height: ODLayout.liveMarkHeight, motion: .live)
             .foregroundStyle(ODPalette.text)
             .frame(height: 12)
     }
@@ -336,12 +336,12 @@ public struct ODTimedActivityLabel: View {
     }
 
     public var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: ODLayout.elementGap) {
             ODActivityDots()
             TimelineView(.animation(minimumInterval: 1, paused: !workspaceVisible || scenePhase != .active)) { context in
                 let seconds = max(0, Int(context.date.timeIntervalSince(startedAt)))
                 Text("\(Text(odKey: title)) · \(seconds)s", bundle: .module)
-                    .font(.footnote.weight(.medium))
+                    .font(.caption.weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(ODPalette.secondary)
                     .accessibilityIdentifier("chat.activity.timer")
@@ -371,10 +371,10 @@ public struct ODContextCompactionBanner: View {
         }
         .font(.caption)
         .foregroundStyle(ODPalette.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, ODLayout.cardInset)
+        .padding(.vertical, ODLayout.elementGap)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ODPalette.input, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(ODPalette.input, in: RoundedRectangle(cornerRadius: ODLayout.cornerMedium, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Context compacted", bundle: .module))
         .accessibilityValue(message)

@@ -84,6 +84,8 @@ public struct ODModel: Identifiable, Equatable {
     public var downloadStatus: String?
     public var downloadDetail: String?
     public var downloadProgress: Double?
+    /// Already formatted transfer amount and time left, such as "1.2 GB / 4.7 GB · ~4 min".
+    public var downloadTransferLabel: String?
     public var isDownloadPaused: Bool
     public var availableCommands: [ODModelCommand]?
     public init(id: String, name: String, metadata: String, byteCount: Int64? = nil,
@@ -94,7 +96,8 @@ public struct ODModel: Identifiable, Equatable {
                 availableCommands: [ODModelCommand]? = nil, isLibraryEntry: Bool = true,
                 downloadStatus: String? = nil, downloadDetail: String? = nil, downloadProgress: Double? = nil, estimatedMemoryBytes: Int64? = nil,
                 isDownloadPaused: Bool = false, summary: String? = nil, vendor: String? = nil,
-                badges: [String] = [], downloadSizeLabel: String? = nil) {
+                badges: [String] = [], downloadSizeLabel: String? = nil,
+                downloadTransferLabel: String? = nil) {
         self.id = id
         self.name = ODPresentation.modelName(name)
         self.metadata = metadata.hasPrefix("local/") ? "Imported on this device" : metadata
@@ -117,6 +120,7 @@ public struct ODModel: Identifiable, Equatable {
             $0.isFinite ? min(1, max(0, $0)) : nil
         }
         self.estimatedMemoryBytes = estimatedMemoryBytes
+        self.downloadTransferLabel = downloadTransferLabel
         self.isDownloadPaused = isDownloadPaused
     }
     public var sizeLabel: String? { byteCount.map(ODFormat.bytes) ?? downloadSizeLabel }
@@ -261,7 +265,7 @@ public enum ODVoicePhase: Equatable {
     public var subtitle: String {
         switch self {
         case .idle: return "Your conversation is ready."
-        case .interrupted: return "Audio was interrupted. Return to your session to continue."
+        case .interrupted: return "Audio was interrupted. Tap Resume to continue."
         case .preparing: return "Getting your voice session ready."
         case .listening: return "Go ahead, I’m listening."
         case .thinking: return "Working on your response."
@@ -276,6 +280,10 @@ public enum ODVoicePhase: Equatable {
 
 public enum ODLensMode: String, CaseIterable, Identifiable {
     case ask, translate, scan, solve
+    /// Listed only when the host sets `canRecordLensClips` (LFM3-Omni).
+    case clip, live
+    /// Modes that need LFM3-Omni's video input.
+    public var needsOmni: Bool { self == .clip || self == .live }
     public var id: String { rawValue }
     public var title: String { rawValue.capitalized }
     public var instruction: String {
@@ -284,6 +292,8 @@ public enum ODLensMode: String, CaseIterable, Identifiable {
         case .translate: return "Point at text to translate"
         case .scan: return "Capture text or a document"
         case .solve: return "Frame the problem to solve"
+        case .clip: return "Record a few seconds to ask about"
+        case .live: return "Comments on what the camera sees until you stop"
         }
     }
 }
@@ -302,6 +312,7 @@ public enum ODModelCommand: String, CaseIterable, Identifiable {
 /// Host capabilities govern enabled controls. They do not start any services.
 public struct ODCapabilities {
     public var canPinConversations = false
+    public var canRecordLensClips = false
     public var canOpenMacBridge = false
     public var canOpenAPIServer = false
     public var canOpenCodeWorkspace = false

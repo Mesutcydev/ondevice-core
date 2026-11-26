@@ -37,7 +37,7 @@ struct ODChatView: View {
                                 .padding(.vertical, ODLayout.pageInset)
                         } else {
                             VStack(spacing: 0) {
-                                LazyVStack(alignment: .leading, spacing: 14) {
+                                LazyVStack(alignment: .leading, spacing: ODLayout.groupGap) {
                                     ForEach(store.messages) { message in
                                         ODTranscriptMessage(message: message,
                                                             availableWidth: ODLayout.contentWidth(availableWidth: geometry.size.width))
@@ -45,8 +45,8 @@ struct ODChatView: View {
                                     }
                                     if store.isResponding {
                                         HStack(spacing: ODLayout.elementGap) {
-                                            ODBrandMark(height: 10, motion: .live)
-                                            Text("Responding", bundle: .module).font(.footnote).foregroundStyle(.secondary)
+                                            ODBrandMark(height: ODLayout.liveMarkHeight, motion: .live)
+                                            Text("Responding", bundle: .module).font(.caption).foregroundStyle(.secondary)
                                         }
                                         .accessibilityElement(children: .combine)
                                     }
@@ -63,6 +63,11 @@ struct ODChatView: View {
                     .simultaneousGesture(DragGesture(minimumDistance: ODLayout.labelGap).onChanged { _ in
                         followsLatestMessage = false
                     })
+                    .onScrollGeometryChange(for: Bool.self) { geometry in
+                        geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - ODLayout.largeGap
+                    } action: { _, atBottom in
+                        if atBottom { followsLatestMessage = true }
+                    }
                     .overlay(alignment: .bottomTrailing) {
                         if !followsLatestMessage && !store.messages.isEmpty {
                             Button {
@@ -133,7 +138,7 @@ struct ODChatView: View {
                     modelSelector
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(ODLocalizedString("New conversation"), systemImage: "square.and.pencil") {
+                    Button(ODLocalizedString("New chat"), systemImage: "square.and.pencil") {
                         followsLatestMessage = true
                         store.send(.newConversation)
                     }
@@ -169,14 +174,14 @@ struct ODChatView: View {
     }
 
     private var emptyWorkspace: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ODBrandMark(height: 22, motion: .drawOn).foregroundStyle(ODPalette.text).padding(.bottom, 10)
+        VStack(alignment: .leading, spacing: ODLayout.elementGap) {
+            ODBrandMark(height: 22, motion: .drawOn).foregroundStyle(ODPalette.text).padding(.bottom, ODLayout.elementGap)
             Text("New chat", bundle: .module).font(.title2.weight(.medium))
             Text(emptyHelper)
                 .font(.body).foregroundStyle(.secondary)
             Spacer(minLength: 0)
         }
-        .padding(.top, 24)
+        .padding(.top, ODLayout.groupGap)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -191,7 +196,7 @@ struct ODChatView: View {
             notice: AnyView(VStack(alignment: .leading, spacing: ODLayout.elementGap) {
                 stateNotice
                 if let reason = draftAvailabilityReason {
-                    Text(odKey: reason).font(.footnote).foregroundStyle(.secondary)
+                    Text(odKey: reason).font(.caption).foregroundStyle(.secondary)
                 }
             }),
             onVoice: {
@@ -285,19 +290,19 @@ struct ODChatView: View {
         switch phase {
         case .preparing(let step):
             HStack(alignment: .firstTextBaseline, spacing: ODLayout.elementGap) {
-                ODBrandMark(height: 9, motion: .live).alignmentGuide(.firstTextBaseline) { $0[.bottom] }
+                ODBrandMark(height: ODLayout.liveMarkHeight, motion: .live).alignmentGuide(.firstTextBaseline) { $0[.bottom] }
                 Text(step.isEmpty ? ODLocalizedString("Preparing \(store.selectedModel?.name ?? "model")…") : ODLocalizedString(key: step))
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
         case .failed(let message):
             VStack(alignment: .leading, spacing: ODLayout.unit) {
                 Label(ODLocalizedString(key: message), systemImage: "exclamationmark.circle")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
                 if let model = store.selectedModel, model.isInstalled {
                     Button(ODLocalizedString("Try loading again")) { store.send(.loadModel(model.id)) }
-                        .font(.footnote).frame(minHeight: ODLayout.minimumHit)
+                        .font(.subheadline).frame(minHeight: ODLayout.minimumHit)
                         .disabled(!store.canPerformActions || !store.capabilities.canLoadModels || store.isResponding)
                 }
             }
@@ -344,7 +349,7 @@ private struct ODTranscriptMessage: View {
                         .accessibilityIdentifier("chat.message.user.\(message.id.uuidString)")
                 }
             } else {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: ODLayout.elementGap) {
                     ForEach(Array(message.text.components(separatedBy: "\n\n").enumerated()), id: \.offset) { _, paragraph in
                         Text(paragraph)
                             .font(.body)
@@ -358,7 +363,10 @@ private struct ODTranscriptMessage: View {
             }
         }
         .contextMenu {
-            Button(ODLocalizedString("Copy"), systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+            Button(ODLocalizedString("Copy"), systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = message.text
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
         }
         .accessibilityLabel(Text(message.role == .user ? ODLocalizedString("You: \(message.text)") : ODLocalizedString("Token AI: \(message.text)")))
     }

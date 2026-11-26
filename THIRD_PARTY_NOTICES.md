@@ -44,7 +44,7 @@ The model and adapters remain separately licensed and outside Git.
 | Component | Upstream | License |
 | --- | --- | --- |
 | llama.cpp | <https://github.com/ggml-org/llama.cpp> | MIT |
-| whisper.cpp | <https://github.com/ggerganov/whisper.cpp> | MIT |
+| whisper.cpp | <https://github.com/ggerganov/whisper.cpp> (1.8.4 submodule; optional v1.9.5 `d1be6fd` runtime from `scripts/bootstrap_whisper_runtime.py`, same MIT LICENSE) | MIT |
 
 Each submodule retains its upstream notices and license.
 
@@ -136,10 +136,15 @@ b11558 runtime. Its build recipe verifies the upstream source and release
 archive checksums. Existing model, Lens, and classifier behavior must be
 revalidated before this experimental runtime becomes the default.
 
+LFM3-Omni builds use llama.cpp **b11960**, commit
+`8642541b255bfb5dc39cd351a178be09013a55d6` (MIT;
+[license](LICENSES/Llama-b11960-MIT.txt)), prepared the same way beside b11938.
+
 | Optional LFM3 download | Pinned revision | Model license |
 | --- | --- | --- |
 | [LFM3 1.7B GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF) | `b3f2ae5d73cd3c91bf40e8ba752c648aa05dffdf` | [LFM Open License v1.0](LICENSES/Models/LiquidAI--LFM3-1.7B-GGUF/LICENSE) |
 | [LFM3 VL 2B GGUF](https://huggingface.co/LiquidAI/LFM3-VL-2B-GGUF) | `7c3b4a43c9023e80bf234fec5e826a3365c8dda8` | [LFM Open License v1.0](LICENSES/Models/LiquidAI--LFM3-VL-2B-GGUF/LICENSE) |
+| [LFM3 Omni 2B GGUF](https://huggingface.co/LiquidAI/LFM3-Omni-2B-GGUF) | `3d29af2ad166f8299c2d820937e47dc0add20ffc` | [LFM Open License v1.0](LICENSES/Models/LiquidAI--LFM3-Omni-2B-GGUF/LICENSE) |
 
 These downloads include the publisher's license and model card. The license
 permits redistribution subject to its conditions and limits the commercial
@@ -225,6 +230,62 @@ The bundled weight SHA-256 is `45846d0738d3bf5e4b6e9e7d2fddda7b1ad07da33d473f040
 See `LICENSES/Silero-VAD-MIT.txt` for the upstream Silero Team notice.
 This compiled model stays outside Git. Large chat, vision, and speech models
 are downloaded separately by the app.
+
+## Supertonic 3 text-to-speech (downloaded on request)
+
+`IOSLocalLLM/Services/Voice/SupertonicPipeline.swift` adapts the MIT-licensed
+Swift reference implementation from
+<https://github.com/supertone-inc/supertonic> (`swift/Sources/Helper.swift` at
+`1e9799e964ea4c0dad7cde993b65c3c813a7b373`, Copyright 2025 Supertone Inc.;
+see `LICENSES/Supertonic-MIT.txt`). It was changed to flat tensors, batch size
+one, and an NLTokenizer sentence chunker.
+
+The Supertonic 3 weights are not in Git or the IPA. When the user chooses the
+voice, the app downloads them from
+<https://huggingface.co/Supertone/supertonic-3/tree/3cadd1ee6394adea1bd021217a0e650ede09a323>
+(`onnx/`, `voice_styles/`, `LICENSE`). They are licensed under the OpenRAIL-M
+license in `LICENSES/Models/Supertone--supertonic-3/LICENSE`, including the
+use-based restrictions in its Attachment A, which apply to every use of the
+model in this app.
+
+## Paradee-8M text-to-speech (downloaded on request)
+
+The Paradee-8M v1.2 weights (Sahil Mahendrakar; Apache-2.0, distilled from
+Kokoro-82M) are not in Git or the IPA. When the user chooses the voice, the
+app downloads `onnx/paradee_int8.onnx`, `config.json` and `LICENSE` from
+<https://huggingface.co/sahilmahendrakar/Paradee-8M-v1.2/tree/ed2934d4df8a4fd891e29584c5e1104649409765>.
+The license is in `LICENSES/Models/sahilmahendrakar--Paradee-8M-v1.2/LICENSE`.
+
+## Parakeet TDT 0.6B v3 speech-to-text (downloaded on request)
+
+Parakeet TDT 0.6B v3 is by NVIDIA and licensed under CC BY 4.0
+(<https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3>). When the user
+chooses it, the app downloads the int8 ONNX export
+<https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/tree/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce>
+(`nemo128.onnx`, `encoder-model.int8.onnx`, `decoder_joint-model.int8.onnx`,
+`vocab.txt`); nothing is in Git or the IPA. Attribution is in
+`LICENSES/Models/istupakov--parakeet-tdt-0.6b-v3-onnx/LICENSE`.
+
+`IOSLocalLLM/Services/Voice/ParakeetTranscriber.swift` follows the greedy
+token-and-duration decoding loop of onnx-asr
+(<https://github.com/istupakov/onnx-asr> at `a2fd7530c01a78727422e592bc67ab98d96a9697`, MIT; see
+`LICENSES/onnx-asr-MIT.txt`).
+
+## Nemotron 3.5 ASR speech-to-text (downloaded on request)
+
+Licensed by NVIDIA Corporation under the NVIDIA Open Model License
+(<https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/>).
+When the user chooses it, the app downloads Soniqo's int8 ONNX export
+<https://huggingface.co/soniqo/Nemotron-3.5-ASR-Streaming-Multilingual-0.6B-ONNX-INT8/tree/1ce4daedd303e01d4e603634a72c28562f1a6855>
+(`encoder.onnx`, `decoder.onnx(.data)`, `joint.onnx(.data)`, `vocab.json`,
+`languages.json`); nothing is in Git or the IPA. Attribution is in
+`LICENSES/Models/soniqo--Nemotron-3.5-ASR-Streaming-Multilingual-0.6B-ONNX-INT8/LICENSE`.
+
+`IOSLocalLLM/Services/Voice/NemotronTranscriber.swift` is a Swift port of
+NemotronMultilingualStt and StreamingMelSpectrogram from soniqo/speech-core
+(<https://github.com/soniqo/speech-core> at `8294f9eaf5ed1acff8925c5baa72c32bb02622d2`), licensed under the
+Apache License 2.0 (`LICENSES/Apache-2.0.txt`). It was changed to transcribe
+whole clips and to use Accelerate's DFT.
 # Model license evidence for public-distribution review
 
 The 2026-10-01 source/revision inventory is in

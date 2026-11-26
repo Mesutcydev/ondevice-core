@@ -40,12 +40,12 @@ struct WebStatusBadge: View {
 
     @ViewBuilder
     private func pill(symbol: String, text: String, color: Color) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 9))
+        HStack(spacing: StudioSpacing.xs) {
+            Image(systemName: symbol).font(.system(.caption2))
             Text(text).font(T.mono(10, .semibold))
         }
         .foregroundColor(color)
-        .padding(.horizontal, 6).padding(.vertical, 3)
+        .padding(.horizontal, StudioSpacing.xs).padding(.vertical, StudioSpacing.xs)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(color.opacity(0.12)))
         .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(color.opacity(0.4), lineWidth: 0.5))
     }

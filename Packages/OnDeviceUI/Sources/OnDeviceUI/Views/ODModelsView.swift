@@ -42,16 +42,18 @@ struct ODModelsView: View {
                 return lhs.id == store.selectedModelID
             }
             if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
-            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            let byName = lhs.name.localizedStandardCompare(rhs.name)
+            if byName != .orderedSame { return byName == .orderedAscending }
+            return lhs.id < rhs.id
         }
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: ODLayout.groupGap) {
                     modelActions
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: ODLayout.labelGap) {
                         Picker(ODLocalizedString("Model library"), selection: $scope) {
                             ForEach(ODModelScope.allCases) { option in
                                 Text(odKey: option.title).tag(option).accessibilityIdentifier("models.scope.\(option.rawValue)")
@@ -68,9 +70,10 @@ struct ODModelsView: View {
                             }
                     }
 
-                    if scope == .discover && trimmedQuery.isEmpty {
-                        Button { store.send(.openDiscovery) } label: {
-                            ODLibraryRow(title: "Search Hugging Face", detail: "Find a model beyond the curated list",
+                    if scope == .discover {
+                        // Stays while a query is typed, and carries it to the Hub search.
+                        Button { store.discoveryQuery = trimmedQuery; store.send(.openDiscovery) } label: {
+                            ODLibraryRow(title: "Search Hugging Face", detail: Text(odKey: "Find a model beyond the curated list"),
                                          symbol: "magnifyingglass")
                         }
                         .buttonStyle(ODPressButtonStyle())
@@ -80,7 +83,7 @@ struct ODModelsView: View {
 
                     if showsCoreAIPacks {
                         Button { store.send(.openCoreAIPacks) } label: {
-                            ODLibraryRow(title: "Browse Core AI packs", detail: "Find on-device models for iOS 27",
+                            ODLibraryRow(title: "Browse Core AI packs", detail: Text(odKey: "Find on-device models for iOS 27"),
                                          symbol: "cpu")
                         }
                         .buttonStyle(ODPressButtonStyle())
@@ -92,19 +95,20 @@ struct ODModelsView: View {
                     if filteredModels.isEmpty {
                         emptyState
                     } else {
-                        LazyVStack(alignment: .leading, spacing: 8) {
+                        LazyVStack(alignment: .leading, spacing: ODLayout.elementGap) {
                             HStack(alignment: .firstTextBaseline) {
-                                Text(odKey: scope == .installed ? "Downloaded" : "Available to download")
+                                Text(odKey: scope == .installed ? "On device" : "Available to download")
                                     .font(.headline).foregroundStyle(ODPalette.text)
                                     .accessibilityAddTraits(.isHeader)
                                 Spacer()
                                 Text(filteredModels.count, format: .number)
                                     .font(.subheadline.monospacedDigit()).foregroundStyle(ODPalette.secondary)
                             }
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, ODLayout.cardInset)
                             ForEach(filteredModels) { model in
                                 ODModelCard(
                                     model: model,
+                                    fallbackCommands: store.capabilities.modelCommands,
                                     phase: store.phase(for: model),
                                     isSelected: model.id == store.selectedModelID,
                                     canPerformActions: store.canPerformActions,
@@ -123,18 +127,18 @@ struct ODModelsView: View {
 
                     if scope == .installed && trimmedQuery.isEmpty {
                         Button { store.send(.manageStorage) } label: {
-                            ODLibraryRow(title: "Manage model storage",
-                                         detail: "\(installedCount) on device · \(store.metrics.modelStorageBytes.map { "\(ODFormat.bytes($0)) used" } ?? "Storage not measured")",
+                            ODLibraryRow(title: "Manage model storage", detail: storageDetail,
                                          symbol: "internaldrive")
                         }
                         .buttonStyle(ODPressButtonStyle())
+                        .disabled(!store.canPerformActions || !store.capabilities.canManageStorage)
                         .accessibilityIdentifier("models.storage")
                     }
                 }
                 .animation(ODMotion.resolve(ODMotion.standard, reduceMotion: reduceMotion), value: scope)
                 .animation(ODMotion.resolve(ODMotion.standard, reduceMotion: reduceMotion), value: kind)
                 .padding(.horizontal, ODLayout.pageInset)
-                .padding(.top, 12)
+                .padding(.top, ODLayout.labelGap)
                 .padding(.bottom, ODLayout.groupGap)
                 .frame(maxWidth: 680, alignment: .leading)
                 .frame(maxWidth: .infinity)
@@ -193,19 +197,28 @@ struct ODModelsView: View {
         }
     }
 
+    private var storageDetail: Text {
+        if let bytes = store.metrics.modelStorageBytes {
+            return Text("\(installedCount) on device · \(ODFormat.bytes(bytes)) used", bundle: .module)
+        }
+        return Text("\(installedCount) on device · Storage not measured", bundle: .module)
+    }
+
     @ViewBuilder private var modelActions: some View {
         if dynamicType.isAccessibilitySize {
-            VStack(spacing: 10) { modelActionButtons }
+            VStack(spacing: ODLayout.elementGap) { modelActionButtons }
         } else {
-            HStack(spacing: 10) { modelActionButtons }
+            HStack(spacing: ODLayout.elementGap) { modelActionButtons }
         }
     }
 
     @ViewBuilder private var modelActionButtons: some View {
-        ODModelTopAction(title: "Import model", symbol: "square.and.arrow.down", isPrimary: true) {
+        ODModelTopAction(title: store.modelImportInProgress ? "Importing model…" : "Import model",
+                         symbol: "square.and.arrow.down", isPrimary: true,
+                         isBusy: store.modelImportInProgress) {
             store.send(.importModel)
         }
-        .disabled(!store.canPerformActions)
+        .disabled(!store.canPerformActions || store.modelImportInProgress)
         .accessibilityHint(Text("Choose a model from Files", bundle: .module))
         .accessibilityIdentifier("models.import")
 
@@ -225,14 +238,16 @@ struct ODModelsView: View {
             if !searchText.isEmpty || kind != nil {
                 Button(ODLocalizedString("Clear filters")) { searchText = ""; kind = nil }
                     .buttonStyle(.glass)
-            } else if scope == .installed {
+            }
+            if scope == .installed {
+                // Keeps the query and filter, so the same search continues in the catalog.
                 Button(ODLocalizedString("Find a model")) { scope = .discover }
                     .buttonStyle(.glassProminent).odInkProminent()
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.vertical, ODLayout.cardInset)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ODLayout.cornerCard, style: .continuous))
     }
 
     private var emptyTitle: String {
@@ -278,13 +293,18 @@ private struct ODModelTopAction: View {
     let symbol: String
     var count = 0
     var isPrimary = false
+    var isBusy = false
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).accessibilityHidden(true)
+            HStack(spacing: ODLayout.elementGap) {
+                if isBusy {
+                    ProgressView().tint(isPrimary ? ODPalette.onSend : ODPalette.text)
+                } else {
+                    Image(systemName: symbol).accessibilityHidden(true)
+                }
                 Text(odKey: title)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -297,10 +317,10 @@ private struct ODModelTopAction: View {
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(isPrimary ? ODPalette.onSend : ODPalette.text)
             .frame(maxWidth: .infinity, minHeight: dynamicType.isAccessibilitySize ? 56 : 50)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, ODLayout.elementGap)
             .background(isPrimary ? ODPalette.send : Color(uiColor: .secondarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        in: RoundedRectangle(cornerRadius: ODLayout.cornerMedium, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: ODLayout.cornerMedium, style: .continuous))
         }
         .buttonStyle(ODPressButtonStyle())
         .frame(maxWidth: .infinity)
@@ -314,7 +334,7 @@ private struct ODCapabilityChips: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: ODLayout.elementGap) {
                 chip("All", symbol: nil, selected: kind == nil, id: "all") { kind = nil }
                 ForEach(ODModelKind.allCases) { option in
                     chip(option.title, symbol: option.symbol, selected: kind == option, id: option.rawValue) {
@@ -331,13 +351,13 @@ private struct ODCapabilityChips: View {
 
     private func chip(_ title: String, symbol: String?, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: ODLayout.unit) {
                 if let symbol { Image(systemName: symbol).font(.footnote.weight(.medium)).accessibilityHidden(true) }
                 Text(odKey: title).font(.subheadline.weight(.medium))
             }
             .foregroundStyle(selected ? ODPalette.onSend : ODPalette.text)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 36)
+            .padding(.horizontal, ODLayout.labelGap)
+            .frame(minHeight: 9 * ODLayout.unit)
             .background(selected ? AnyShapeStyle(ODPalette.send) : AnyShapeStyle(Color(uiColor: .secondarySystemGroupedBackground)),
                         in: Capsule())
             .frame(minHeight: ODLayout.minimumHit)
@@ -353,16 +373,16 @@ private struct ODCapabilityChips: View {
 /// A navigation row in the card language: icon tile, title, detail, chevron.
 private struct ODLibraryRow: View {
     let title: String
-    let detail: String
+    let detail: Text
     let symbol: String
     var trailing: String? = nil
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ODLayout.labelGap) {
             ODModelIconTile(symbol: symbol)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ODLayout.unit) {
                 Text(odKey: title).font(.body.weight(.semibold)).foregroundStyle(ODPalette.text)
-                Text(odKey: detail).font(.footnote).foregroundStyle(ODPalette.secondary)
+                detail.font(.subheadline).foregroundStyle(ODPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -372,10 +392,10 @@ private struct ODLibraryRow: View {
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                 .foregroundStyle(.tertiary).accessibilityHidden(true)
         }
-        .padding(16)
+        .padding(ODLayout.cardInset)
         .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ODLayout.cornerCard, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: ODLayout.cornerCard, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }
@@ -387,7 +407,7 @@ private struct ODModelIconTile: View {
             .font(.title3.weight(.medium))
             .foregroundStyle(ODPalette.text)
             .frame(width: 44, height: 44)
-            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: ODLayout.cornerMedium, style: .continuous))
             .accessibilityHidden(true)
     }
 }
@@ -417,8 +437,8 @@ private struct ODModelBrandTile: View {
         }
         .frame(width: 48, height: 48)
         // Ink plate like the app icon, so vendor marks sit inside the Token identity.
-        .background(Color(red: 0.043, green: 0.047, blue: 0.063), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5) }
+        .background(ODPalette.iconInk, in: RoundedRectangle(cornerRadius: ODLayout.cornerSmall, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: ODLayout.cornerSmall, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5) }
         .accessibilityHidden(true)
     }
 }
@@ -447,10 +467,10 @@ private struct ODModelBadge: View {
 
     var body: some View {
         Label(ODLocalizedString(key: title), systemImage: symbol)
-            .font(.caption2.weight(.semibold))
+            .font(.caption.weight(.semibold))
             .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.horizontal, ODLayout.elementGap)
+            .padding(.vertical, ODLayout.unit)
             .background(tint.opacity(0.1), in: Capsule())
             .lineLimit(1)
     }
@@ -459,6 +479,8 @@ private struct ODModelBadge: View {
 /// The CodeLens selection card translated to a compact, actionable phone row.
 private struct ODModelCard: View {
     let model: ODModel
+    /// Host-wide commands for models that don't list their own.
+    let fallbackCommands: [ODModelCommand]
     let phase: ODModelPhase
     let isSelected: Bool
     let canPerformActions: Bool
@@ -477,12 +499,12 @@ private struct ODModelCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onDetails) {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: ODLayout.labelGap) {
                     if !dynamicType.isAccessibilitySize {
                         ODModelBrandTile(vendor: model.vendor, fallback: model.kind.symbol)
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    VStack(alignment: .leading, spacing: ODLayout.unit) {
+                        HStack(alignment: .firstTextBaseline, spacing: ODLayout.elementGap) {
                             Text(title)
                                 .font(.headline.weight(.semibold))
                                 .foregroundStyle(ODPalette.text)
@@ -500,7 +522,7 @@ private struct ODModelCard: View {
                              : (summary.isEmpty ? model.workspaceLabel : summary))
                             .font(.subheadline)
                             .foregroundStyle(ODPalette.secondary)
-                            .lineLimit(2)
+                            .lineLimit(dynamicType.isAccessibilitySize ? 5 : 2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if model.declaredKinds.contains(.language)
                             && model.declaredKinds.contains(.vision) {
@@ -509,7 +531,7 @@ private struct ODModelCard: View {
                                 .foregroundStyle(ODPalette.secondary)
                         }
                         if !model.badges.isEmpty {
-                            HStack(spacing: 6) {
+                            HStack(spacing: ODLayout.unit) {
                                 ForEach(model.badges, id: \.self) { badge in
                                     ODModelBadge(title: badge)
                                 }
@@ -522,7 +544,7 @@ private struct ODModelCard: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .padding(14)
+                .padding(ODLayout.cardInset)
                 .contentShape(Rectangle())
                 .accessibilityElement(children: .combine)
             }
@@ -531,15 +553,15 @@ private struct ODModelCard: View {
             .accessibilityValue(Text(odKey: isSelected ? "Current model" : model.badges.joined(separator: ", ")))
             .accessibilityIdentifier("model.row.\(model.id)")
 
-            ODHairline().padding(.horizontal, 14)
+            ODHairline().padding(.horizontal, ODLayout.cardInset)
             footer
                 .frame(minHeight: ODLayout.minimumHit)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 6)
+                .padding(.horizontal, ODLayout.cardInset)
+                .padding(.bottom, ODLayout.unit)
         }
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ODLayout.cornerCard, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: ODLayout.cornerCard, style: .continuous)
                 .strokeBorder(isSelected ? ODPalette.text.opacity(0.42) : ODPalette.line.opacity(0.6), lineWidth: isSelected ? 1.25 : 0.5)
         }
         .animation(ODMotion.fade, value: phase)
@@ -554,13 +576,13 @@ private struct ODModelCard: View {
 
     @ViewBuilder private var footer: some View {
         if let status = model.downloadStatus {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(odKey: status).font(.footnote.weight(.medium)).foregroundStyle(ODPalette.text)
+            HStack(spacing: ODLayout.labelGap) {
+                VStack(alignment: .leading, spacing: ODLayout.unit) {
+                    HStack(spacing: ODLayout.unit) {
+                        Text(odKey: status).font(.caption.weight(.medium)).foregroundStyle(ODPalette.text)
                         if let progress = model.downloadProgress, progress.isFinite {
                             Text("\(Int((progress * 100).rounded()))%", bundle: .module)
-                                .font(.footnote.monospacedDigit()).foregroundStyle(ODPalette.secondary)
+                                .font(.caption.monospacedDigit()).foregroundStyle(ODPalette.secondary)
                         }
                     }
                     if status != "Download failed" {
@@ -571,18 +593,22 @@ private struct ODModelCard: View {
                             .accessibilityLabel(Text(odKey: model.downloadDetail == nil ? "Model download progress" : "Model preparation progress"))
                     }
                     if let detail = model.downloadDetail {
-                        Text(odKey: detail).font(.footnote).foregroundStyle(ODPalette.secondary)
+                        Text(odKey: detail).font(.subheadline).foregroundStyle(ODPalette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let transfer = model.downloadTransferLabel {
+                        Text(verbatim: transfer).font(.caption.monospacedDigit()).foregroundStyle(ODPalette.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
-                if (model.availableCommands ?? []).contains(.download) || (model.availableCommands ?? []).contains(.pauseDownload) {
+                if (model.availableCommands ?? fallbackCommands).contains(.download) || (model.availableCommands ?? fallbackCommands).contains(.pauseDownload) {
                 circleButton(model.isDownloadPaused || status == "Download failed" ? "arrow.clockwise" : "pause.fill",
                              label: model.isDownloadPaused || status == "Download failed" ? "Resume" : "Pause",
                              id: "model.pauseResume.\(model.id)",
                              action: model.isDownloadPaused || status == "Download failed" ? onDownload : onPause)
                 }
-                if (model.availableCommands ?? []).contains(.cancelDownload) {
+                if (model.availableCommands ?? fallbackCommands).contains(.cancelDownload) {
                 circleButton("xmark", label: "Cancel download", id: "model.cancel.\(model.id)") {
                     cancelConfirmationPresented = true
                 }
@@ -590,16 +616,16 @@ private struct ODModelCard: View {
             }
             .transition(.opacity)
         } else if showsDownload {
-            HStack(spacing: 12) {
+            HStack(spacing: ODLayout.labelGap) {
                 Text("Available to download", bundle: .module)
-                    .font(.footnote).foregroundStyle(ODPalette.secondary)
-                Spacer(minLength: 8)
+                    .font(.caption).foregroundStyle(ODPalette.secondary)
+                Spacer(minLength: ODLayout.elementGap)
                 Button(action: onDownload) {
                     Label(ODLocalizedString("Download"), systemImage: "arrow.down")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(ODPalette.onSend)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 36)
+                        .padding(.horizontal, ODLayout.pageInset)
+                        .frame(minHeight: 9 * ODLayout.unit)
                         .background(ODPalette.send, in: Capsule())
                         .frame(minHeight: ODLayout.minimumHit)
                         .contentShape(Capsule())
@@ -611,16 +637,20 @@ private struct ODModelCard: View {
             }
             .transition(.opacity)
         } else {
-            HStack(spacing: 12) {
+            HStack(spacing: ODLayout.labelGap) {
                 statusLabel
-                Spacer(minLength: 8)
+                Spacer(minLength: ODLayout.elementGap)
                 if isSelected && model.supportedKinds.count == 1 {
                     Text("Current", bundle: .module)
-                        .font(.footnote.weight(.semibold)).foregroundStyle(ODPalette.text)
+                        .font(.caption.weight(.semibold)).foregroundStyle(ODPalette.text)
                 } else if model.isInstalled {
-                    Button(ODLocalizedString(key: model.isSelectable ? "Use" : "Manage")) { onUse() }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(ODPressButtonStyle())
+                    Button { onUse() } label: {
+                        Text(odKey: model.isSelectable ? "Use" : "Manage")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minWidth: ODLayout.minimumHit, minHeight: ODLayout.minimumHit)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ODPressButtonStyle())
                         .disabled(!canPerformActions || phase.isPreparing)
                         .accessibilityIdentifier("model.use.\(model.id)")
                 }
@@ -633,16 +663,16 @@ private struct ODModelCard: View {
         switch phase {
         case .ready:
             Label { Text("Loaded", bundle: .module) } icon: { Circle().fill(ODPalette.text).frame(width: 7, height: 7) }
-                .font(.footnote.weight(.medium)).foregroundStyle(ODPalette.text)
+                .font(.caption.weight(.medium)).foregroundStyle(ODPalette.text)
         case .preparing:
-            Text("Preparing", bundle: .module).font(.footnote.weight(.medium)).foregroundStyle(ODPalette.secondary).odShimmer()
+            Text("Preparing", bundle: .module).font(.caption.weight(.medium)).foregroundStyle(ODPalette.secondary).odShimmer()
         case .failed:
             Label(ODLocalizedString("Needs attention"), systemImage: "exclamationmark.circle.fill")
-                .font(.footnote.weight(.medium)).foregroundStyle(ODPalette.red)
+                .font(.caption.weight(.medium)).foregroundStyle(ODPalette.red)
         case .unloaded:
             Label(ODLocalizedString(key: model.isInstalled ? "Installed" : (model.unavailableReason == nil ? "Not installed" : "Unavailable on this device")),
                   systemImage: model.isInstalled ? "checkmark.circle" : "icloud.and.arrow.down")
-                .font(.footnote).foregroundStyle(ODPalette.secondary)
+                .font(.caption).foregroundStyle(ODPalette.secondary)
         }
     }
 

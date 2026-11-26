@@ -113,6 +113,9 @@ final class VoiceSettingsViewModel: ObservableObject {
         case .appleSystem: return voiceService.systemState
         case .kittenTTS:   return voiceService.kittenState
         case .kokoro:      return voiceService.kokoroState
+        case .lfm3Omni:    return voiceService.omniState
+        case .supertonic:  return voiceService.supertonicState
+        case .paradee:  return voiceService.paradeeState
         }
     }
 
@@ -123,6 +126,9 @@ final class VoiceSettingsViewModel: ObservableObject {
         case .appleSystem: return true
         case .kittenTTS:   return VoiceModelBundleValidator.isKittenTTSAvailable()
         case .kokoro:      return VoiceModelBundleValidator.isKokoroAvailable()
+        case .lfm3Omni:    return LFM3Catalog.isEnabled && LFM3Catalog.omniRuntimeAvailable
+        case .supertonic:  return VoiceModelBundleValidator.isSupertonicAvailable()
+        case .paradee:  return VoiceModelBundleValidator.isParadeeAvailable()
         }
     }
 
@@ -133,6 +139,12 @@ final class VoiceSettingsViewModel: ObservableObject {
             return "KittenTTS model not installed. Open Models → Download to fetch it (~61 MB)."
         case .kokoro:
             return "Kokoro is no longer available on this device. Voice Mode can use Apple TTS until it is downloaded again."
+        case .lfm3Omni:
+            return "LFM3 Omni speaks with the LFM3 Omni 2B model. Download it under Models → visual models."
+        case .supertonic:
+            return "Supertonic 3 isn't installed. Download it from the voice model catalog (~400 MB)."
+        case .paradee:
+            return "Paradee isn't installed. Download it from the voice model catalog (~9 MB)."
         }
     }
 
@@ -156,6 +168,9 @@ final class VoiceSettingsViewModel: ObservableObject {
         case .appleSystem: return voiceService.systemEngine.availableVoices
         case .kittenTTS:   return KittenTTSService.kittenVoices
         case .kokoro:      return KokoroTTSService.kokoroVoices
+        case .lfm3Omni:    return OmniVoiceEngine.voices
+        case .supertonic:  return SupertonicTTSService.supertonicVoices
+        case .paradee:  return ParadeeTTSService.paradeeVoices
         }
     }
 }

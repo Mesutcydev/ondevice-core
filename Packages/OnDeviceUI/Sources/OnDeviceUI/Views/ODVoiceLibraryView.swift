@@ -27,7 +27,7 @@ struct ODVoiceLibraryView: View {
                 Section {
                     if !searchFocused && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         selectedVoiceSummary
-                            .listRowInsets(EdgeInsets(top: 8, leading: ODLayout.pageInset, bottom: 8, trailing: ODLayout.pageInset))
+                            .listRowInsets(EdgeInsets(top: ODLayout.elementGap, leading: ODLayout.pageInset, bottom: ODLayout.elementGap, trailing: ODLayout.pageInset))
                             .listRowSeparator(.hidden)
                     }
                 }
@@ -44,17 +44,17 @@ struct ODVoiceLibraryView: View {
                     } else {
                         ForEach(filteredVoices) { voice in
                             voiceRow(voice)
-                                .listRowInsets(EdgeInsets(top: 8, leading: ODLayout.pageInset, bottom: 8, trailing: ODLayout.pageInset))
+                                .listRowInsets(EdgeInsets(top: ODLayout.elementGap, leading: ODLayout.pageInset, bottom: ODLayout.elementGap, trailing: ODLayout.pageInset))
                         }
                     }
                 } header: {
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) {
+                        HStack(spacing: ODLayout.labelGap) {
                             Text("Voices · \(filteredVoices.count)", bundle: .module).font(.subheadline.weight(.semibold))
-                            Spacer(minLength: 8)
+                            Spacer(minLength: ODLayout.elementGap)
                             filters
                         }
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: ODLayout.unit) {
                             Text("Voices · \(filteredVoices.count)", bundle: .module).font(.subheadline.weight(.semibold))
                             filters
                         }
@@ -124,12 +124,12 @@ struct ODVoiceLibraryView: View {
 
     private var selectedVoiceSummary: some View {
         HStack(alignment: .center, spacing: 4 * ODLayout.unit) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ODLayout.unit) {
                 Text("Speaking as", bundle: .module)
                     .font(.caption)
                     .foregroundStyle(ODPalette.secondary)
                 if let voice = store.selectedVoice {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: ODLayout.unit) {
                         Text(voice.name)
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.primary)
@@ -154,7 +154,7 @@ struct ODVoiceLibraryView: View {
                 previewButton(for: voice, showsTitle: false)
             }
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: ODLayout.minimumHit)
         .accessibilityElement(children: .contain)
     }
 
@@ -274,16 +274,16 @@ struct ODVoiceLibraryView: View {
                         .frame(minHeight: ODLayout.minimumHit)
                         .disabled(!store.capabilities.canSelectEngine)
                     Text(odKey: message)
-                        .font(.footnote)
+                        .font(.subheadline)
                         .foregroundStyle(ODPalette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if store.selectedVoice == nil {
                     Text("Choose a voice to begin.", bundle: .module)
-                        .font(.footnote)
+                        .font(.subheadline)
                         .foregroundStyle(ODPalette.secondary)
                 } else if !store.capabilities.canStartVoice || !store.canPerformActions {
                     Text("Voice conversation is unavailable.", bundle: .module)
-                        .font(.footnote)
+                        .font(.subheadline)
                         .foregroundStyle(ODPalette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

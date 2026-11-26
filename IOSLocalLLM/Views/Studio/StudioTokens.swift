@@ -92,6 +92,8 @@ enum StudioSpacing {
     // 24, not 26: the scale is 4pt-derived end to end; 26 was the one
     // off-grid value left in it.
     static let xxl: CGFloat = 24
+    /// Between page sections. The scale is 4, 8, 12, 16, 24, 32 (= ODLayout's).
+    static let section: CGFloat = 32
 
     /// End-of-list breathing room for a scrolling tab page.
     ///
@@ -110,6 +112,8 @@ enum StudioRadius {
     static let spine: CGFloat = 12
     static let panel: CGFloat = 20
     static let small: CGFloat = 8
+    /// Cards and grouped rows (= ODLayout.cornerLarge).
+    static let card: CGFloat = 16
     static let tile: CGFloat = 12
     static let chip: CGFloat = 12
     static let glyph: CGFloat = 12

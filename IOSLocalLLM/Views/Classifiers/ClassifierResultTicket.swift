@@ -101,7 +101,7 @@ struct ClassifierResultTicket: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 ClassifierTriangle().fill(decision.color).frame(width: 11, height: 11)
                 Text(decision.caption)
                     .font(ClassifierPrintStyle.caption).tracking(0.6)
@@ -110,14 +110,14 @@ struct ClassifierResultTicket: View {
             ClassifierTicketTitle(title: decision.title, isCategoryOrScore: result.answer.choice != nil || result.answer.score != nil)
                 .font(.system(.title2, weight: .heavy).width(.expanded))
                 .tracking(-0.4).minimumScaleFactor(0.55).lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, StudioSpacing.s)
                 .accessibilityAddTraits(.isHeader)
             if let probability = decision.probability {
-                ClassifierTicketFigure(probability: probability, showAll: showAll).padding(.top, 6)
+                ClassifierTicketFigure(probability: probability, showAll: showAll).padding(.top, StudioSpacing.xs)
             }
             if !runnersUp.isEmpty {
-                ClassifierPerforatedRule().padding(.vertical, 12)
-                VStack(alignment: .leading, spacing: 6) {
+                ClassifierPerforatedRule().padding(.vertical, StudioSpacing.m)
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     ForEach(Array(runnersUp.prefix(4).enumerated()), id: \.element.id) { index, row in
                         ClassifierReceiptLine(name: row.id, probability: row.probability)
                             .opacity(showAll ? 1 : 0).offset(y: showAll ? 0 : -4)
@@ -131,15 +131,15 @@ struct ClassifierResultTicket: View {
                     }
                 }
             }
-            ClassifierPerforatedRule().padding(.top, 12).padding(.bottom, 10)
-            VStack(alignment: .leading, spacing: 2) {
+            ClassifierPerforatedRule().padding(.top, StudioSpacing.m).padding(.bottom, StudioSpacing.s)
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(result.model.name).lineLimit(1)
                 Text("\(result.elapsedSeconds, format: .number.precision(.fractionLength(2))) s · On device")
             }
             .font(ClassifierPrintStyle.caption).foregroundStyle(ClassifierPrintStyle.ink.opacity(0.5))
         }
         .foregroundStyle(ClassifierPrintStyle.ink)
-        .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 20)
+        .padding(.horizontal, StudioSpacing.l).padding(.top, StudioSpacing.l).padding(.bottom, StudioSpacing.l)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ClassifierTornPaper()
@@ -152,7 +152,7 @@ struct ClassifierResultTicket: View {
                 .shadow(color: .black.opacity(0.22), radius: 10, y: 8)
         }
         .overlay(alignment: .bottomTrailing) {
-            if isStale { ClassifierStaleStamp().padding(.bottom, 22).padding(.trailing, 12) }
+            if isStale { ClassifierStaleStamp().padding(.bottom, StudioSpacing.xxl).padding(.trailing, StudioSpacing.m) }
         }
         .saturation(isStale ? 0 : 1).opacity(isStale ? 0.7 : 1)
         .task(id: workspaceVisible && scenePhase == .active) {
@@ -180,7 +180,7 @@ private struct ClassifierTicketFigure: View {
 
     var body: some View {
         let value = showAll ? probability : 0
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             Text(value, format: .percent.precision(.fractionLength(0...1)))
                 .font(.system(.title, weight: .semibold).monospacedDigit())
                 .contentTransition(.numericText(value: value))
@@ -200,7 +200,7 @@ private struct ClassifierReceiptLine: View {
     let name: String
     let probability: Double
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.xs) {
             Text(name).lineLimit(1).truncationMode(.middle).layoutPriority(1)
             ClassifierReceiptLeader()
             Text(probability, format: .percent.precision(.fractionLength(0...1)))
@@ -253,8 +253,8 @@ private struct ClassifierStaleStamp: View {
         Text("PREVIOUS\nINPUT")
             .font(.system(.caption2, design: .monospaced, weight: .heavy))
             .multilineTextAlignment(.center).foregroundStyle(ClassifierPrintStyle.ink.opacity(0.7))
-            .padding(.horizontal, 6).padding(.vertical, 4)
-            .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(ClassifierPrintStyle.ink.opacity(0.7), lineWidth: 1.5) }
+            .padding(.horizontal, StudioSpacing.xs).padding(.vertical, StudioSpacing.xs)
+            .overlay { RoundedRectangle(cornerRadius: StudioRadius.small).strokeBorder(ClassifierPrintStyle.ink.opacity(0.7), lineWidth: 1.5) }
             .rotationEffect(.degrees(-9)).accessibilityHidden(true)
     }
 }

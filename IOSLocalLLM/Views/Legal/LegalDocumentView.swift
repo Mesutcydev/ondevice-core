@@ -51,9 +51,9 @@ struct LegalDocumentView: View {
                     // fire every child's onAppear up front, defeating the gate).
                     LazyVStack(spacing: 0) {
                         MarkdownTextView(markdown: markdown)
-                            .padding(.horizontal, 20)
-                            .padding(.top, 12)
-                            .padding(.bottom, 32)
+                            .padding(.horizontal, StudioSpacing.l)
+                            .padding(.top, StudioSpacing.m)
+                            .padding(.bottom, StudioSpacing.section)
                         Color.clear
                             .frame(height: 1)
                             .onAppear { scrolledToEnd = true }
@@ -63,8 +63,8 @@ struct LegalDocumentView: View {
                 if primaryAction != nil || secondaryAction != nil || onReadConfirmed != nil {
                     Rectangle().fill(T.rule).frame(height: 1)
                     actionBar
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, StudioSpacing.l)
+                        .padding(.vertical, StudioSpacing.m)
                         .background(T.surface)
                 }
             }
@@ -91,7 +91,7 @@ struct LegalDocumentView: View {
 
     @ViewBuilder
     private var actionBar: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: StudioSpacing.m) {
             if let confirm = onReadConfirmed {
                 Button {
                     confirm()

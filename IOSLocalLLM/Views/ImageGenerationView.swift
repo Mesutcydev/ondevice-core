@@ -164,7 +164,7 @@ struct ImageGenerationView: View {
             TextField("Describe an image", text: $prompt, axis: .vertical)
                 .font(.body).lineLimit(1...6).submitLabel(.return)
                 .focused($promptFocused)
-                .padding(.vertical, 4)
+                .padding(.vertical, StudioSpacing.xs)
                 .accessibilityIdentifier("image.draft.prompt")
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: ODLayout.elementGap) { modelMenu; Spacer(minLength: 8); createButton }
@@ -296,6 +296,8 @@ struct ImageGenerationView: View {
                             ProgressView(value: service.downloadProgress(for: model))
                                 .accessibilityLabel("Model download progress")
                                 .accessibilityIdentifier("image.models.progress.\(model.id)")
+                            Button("Cancel download", role: .destructive) { service.cancelDownload(model) }
+                                .accessibilityIdentifier("image.models.cancel.\(model.id)")
                         } else {
                             Button("Download model", systemImage: "arrow.down.circle") { service.startDownload(model) }
                                 .accessibilityIdentifier("image.models.download.\(model.id)")

@@ -75,22 +75,22 @@ struct KnowledgeBaseView: View {
     // MARK: - Cards
 
     private var unavailableCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             Text("On-device embeddings unavailable")
                 .font(T.sans(14, .semibold)).foregroundColor(T.bad)
             Text("This device's language doesn't have a local embedding model, so the Knowledge Base can't index text here.")
                 .font(T.mono(10)).foregroundColor(T.ink3)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14)
+        .padding(StudioSpacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.bad.opacity(0.10)))
     }
 
     private var toggleCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             Toggle(isOn: $kb.isEnabled) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text("Use in answers")
                         .font(T.sans(15, .semibold)).foregroundColor(T.ink)
                     Text("The assistant grounds replies in your files and cites them — fully offline.")
@@ -101,12 +101,12 @@ struct KnowledgeBaseView: View {
             .tint(T.accent)
             .disabled(!kb.isAvailable)
         }
-        .padding(14)
+        .padding(StudioSpacing.m)
         .kGlass(cornerRadius: StudioRadius.panel, fallbackFill: T.surface)
     }
 
     private var addStrip: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             actionButton(icon: "doc.badge.plus", label: "Add files") { showImporter = true }
             actionButton(icon: "text.cursor", label: "Paste text") {
                 pasteText = ""; pasteName = ""; showPaste = true
@@ -118,33 +118,33 @@ struct KnowledgeBaseView: View {
 
     private func actionButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: { action(); HapticManager.impact(.light) }) {
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: icon)
                 Text(label).font(T.sans(15, .semibold))
             }
             .foregroundColor(T.onAccentFill)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 13)
+            .padding(.vertical, StudioSpacing.m)
             .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.roseHi))
         }
         .buttonStyle(.plain)
     }
 
     private var indexingRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             ProgressView().tint(T.accent)
             Text("Indexing…").font(T.mono(11)).foregroundColor(T.ink2)
             Spacer()
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, StudioSpacing.xs)
     }
 
     @ViewBuilder
     private var documentsList: some View {
         if kb.documents.isEmpty {
-            VStack(spacing: 8) {
+            VStack(spacing: StudioSpacing.s) {
                 Image(systemName: "books.vertical")
-                    .font(.system(size: 30, weight: .light)).foregroundColor(T.ink4)
+                    .font(.system(.title, weight: .light)).foregroundColor(T.ink4)
                 Text("No documents yet")
                     .font(T.sans(14, .semibold)).foregroundColor(T.ink2)
                 Text("Add files or paste text to chat with your own content.")
@@ -152,9 +152,9 @@ struct KnowledgeBaseView: View {
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 30)
+            .padding(.top, StudioSpacing.section)
         } else {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: StudioSpacing.s) {
                 HStack {
                     Text("DOCUMENTS").font(T.mono(10, .semibold)).foregroundColor(T.ink3).tracking(0.6)
                     Spacer()
@@ -166,13 +166,13 @@ struct KnowledgeBaseView: View {
     }
 
     private func documentRow(_ doc: KBDocument) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: StudioSpacing.m) {
             Image(systemName: "doc.text")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(T.accent2)
                 .frame(width: 36, height: 36)
                 .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.accent2Soft))
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(doc.name).font(T.sans(14, .semibold)).foregroundColor(T.ink).lineLimit(1)
                 Text("\(doc.chunkCount) chunks · \(Int64(doc.byteCount).formattedBytes)")
                     .font(T.mono(9)).foregroundColor(T.ink3)
@@ -190,7 +190,7 @@ struct KnowledgeBaseView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(12)
+        .padding(StudioSpacing.m)
         .kGlass(cornerRadius: StudioRadius.action, fallbackFill: T.surface)
     }
 
@@ -200,18 +200,18 @@ struct KnowledgeBaseView: View {
         NavigationStack {
             ZStack {
                 StudioPageBackground()
-                VStack(spacing: 12) {
+                VStack(spacing: StudioSpacing.m) {
                     TextField("Name (e.g. Project notes)", text: $pasteName)
-                        .font(T.sans(15)).padding(12)
+                        .font(T.sans(15)).padding(StudioSpacing.m)
                         .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.surface))
                     TextEditor(text: $pasteText)
                         .font(T.mono(12)).scrollContentBackground(.hidden)
-                        .padding(10)
+                        .padding(StudioSpacing.s)
                         .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.surface))
                         .frame(minHeight: 220)
                     Spacer()
                 }
-                .padding(16)
+                .padding(StudioSpacing.l)
             }
             .navigationTitle("Paste text")
             .navigationBarTitleDisplayMode(.inline)

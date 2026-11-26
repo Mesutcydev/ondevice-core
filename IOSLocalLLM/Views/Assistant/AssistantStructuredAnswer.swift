@@ -7,7 +7,7 @@ struct AssistantStructuredAnswer: View {
     var showsThinking = false
     var allowsHTMLPreview = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             ForEach(Array(StudioTextBlocks.parse(content).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .text(let text): AssistantProseView(content: text)
@@ -33,7 +33,7 @@ private struct AssistantProseView: View {
     var body: some View {
         let source = AssistantOutputSanitizer.preservingLineBreaksForMarkdown(content)
         let blocks = StudioMarkdownLayout.parse(source)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .heading(let level, let title):
@@ -77,9 +77,9 @@ private struct AssistantProseList: View {
     @Environment(\.koduTheme) private var T
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.s) {
                     Text(item.marker)
                         .font(T.conversationBody.weight(.medium))
                         .foregroundStyle(T.ink2)
@@ -105,7 +105,7 @@ private struct AssistantProseQuote: View {
             .foregroundStyle(T.ink2)
             .lineSpacing(5)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.leading, 14)
+            .padding(.leading, StudioSpacing.m)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .leading) {
                 Rectangle().fill(T.rule).frame(width: 2)
@@ -121,17 +121,17 @@ private struct AssistantProseTable: View {
     @Environment(\.koduTheme) private var T
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             if rows.isEmpty {
                 Text(headers.joined(separator: " · "))
                     .font(T.studio.sans(14))
                     .foregroundStyle(T.ink2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
+                    .padding(StudioSpacing.m)
                     .background(T.surface, in: RoundedRectangle(cornerRadius: StudioRadius.tile))
             }
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: StudioSpacing.s) {
                     if let first = row.first {
                         Text(headers.first ?? "Item")
                             .font(T.studio.sans(12, .medium))
@@ -142,7 +142,7 @@ private struct AssistantProseTable: View {
                     }
                     if row.count > 1 {
                         ForEach(1..<row.count, id: \.self) { column in
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.s) {
                                 Text(column < headers.count ? headers[column] : "Column \(column + 1)")
                                     .font(T.studio.sans(12, .medium))
                                     .foregroundStyle(T.ink3)
@@ -156,7 +156,7 @@ private struct AssistantProseTable: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
+                .padding(StudioSpacing.m)
                 .background(T.surface, in: RoundedRectangle(cornerRadius: StudioRadius.tile))
                 .overlay {
                     RoundedRectangle(cornerRadius: StudioRadius.tile)

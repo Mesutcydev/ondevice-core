@@ -53,7 +53,7 @@ struct StudioAddSheet: View {
                         StudioAnswerStyleView(temperature: $temperature, topP: $topP, topK: $topK,
                             repetitionPenalty: $repetitionPenalty, defaults: samplerDefaults)
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                             Text("Answer length & wording")
                             Text(StudioAnswerStyle.summary).font(.footnote).foregroundStyle(.secondary)
                         }
@@ -72,12 +72,12 @@ struct StudioAddSheet: View {
     private func action(_ title: String, symbol: String, detail: String, run: @escaping () -> Void) -> some View {
         Button(action: run) {
             Label {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text(title).foregroundStyle(ODPalette.text)
                     Text(detail).font(.footnote).foregroundStyle(.secondary)
                 }
             } icon: { Image(systemName: symbol).foregroundStyle(.secondary) }
-            .padding(.vertical, 4)
+            .padding(.vertical, StudioSpacing.xs)
         }
     }
 }
@@ -160,7 +160,7 @@ struct StudioAnswerStyleView: View {
                 DisclosureGroup("Advanced", isExpanded: $advancedExpanded) {
                     slider("Temperature", value: $temperature, fallback: defaults.temperature, range: 0...1.5, step: 0.05)
                     slider("Top-p", value: $topP, fallback: defaults.topP, range: 0.5...1, step: 0.01)
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.s) {
                         labelRow("Top-k", value: "\(topK ?? defaults.topK)")
                         Slider(value: Binding(get: { Double(topK ?? defaults.topK) }, set: { topK = Int($0.rounded()) }), in: 1...100, step: 1)
                             .accessibilityLabel("Top-k")
@@ -195,7 +195,7 @@ struct StudioAnswerStyleView: View {
     private func choiceRow(title: String, subtitle: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text(title).foregroundStyle(ODPalette.text)
                     Text(subtitle).font(.footnote).foregroundStyle(.secondary)
                 }
@@ -209,7 +209,7 @@ struct StudioAnswerStyleView: View {
     private func slider(_ title: String, value: Binding<Double?>,
                         fallback: Double, range: ClosedRange<Double>,
                         step: Double) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             labelRow(title, value: String(format: "%.2f", value.wrappedValue ?? fallback))
             Slider(value: Binding(get: { value.wrappedValue ?? fallback },
                                   set: { value.wrappedValue = $0 }),

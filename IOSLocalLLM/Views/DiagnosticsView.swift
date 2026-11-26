@@ -200,11 +200,11 @@ struct DiagnosticsView: View {
 
             ForEach(Edge0DeviceValidationRunner.Stage.allCases) { stage in
                 let result = edge0Validation.results[stage]
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.s) {
                     Image(systemName: edge0StatusIcon(result?.status))
                         .foregroundStyle(edge0StatusColor(result?.status))
                         .frame(width: 16)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         Text("\(stage.rawValue). \(stage.title)")
                             .font(.subheadline)
                         if let detail = edge0StatusDetail(result?.status) {
@@ -313,7 +313,7 @@ struct DiagnosticsView: View {
 
             if !edge0SpeedAB.results.isEmpty {
                 ForEach(edge0SpeedAB.results) { run in
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         HStack {
                             Text("\(run.label)")
                                 .font(.subheadline.weight(.medium))
@@ -416,7 +416,7 @@ struct DiagnosticsView: View {
 
     private func crashSection(_ c: CrashReporter.CrashInfo) -> some View {
         Section {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Label("Previous session ended in a \(c.kind)", systemImage: "exclamationmark.triangle.fill")
                     .font(.headline)
                     .foregroundStyle(.red)
@@ -444,7 +444,7 @@ struct DiagnosticsView: View {
     private var analysisSection: some View {
         Section {
             if analyzer.running {
-                HStack(spacing: 8) {
+                HStack(spacing: StudioSpacing.s) {
                     ProgressView()
                     Text(analyzer.output.isEmpty ? "Analyzing on-device…" : "Analyzing…")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -505,8 +505,8 @@ struct DiagnosticsView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
                 ForEach(entries) { e in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                        HStack(spacing: StudioSpacing.xs) {
                             Text(e.level.label)
                                 .font(T.mono(9, .bold))
                                 .foregroundStyle(color(for: e.level))
@@ -525,7 +525,7 @@ struct DiagnosticsView: View {
     private var metricSection: some View {
         Section {
             ForEach(metric.entries) { e in
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text(e.kind.uppercased())
                         .font(T.mono(9, .bold))
                         .foregroundStyle(e.kind == "crash" ? .red : .secondary)

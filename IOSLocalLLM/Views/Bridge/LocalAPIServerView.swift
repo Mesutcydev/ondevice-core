@@ -33,7 +33,7 @@ struct LocalAPIServerView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: StudioSpacing.m) {
                     operatorHeader
                     summary
                     modelCard
@@ -95,8 +95,8 @@ struct LocalAPIServerView: View {
     // The LAS overview's operator identity, network strip and live parser are
     // kept together at the top of this single retained workspace.
     private var operatorHeader: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: StudioSpacing.m) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text("Token AI")
                     .font(.title3.weight(.bold))
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -115,9 +115,9 @@ struct LocalAPIServerView: View {
                     .foregroundStyle(ODPalette.text)
                     .frame(width: 42, height: 42)
                     .background(ODPalette.input,
-                                in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                in: RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous)
                             .strokeBorder(ODPalette.line, lineWidth: 1)
                     }
             }
@@ -125,12 +125,12 @@ struct LocalAPIServerView: View {
             .accessibilityLabel("On-device debugger")
             .accessibilityIdentifier("api.debugger")
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, StudioSpacing.s)
     }
 
     private var networkBanner: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
+            HStack(spacing: StudioSpacing.s) {
                 Circle().fill(statusColor).frame(width: 10, height: 10)
                     .accessibilityHidden(true)
                 Text(networkStatus)
@@ -178,9 +178,9 @@ struct LocalAPIServerView: View {
             }
         }
         .background(ODPalette.input,
-                    in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous)
                 .strokeBorder(ODPalette.line, lineWidth: 1)
         }
     }
@@ -215,7 +215,7 @@ struct LocalAPIServerView: View {
     private func networkAction(_ title: String, symbol: String, enabled: Bool,
                                action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: symbol)
                     .font(.system(size: dynamicTypeSize.isAccessibilitySize ? 21 : 14, weight: .medium))
                     .foregroundStyle(ODPalette.accent)
@@ -274,11 +274,11 @@ struct LocalAPIServerView: View {
     // MARK: - Model and listener cards
 
     private var modelCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             operatorLabel("MODEL RUNTIME")
             modelRow
             if !assistant.activeDisplayName.isEmpty && !assistant.activeExecutionLocation.isCloud {
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .top, spacing: StudioSpacing.s) {
                     Text(assistant.activeSelectionID)
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
@@ -310,11 +310,11 @@ struct LocalAPIServerView: View {
     }
 
     private var summary: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: StudioSpacing.l) {
             operatorLabel("LOCAL API SERVER")
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: StudioSpacing.m) {
                 statusGlyph
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text(statusTitle)
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(ODPalette.text)
@@ -341,8 +341,8 @@ struct LocalAPIServerView: View {
                                  isVisible: store.selectedTab == .apiServer)
 
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { lifecycleButton; restartButton }
-                VStack(spacing: 10) { lifecycleButton; restartButton }
+                HStack(spacing: StudioSpacing.s) { lifecycleButton; restartButton }
+                VStack(spacing: StudioSpacing.s) { lifecycleButton; restartButton }
             }
 
             if case .running = manager.state, !modelReady {
@@ -387,15 +387,15 @@ struct LocalAPIServerView: View {
     /// Runtime detail belongs to the running listener. Other workspaces can
     /// share this model, so generation alone does not prove an API request.
     private var activityRow: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: StudioSpacing.m) {
             Image(systemName: "waveform")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(isAnswering ? Color.green : .secondary)
                 .symbolEffect(.variableColor.iterative, isActive: isAnswering && !reduceMotion)
                 .frame(width: 40)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.s) {
                     Text(activityTitle)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(ODPalette.text)
@@ -422,13 +422,13 @@ struct LocalAPIServerView: View {
     private var modelRow: some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: StudioSpacing.m) {
                     modelPickerButton
                     modelAction
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             } else {
-                HStack(spacing: 10) {
+                HStack(spacing: StudioSpacing.s) {
                     modelPickerButton
                     modelAction
                 }
@@ -440,27 +440,27 @@ struct LocalAPIServerView: View {
         Button {
             store.requestExclusiveOperation("Changing the API server model") { showModels = true }
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: StudioSpacing.s) {
                 Image(systemName: "cube")
                     .font(.system(size: 17, weight: .regular))
                     .foregroundStyle(.secondary)
                     .frame(width: 36, height: 36)
                     .background(ODPalette.input,
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                in: RoundedRectangle(cornerRadius: StudioRadius.small, style: .continuous))
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                    HStack(spacing: StudioSpacing.xs) {
                         Text(modelName)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(ODPalette.text)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(.caption2, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .accessibilityHidden(true)
                     }
-                    HStack(spacing: 6) {
+                    HStack(spacing: StudioSpacing.xs) {
                         if modelIsLoading {
                             ProgressView().controlSize(.mini).accessibilityHidden(true)
                         }
@@ -556,7 +556,7 @@ struct LocalAPIServerView: View {
     private func actionButton(_ title: String, symbol: String?, tone: APIActionButtonStyle.Tone, identifier: String,
                               showsProgress: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: StudioSpacing.s) {
                 if showsProgress {
                     ProgressView().controlSize(.small)
                         .tint(tone == .primary ? ODPalette.onSend : ODPalette.text)
@@ -577,13 +577,13 @@ struct LocalAPIServerView: View {
 
     /// Measured values from the bridge; a dash means unavailable, never a guess.
     private var health: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             sectionHeader("Device")
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 0) {
                     healthCells(divider: true)
                 }
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: StudioSpacing.m) {
                     healthCells(divider: false)
                 }
             }
@@ -602,7 +602,7 @@ struct LocalAPIServerView: View {
     }
 
     private func healthCell(_ title: String, _ value: String?, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             Label(title, systemImage: symbol)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -621,14 +621,14 @@ struct LocalAPIServerView: View {
         Rectangle()
             .fill(ODPalette.line)
             .frame(width: 1, height: 32)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, StudioSpacing.m)
             .accessibilityHidden(true)
     }
 
     // MARK: - Connection and setup
 
     private func connection(port: UInt16) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             sectionHeader("Connection") {
                 Button("Refresh", systemImage: "arrow.clockwise") { manager.refreshAddresses() }
                     .font(.caption.weight(.semibold))
@@ -636,7 +636,7 @@ struct LocalAPIServerView: View {
                     .accessibilityIdentifier("api.addresses.refresh")
             }
 
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: StudioSpacing.m) {
                 if !listenerIsRunning {
                     Label("Setup preview. Start the server before connecting a client.", systemImage: "info.circle")
                         .font(.footnote)
@@ -678,18 +678,18 @@ struct LocalAPIServerView: View {
                   subject: Text("Token AI local API")) {
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
-                    HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .top, spacing: StudioSpacing.m) {
                         Image(systemName: "square.and.arrow.up")
                             .font(.system(size: 21, weight: .medium))
                             .foregroundStyle(ODPalette.accent)
                             .frame(width: 24)
-                            .padding(.top, 8)
+                            .padding(.top, StudioSpacing.s)
                             .accessibilityHidden(true)
                         shareConnectionText
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else {
-                    HStack(spacing: 11) {
+                    HStack(spacing: StudioSpacing.m) {
                         Image(systemName: "square.and.arrow.up")
                             .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(ODPalette.accent)
@@ -714,7 +714,7 @@ struct LocalAPIServerView: View {
     }
 
     private var shareConnectionText: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             Text("Share connection")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(ODPalette.text)
@@ -725,8 +725,8 @@ struct LocalAPIServerView: View {
     }
 
     private func addressRow(_ value: String, label: String) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: StudioSpacing.m) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(label)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -745,9 +745,9 @@ struct LocalAPIServerView: View {
                     .foregroundStyle(ODPalette.accent)
                     .frame(width: 44, height: 44)
                     .background(ODPalette.input,
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                in: RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous)
                             .strokeBorder(ODPalette.line, lineWidth: 1)
                     }
             }
@@ -758,8 +758,8 @@ struct LocalAPIServerView: View {
     }
 
     private var keyRow: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text("API key")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -782,9 +782,9 @@ struct LocalAPIServerView: View {
                 }
             }
             .background(ODPalette.input,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        in: RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous)
                     .strokeBorder(ODPalette.line, lineWidth: 1)
             }
         }
@@ -838,9 +838,9 @@ struct LocalAPIServerView: View {
     /// unless revealed; Copy always carries the working key.
     private func quickStart(port: UInt16) -> some View {
         let host = manager.addresses.first ?? "localhost"
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: StudioSpacing.m) {
             sectionHeader("Quick start")
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: StudioSpacing.m) {
                 LocalAPIClientFormatPicker(selection: $format)
 
                 ScrollView(.horizontal) {
@@ -849,11 +849,11 @@ struct LocalAPIServerView: View {
                         .foregroundStyle(ODPalette.text)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: true, vertical: true)
-                        .padding(12)
+                        .padding(StudioSpacing.m)
                         .accessibilityIdentifier("api.client.example")
                         .privacySensitive()
                 }
-                .background(ODPalette.input, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(ODPalette.input, in: RoundedRectangle(cornerRadius: StudioRadius.small, style: .continuous))
 
                 Button {
                     copy(example(host: host, port: port, key: manager.apiKey), feedback: "Example copied")
@@ -890,11 +890,11 @@ struct LocalAPIServerView: View {
     // MARK: - Configuration
 
     private var configuration: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             sectionHeader("Configuration")
             VStack(spacing: 0) {
                 Button { showPortEditor = true } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: StudioSpacing.m) {
                         Text("Port")
                             .font(.body)
                             .foregroundStyle(ODPalette.text)
@@ -907,7 +907,7 @@ struct LocalAPIServerView: View {
                             .foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, StudioSpacing.l)
                     .frame(minHeight: 52)
                     .contentShape(Rectangle())
                 }
@@ -916,7 +916,7 @@ struct LocalAPIServerView: View {
                 .accessibilityHint("Edit the server port")
                 .accessibilityIdentifier("api.port.row")
                 .disabled(isStopping || liveActivity == .starting)
-                Divider().overlay(ODPalette.line).padding(.leading, 16)
+                Divider().overlay(ODPalette.line).padding(.leading, StudioSpacing.l)
                 settingToggle("Keep screen awake", detail: "While the server is running",
                               identifier: "api.keepAwake",
                               isOn: Binding(
@@ -925,7 +925,7 @@ struct LocalAPIServerView: View {
                                     settings.localAPIKeepScreenAwake = $0
                                     manager.refreshIdleTimerPolicy()
                                 }))
-                Divider().overlay(ODPalette.line).padding(.leading, 16)
+                Divider().overlay(ODPalette.line).padding(.leading, StudioSpacing.l)
                 settingToggle("Load model with server",
                               detail: "Load the selected model when it is already downloaded and the server starts in the foreground",
                               identifier: "api.autoLoad",
@@ -935,7 +935,7 @@ struct LocalAPIServerView: View {
                                     autoLoadModel = $0
                                     if $0 { Task { await manager.autoLoadModelIfEnabled() } }
                                 }))
-                Divider().overlay(ODPalette.line).padding(.leading, 16)
+                Divider().overlay(ODPalette.line).padding(.leading, StudioSpacing.l)
                 // Was hardcoded on and unreachable in the UI. The listener
                 // reads it at start, so a running server restarts to apply.
                 settingToggle("Nearby devices",
@@ -959,7 +959,7 @@ struct LocalAPIServerView: View {
     private func settingToggle(_ title: String, detail: String, identifier: String,
                                isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(title)
                 Text(detail)
                     .font(.footnote)
@@ -967,16 +967,16 @@ struct LocalAPIServerView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.vertical, StudioSpacing.s)
         .frame(minHeight: 52)
         .accessibilityIdentifier(identifier)
     }
 
     private var generation: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             sectionHeader("Generation")
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: StudioSpacing.m) {
                 Toggle("Tool calling", isOn: $toolCallingEnabled)
                     .accessibilityIdentifier("api.generation.tools")
                 Toggle("Parallel tool calls", isOn: $parallelToolCallsEnabled)
@@ -1002,7 +1002,7 @@ struct LocalAPIServerView: View {
     // MARK: - Notes
 
     private var notes: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
             Text("The server stops when the app enters the background and starts again when you return.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -1020,10 +1020,10 @@ struct LocalAPIServerView: View {
         NavigationLink {
             DiagnosticsView()
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: StudioSpacing.m) {
                 Image(systemName: "terminal")
                     .frame(width: 24)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text("Diagnostics")
                         .font(.headline)
                     Text("Review local runtime events and share a report")
@@ -1069,9 +1069,9 @@ struct LocalAPIServerView: View {
                 .foregroundStyle(ODPalette.accent)
                 .frame(width: 40, height: 40)
                 .background(ODPalette.input,
-                            in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            in: RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous)
                         .strokeBorder(ODPalette.line, lineWidth: 1)
                 }
                 .frame(minWidth: 44, minHeight: 44)
@@ -1257,8 +1257,8 @@ private struct LocalAPIActivityView: View {
         TimelineView(.animation(minimumInterval: 1.0 / 20.0,
                                 paused: !activity.isWorking || reduceMotion || !isVisible || scenePhase != .active)) { timeline in
             let phase = activity.isWorking && !reduceMotion ? timeline.date.timeIntervalSinceReferenceDate : 0
-            HStack(spacing: 12) {
-                HStack(alignment: .center, spacing: 3) {
+            HStack(spacing: StudioSpacing.m) {
+                HStack(alignment: .center, spacing: StudioSpacing.xs) {
                     ForEach(0..<5, id: \.self) { index in
                         let base = [10.0, 18, 26, 18, 10][index]
                         let pulse = phase == 0 ? 1 : 0.45 + 0.55 * (sin(phase * 12 - Double(index)) + 1) / 2
@@ -1268,7 +1268,7 @@ private struct LocalAPIActivityView: View {
                 }
                 .frame(width: 28, height: 28)
                 .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     Text("LIVE RUNTIME")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -1288,8 +1288,8 @@ private struct LocalAPIActivityView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(12)
-            .background(ODPalette.input, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(StudioSpacing.m)
+            .background(ODPalette.input, in: RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Live parser")
@@ -1348,8 +1348,8 @@ private struct LocalAPIEndpointsView: View {
             Button {
                 expanded.toggle()
             } label: {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: StudioSpacing.m) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         Text("Endpoints").font(.headline)
                         Text("\(LocalAPIClientSetup.routes.count) routes · includes classifiers")
                             .font(.caption)
@@ -1376,11 +1376,11 @@ private struct LocalAPIEndpointsView: View {
                             Text(route.group.title)
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                                .padding(.top, 12)
+                                .padding(.top, StudioSpacing.m)
                                 .accessibilityAddTraits(.isHeader)
                         }
-                        HStack(alignment: .center, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .center, spacing: StudioSpacing.s) {
+                            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                                 Text(route.method)
                                     .font(.caption2.weight(.bold).monospaced())
                                     .foregroundStyle(route.method == "POST" ? ODPalette.accent : .secondary)
@@ -1401,14 +1401,14 @@ private struct LocalAPIEndpointsView: View {
                             .accessibilityLabel("Copy \(route.method) \(route.path) URL")
                             .accessibilityIdentifier("api.endpoint.copy")
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, StudioSpacing.xs)
                     }
                     Label("Every route needs the API key as an Authorization bearer or x-api-key header.",
                           systemImage: "key.horizontal")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 12)
+                        .padding(.top, StudioSpacing.m)
                 }
             }
         }
@@ -1526,7 +1526,7 @@ private struct LocalAPIPortSheet: View {
                 } header: {
                     Text("Server port")
                 } footer: {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.s) {
                         if !text.isEmpty && !isValid {
                             Text("Enter a port from 1024 through 65535.")
                                 .foregroundStyle(.red)

@@ -48,7 +48,7 @@ struct SystemStatusView: View {
             VStack(spacing: 0) {
                 // Memory pressure bar
                 memoryBar
-                    .padding(14)
+                    .padding(StudioSpacing.m)
                 Rectangle().fill(T.rule).frame(height: 1)
                 spec(rows: [
                     ("total ram",     status.snapshot.totalRAM.formattedBytes),
@@ -65,7 +65,7 @@ struct SystemStatusView: View {
         let used = Double(status.snapshot.usedByApp)
         let total = Double(max(status.snapshot.totalRAM, 1))
         let pct = min(1.0, used / total)
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             HStack {
                 KCaption(text: "app footprint")
                 Spacer()
@@ -145,7 +145,7 @@ struct SystemStatusView: View {
 
     @ViewBuilder
     private func statusRow(label: String, ready: Bool, extra: String?) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             Text(ready ? "●" : "○")
                 .font(T.mono(11))
                 .foregroundColor(ready ? T.good : T.ink3)
@@ -157,8 +157,8 @@ struct SystemStatusView: View {
             KMono(text: ready ? "ready" : "idle",
                    size: 10, color: ready ? T.good : T.ink3)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.horizontal, StudioSpacing.m)
+        .padding(.vertical, StudioSpacing.m)
     }
 
     // MARK: - Usage history
@@ -171,14 +171,14 @@ struct SystemStatusView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(entries.enumerated()), id: \.offset) { i, entry in
                         if i > 0 { Rectangle().fill(T.rule).frame(height: 1) }
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                             HStack {
                                 KMono(text: entry.id, size: 12, weight: .semibold, color: T.ink)
                                 Spacer()
                                 KMono(text: entry.stat.lastUsedAt.relativeShort,
                                        size: 10, color: T.ink3)
                             }
-                            HStack(spacing: 12) {
+                            HStack(spacing: StudioSpacing.m) {
                                 statChip("runs", "\(entry.stat.runCount)")
                                 statChip("avg",
                                          String(format: "%.1f t/s", entry.stat.avgTPS))
@@ -190,8 +190,8 @@ struct SystemStatusView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, StudioSpacing.m)
+                        .padding(.vertical, StudioSpacing.s)
                     }
                 }
             }
@@ -204,17 +204,17 @@ struct SystemStatusView: View {
                 Text("clear usage history")
                     .font(T.mono(11))
                     .foregroundColor(T.bad)
-                    .padding(.vertical, 14)
+                    .padding(.vertical, StudioSpacing.m)
                     .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.horizontal, StudioSpacing.l)
+            .padding(.top, StudioSpacing.s)
         }
     }
 
     @ViewBuilder
     private func statChip(_ label: String, _ value: String) -> some View {
-        HStack(spacing: 3) {
+        HStack(spacing: StudioSpacing.xs) {
             KCaption(text: label)
             KMono(text: value, size: 10, weight: .semibold, color: T.ink)
         }
@@ -235,8 +235,8 @@ struct SystemStatusView: View {
                         .truncationMode(.middle)
                     Spacer()
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, StudioSpacing.m)
+                .padding(.vertical, StudioSpacing.s)
             }
         }
     }

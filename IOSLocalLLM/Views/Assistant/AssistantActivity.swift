@@ -62,6 +62,18 @@ enum AssistantActivity {
         return .success
     }
 
+    /// True once the user declined or cancelled a tool since their last
+    /// message. The rest of that turn answers without tools: offered them
+    /// again, small models asked for another one (a declined image, then a
+    /// web search) instead of answering.
+    static func userDeclinedToolThisTurn(_ messages: [ChatMessage]) -> Bool {
+        for message in messages.reversed() where message.role == .user {
+            guard let result = parseToolResult(message.content) else { return false }
+            if toolStatus(result: result.result) == .cancelled { return true }
+        }
+        return false
+    }
+
     static func toolPillTitle(name: String, result: String) -> String {
         switch toolStatus(result: result) {
         case .failure: return "\(name) failed"
@@ -202,6 +214,66 @@ enum AssistantActivity {
     /// land, but it must not start another generate.
     static func shouldFollowUpAfterTool(aborted: Bool) -> Bool {
         !aborted
+    }
+
+    /// A started image evicts the chat model, so a follow-up reply would die
+    /// mid-stream and leave an unanswered tool call the model repeats on the
+    /// next turn. The chat closes that turn itself once the image lands.
+    static func shouldFollowUpAfterTool(aborted: Bool, name: String, result: String) -> Bool {
+        shouldFollowUpAfterTool(aborted: aborted)
+            && !(name == "generate_image" && result.hasPrefix("Started generating"))
+    }
+
+    /// A finished image turn reaches the model as its caption alone. With the
+    /// generate_image call and result left in, LFM3 1.7B answered the next
+    /// request ("write a animation html") with another image in 10/10 runs;
+    /// without them, 1/10, the same as a fresh chat. The latest result stays
+    /// so a follow-up can still read it.
+    static func collapsingFinishedImageTurns(_ dialog: [ChatMessage]) -> [ChatMessage] {
+        var dropped = Set<UUID>()
+        for (index, message) in dialog.enumerated().dropLast()
+        where message.role == .user && parseToolResult(message.content)?.name == "generate_image" {
+            dropped.insert(message.id)
+            if let call = dialog[..<index].last(where: { $0.role == .assistant }),
+               ToolRunner.extractCall(from: call.content)?.name == "generate_image" {
+                dropped.insert(call.id)
+            }
+        }
+        return dialog.filter { !dropped.contains($0.id) }
+    }
+
+    /// The model may start an image only when the user's own message asks for
+    /// one. On the iPhone, LFM3 1.7B still called generate_image for "Need a
+    /// animated background html code" after an image turn. An image word, or a
+    /// generate/create verb with no code in sight, in the app's languages.
+    /// ponytail: keyword heuristic; a miss only means the model answers in text.
+    static func asksForImage(_ request: String) -> Bool {
+        func fold(_ text: String) -> String {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        }
+        let text = fold(request)
+        let words = text.components(separatedBy: CharacterSet.letters.inverted)
+        func matches(wordStarts: [String], anywhere: [String]) -> Bool {
+            let starts = wordStarts.map(fold), inside = anywhere.map(fold)
+            return words.contains { word in starts.contains { word.hasPrefix($0) } }
+                || inside.contains { text.contains($0) }
+        }
+        let imageWord = matches(
+            wordStarts: ["imag", "pict", "photo", "foto", "draw", "paint", "sketch", "illustr", "ilustr",
+                         "wallpaper", "logo", "bild", "zeichn", "gemälde", "dibuj", "desen", "pint",
+                         "poză", "poze", "resim", "resm", "görsel", "çiz", "изображ", "картин", "рисун",
+                         "нарису", "фото", "иллюстр", "εικόν", "φωτογραφ", "ζωγραφ", "σχεδι"],
+            anywhere: ["画像", "絵", "写真", "イラスト", "描", "तस्वीर", "चित्र", "फोटो", "इमेज", "छवि", "صور", "رسم"])
+        if imageWord { return true }
+        let generateVerb = matches(
+            wordStarts: ["gener", "create", "erstell", "erzeug", "crea", "crie", "cria", "üret", "oluştur",
+                         "сгенер", "генер", "созда", "δημιουργ"],
+            anywhere: ["生成", "作成", "जनरेट", "أنشئ"])
+        let code = matches(
+            wordStarts: ["html", "css", "cod", "script", "json", "sql", "svg", "program", "web", "kod",
+                         "код", "κώδικ"],
+            anywhere: ["コード", "कोड", "كود"])
+        return generateVerb && !code
     }
 
     static func canResumeTruncatedReply(

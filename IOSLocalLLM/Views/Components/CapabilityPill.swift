@@ -25,7 +25,7 @@ struct KCapabilityPill: View {
         // Studio: capabilities read as quiet mono tags on a whisper fill —
         // the semantic hue survives as a small leading dot only, so a card
         // never becomes a rainbow of bordered capsules.
-        HStack(spacing: 5) {
+        HStack(spacing: StudioSpacing.xs) {
             RoundedRectangle(cornerRadius: StudioRadius.glyph, style: .continuous)
                 .fill(capability.tint)
                 .frame(width: 4, height: 4)
@@ -134,7 +134,7 @@ struct KVendorThumb: View {
                     .foregroundColor(T.studio.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, StudioSpacing.xs)
             }
         }
         .frame(width: size.px, height: size.px)
@@ -162,10 +162,10 @@ struct KVendorThumb: View {
 #if DEBUG
 private struct CapabilityPillPreview: View {
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: StudioSpacing.l) {
             KCapabilityPillRow(capabilities: [.recommended, .best, .newRelease,
                                               .vision, .thinking, .gated])
-            HStack(spacing: 8) {
+            HStack(spacing: StudioSpacing.s) {
                 KVendorThumb(vendor: .apple, size: .row)
                 KVendorThumb(vendor: .google, size: .row)
                 KVendorThumb(vendor: .mistral, size: .row)
@@ -176,7 +176,7 @@ private struct CapabilityPillPreview: View {
                 KVendorThumb(vendor: .mlxCommunity, size: .row)
                 KVendorThumb(vendor: .liquid, size: .row)
             }
-            HStack(spacing: 12) {
+            HStack(spacing: StudioSpacing.m) {
                 KVendorThumb(vendor: .qwen, size: .card)
                 KVendorThumb(vendor: .google, size: .hero)
             }

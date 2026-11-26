@@ -18,14 +18,14 @@ struct WebPermissionSheet: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: StudioSpacing.l) {
                 header
                 payloadCard
                 providerCard
                 privacyCard
                 buttons
             }
-            .padding(20)
+            .padding(StudioSpacing.l)
         }
         .background(StudioPageBackground())
         .presentationDetents([.medium, .large])
@@ -34,20 +34,20 @@ struct WebPermissionSheet: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KCaption(text: "WEB TOOL")
             KPageTitle(title: "Use web sources?", size: 26)
             Text(reason)
                 .font(T.sans(13))
                 .foregroundColor(T.ink2)
-                .padding(.top, 4)
+                .padding(.top, StudioSpacing.xs)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     @ViewBuilder
     private var payloadCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KMono(text: "what will be sent", size: 9, color: T.ink3)
             switch payload {
             case .query(let q):
@@ -56,7 +56,7 @@ struct WebPermissionSheet: View {
                     .foregroundColor(T.ink)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+                    .padding(StudioSpacing.s)
                     .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.surface))
                     .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(T.rule, lineWidth: 1))
             case .url(let u):
@@ -66,7 +66,7 @@ struct WebPermissionSheet: View {
                     .textSelection(.enabled)
                     .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+                    .padding(StudioSpacing.s)
                     .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.surface))
                     .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(T.rule, lineWidth: 1))
             }
@@ -80,7 +80,7 @@ struct WebPermissionSheet: View {
             case .query: return webTool.settings.provider.displayName
             }
         }()
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KMono(text: "sent to", size: 9, color: T.ink3)
             Text(providerName)
                 .font(T.mono(12, .semibold))
@@ -89,7 +89,7 @@ struct WebPermissionSheet: View {
     }
 
     private var privacyCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KMono(text: "what is NOT sent", size: 9, color: T.ink3)
             Text("Your chat history, attachments, OCR, and screenshots are not sent. Inference still runs on this device.")
                 .font(T.sans(12))
@@ -99,7 +99,7 @@ struct WebPermissionSheet: View {
     }
 
     private var buttons: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: StudioSpacing.s) {
             Button {
                 HapticManager.impact(.medium)
                 onAllowOnce()
@@ -108,7 +108,7 @@ struct WebPermissionSheet: View {
                 Text("Allow Once")
                     .font(T.mono(13, .semibold))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, StudioSpacing.m)
                     .foregroundColor(T.bg)
                     .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.ink))
             }
@@ -123,7 +123,7 @@ struct WebPermissionSheet: View {
                 Text("Always Allow")
                     .font(T.mono(13, .semibold))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, StudioSpacing.m)
                     .foregroundColor(T.ink)
                     .kGlass(cornerRadius: StudioRadius.tile, fallbackFill: T.surface)
             }
@@ -138,7 +138,7 @@ struct WebPermissionSheet: View {
                 Text("Not Now")
                     .font(T.mono(13))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, StudioSpacing.m)
                     .foregroundColor(T.ink3)
             }
             .buttonStyle(.plain)

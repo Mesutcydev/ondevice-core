@@ -21,15 +21,15 @@ public struct ODReasoningBlock: View {
             Button {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { expanded.toggle() }
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: ODLayout.elementGap) {
                     if isOpen {
                         if let startedAt {
                             ODTimedActivityLabel(title: "Reasoning…", startedAt: startedAt)
                         } else {
-                            HStack(spacing: 10) {
+                            HStack(spacing: ODLayout.elementGap) {
                                 ODActivityDots()
                                 Text("Reasoning…", bundle: .module)
-                                    .font(.footnote).foregroundStyle(ODPalette.secondary)
+                                    .font(.caption).foregroundStyle(ODPalette.secondary)
                             }
                         }
                     } else {
@@ -41,7 +41,7 @@ public struct ODReasoningBlock: View {
                         .foregroundStyle(ODPalette.secondary)
                     }
                     if isOpen && !expanded {
-                        ODStreamingText(content: "", font: .footnote, color: ODPalette.secondary)
+                        ODStreamingText(content: "", font: .caption, color: ODPalette.secondary)
                             .fixedSize()
                     }
                     Rectangle().fill(ODPalette.line).frame(height: 1).accessibilityHidden(true)
@@ -49,7 +49,7 @@ public struct ODReasoningBlock: View {
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(ODPalette.secondary)
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, ODLayout.unit)
                 .frame(minHeight: ODLayout.minimumHit)
                 .contentShape(Rectangle())
             }
@@ -58,13 +58,13 @@ public struct ODReasoningBlock: View {
             .accessibilityIdentifier("chat.reasoning")
 
             if expanded && isOpen {
-                ODStreamingText(content: content, font: .system(size: 14),
+                ODStreamingText(content: content, font: .subheadline,
                                 color: ODPalette.secondary, lineSpacing: 5)
-                    .padding(.top, content.isEmpty ? 4 : 6)
-                    .padding(.bottom, 8)
+                    .padding(.top, ODLayout.unit)
+                    .padding(.bottom, ODLayout.elementGap)
             } else if expanded {
                 Rectangle().fill(ODPalette.line).frame(height: 1)
-                    .padding(.vertical, 6).accessibilityHidden(true)
+                    .padding(.vertical, ODLayout.unit).accessibilityHidden(true)
                 reasoningText.textSelection(.enabled)
             }
         }
@@ -72,11 +72,11 @@ public struct ODReasoningBlock: View {
 
     private var reasoningText: some View {
         Text(content)
-            .font(.system(size: 14))
+            .font(.subheadline)
             .foregroundStyle(ODPalette.secondary)
             .lineSpacing(5)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.bottom, 8)
+            .padding(.bottom, ODLayout.elementGap)
             .transition(.opacity.combined(with: .move(edge: .top)))
     }
 }

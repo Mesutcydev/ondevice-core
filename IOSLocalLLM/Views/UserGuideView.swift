@@ -33,13 +33,13 @@ struct UserGuideView: View {
 
 private struct UserGuideIntroduction: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             Label("Make yourself at home", systemImage: "book.closed").font(.headline)
             Text("Start your first chat, explore each workspace, and learn where your content goes.")
             Text("Local models process content on your device. Downloads and the optional network features you choose can connect to other services.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, StudioSpacing.s)
     }
 }
 
@@ -50,11 +50,11 @@ private struct UserGuideChapterRow: View {
 
     var body: some View {
         Label {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(title).foregroundStyle(.primary)
                 Text(summary).font(.subheadline).foregroundStyle(.secondary)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, StudioSpacing.xs)
         } icon: { Image(systemName: symbol).foregroundStyle(.secondary) }
     }
 }
@@ -66,13 +66,13 @@ struct UserGuideChapterView: View {
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xxl) {
                     UserGuideStepInstructions(step: chapter.steps[stepIndex], number: stepIndex + 1, total: chapter.steps.count)
                         .id("guide.step.top")
                     UserGuideStepVisual(visual: chapter.steps[stepIndex].visual, number: stepIndex + 1)
                     UserGuideStepNote(note: chapter.steps[stepIndex].note)
                 }
-                .padding(20)
+                .padding(StudioSpacing.l)
                 .frame(maxWidth: 680, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
@@ -105,7 +105,7 @@ private struct UserGuideStepInstructions: View {
     let total: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             Text("Step \(number) of \(total)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 .accessibilityIdentifier("guide.step.position")
             Text(step.title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
@@ -133,7 +133,7 @@ private struct UserGuideStepNavigation: View {
     let total: Int
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: StudioSpacing.l) {
             Button { stepIndex -= 1 } label: {
                 UserGuideNavigationLabel(title: "Previous", symbol: "chevron.left",
                                          compact: typeSize.isAccessibilitySize)
@@ -156,7 +156,7 @@ private struct UserGuideStepNavigation: View {
             }
         }
         .controlSize(.large)
-        .padding(.horizontal, 20).padding(.vertical, 12)
+        .padding(.horizontal, StudioSpacing.l).padding(.vertical, StudioSpacing.m)
         .background(ODPalette.surface)
     }
 }
@@ -186,7 +186,7 @@ private struct UserGuideStepVisual: View {
     let visual: UserGuideVisual
     let number: Int
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             switch visual {
             case let .screenshot(asset, focus, label):
                 UserGuideScreenReference(asset: asset, focus: focus, label: label, number: number)
@@ -205,11 +205,11 @@ private struct UserGuideScreenReference: View {
     let label: LocalizedStringResource
     let number: Int
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StudioSpacing.m) {
             Label { Text(label) } icon: { Image(systemName: "viewfinder") }.font(.subheadline)
             Image(asset).resizable().scaledToFit()
                 .overlay { UserGuideScreenHighlight(focus: focus, number: number) }
-                .clipShape(RoundedRectangle(cornerRadius: 20))
+                .clipShape(RoundedRectangle(cornerRadius: StudioRadius.panel))
                 .frame(maxWidth: 300).frame(maxWidth: .infinity)
                 // The reference image itself is English/LTR in every locale.
                 .environment(\.layoutDirection, .leftToRight)
@@ -225,13 +225,13 @@ private struct UserGuideScreenHighlight: View {
     let number: Int
     var body: some View {
         GeometryReader { geometry in
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: StudioRadius.tile)
                 .strokeBorder(Color.accentColor, lineWidth: 3)
                 .frame(width: geometry.size.width * CGFloat(focus.width),
                        height: geometry.size.height * CGFloat(focus.height))
                 .overlay(alignment: .topLeading) {
                     Text(number, format: .number).font(.caption.weight(.semibold)).foregroundStyle(.white)
-                        .padding(6).background(Color.accentColor, in: Circle()).offset(x: -8, y: -10)
+                        .padding(StudioSpacing.xs).background(Color.accentColor, in: Circle()).offset(x: -8, y: -10)
                 }
                 .position(x: geometry.size.width * CGFloat(focus.x + focus.width / 2),
                           y: geometry.size.height * CGFloat(focus.y + focus.height / 2))
@@ -244,9 +244,9 @@ private struct UserGuideFlow: View {
     let nodes: [UserGuideFlowNode]
     let code: String?
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: StudioSpacing.l) {
             ForEach(nodes.enumerated(), id: \.element.id) { index, node in
-                VStack(spacing: 16) {
+                VStack(spacing: StudioSpacing.l) {
                     if index > 0 {
                         Image(systemName: "arrow.down").foregroundStyle(.secondary).accessibilityHidden(true)
                     }
@@ -256,14 +256,14 @@ private struct UserGuideFlow: View {
             }
             if let code { Text(code).font(.footnote.monospaced()).textSelection(.enabled) }
         }
-        .padding(.vertical, 16).frame(maxWidth: .infinity)
+        .padding(.vertical, StudioSpacing.l).frame(maxWidth: .infinity)
         .accessibilityIdentifier("guide.diagram")
     }
 }
 
 private struct UserGuideModelStates: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: StudioSpacing.l) {
             UserGuideStateRow(title: "Available", detail: "Catalog entry; files not downloaded", symbol: "cloud")
             UserGuideStateRow(title: "Downloading", detail: "Files transfer to your device", symbol: "arrow.down.circle")
             UserGuideStateRow(title: "Preparing", detail: "Local conversion when the format needs it", symbol: "gearshape.2")
@@ -280,7 +280,7 @@ private struct UserGuideStateRow: View {
     let symbol: String
     var body: some View {
         Label {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(title).font(.headline)
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
             }

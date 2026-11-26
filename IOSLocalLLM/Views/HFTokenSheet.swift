@@ -59,7 +59,7 @@ struct HFTokenSheet: View {
                     if let result = testResult { resultBanner(for: result) }
                     helpCard
                 }
-                .padding(.bottom, 32)
+                .padding(.bottom, StudioSpacing.section)
             }
             .background(StudioPageBackground())
             .navigationBarTitleDisplayMode(.inline)
@@ -84,41 +84,41 @@ struct HFTokenSheet: View {
     // MARK: - Header
 
     private var headerBlock: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KCaption(text: "API · HUGGING FACE")
             KPageTitle(title: "Access token")
             Text("Paste a personal access token to download gated models like Gemma source weights, Llama 3, and Ministral. Generate one at huggingface.co/settings/tokens (read access is enough).")
                 .font(T.sans(13))
                 .foregroundColor(T.ink2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
+                .padding(.top, StudioSpacing.xs)
 
             if let masked = store.maskedPreview {
-                HStack(spacing: 6) {
+                HStack(spacing: StudioSpacing.xs) {
                     Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 11))
+                        .font(.system(.caption2))
                         .foregroundColor(T.good)
                     Text("Token saved · \(masked)")
                         .font(T.mono(10, .semibold))
                         .foregroundColor(T.good)
                 }
-                .padding(.top, 6)
+                .padding(.top, StudioSpacing.xs)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 18)
-        .padding(.top, 12)
-        .padding(.bottom, 18)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.m)
+        .padding(.bottom, StudioSpacing.l)
     }
 
     // MARK: - Input card
 
     private var inputCard: some View {
         KSection(title: "token") {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: StudioSpacing.s) {
+                HStack(spacing: StudioSpacing.s) {
                     Image(systemName: "key.fill")
-                        .font(.system(size: 12))
+                        .font(.system(.caption))
                         .foregroundColor(T.ink3)
                     Group {
                         if revealed {
@@ -137,16 +137,16 @@ struct HFTokenSheet: View {
                         HapticManager.impact(.light)
                     } label: {
                         Image(systemName: revealed ? "eye.slash" : "eye")
-                            .font(.system(size: 13))
+                            .font(.system(.footnote))
                             .foregroundColor(T.ink3)
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(10)
+                .padding(StudioSpacing.s)
                 .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.surface2))
                 .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(T.rule, lineWidth: 0.5))
 
-                HStack(spacing: 8) {
+                HStack(spacing: StudioSpacing.s) {
                     Button {
                         if let s = UIPasteboard.general.string {
                             input = s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -154,16 +154,16 @@ struct HFTokenSheet: View {
                             HapticManager.impact(.light)
                         }
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: StudioSpacing.xs) {
                             Image(systemName: "doc.on.clipboard")
-                                .font(.system(size: 10))
+                                .font(.system(.caption2))
                             Text("Paste")
                                 .font(T.mono(10, .semibold))
                                 .tracking(0.4)
                         }
                         .foregroundColor(T.ink2)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, StudioSpacing.s)
+                        .padding(.vertical, StudioSpacing.xs)
                         .kGlassCapsule(fallbackFill: T.surface)
                     }
                     .buttonStyle(.plain)
@@ -171,7 +171,7 @@ struct HFTokenSheet: View {
                     Button {
                         Task { await runTest() }
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: StudioSpacing.xs) {
                             if testing {
                                 ProgressView().scaleEffect(0.6)
                                     .frame(width: 10, height: 10)
@@ -184,8 +184,8 @@ struct HFTokenSheet: View {
                                 .tracking(0.4)
                         }
                         .foregroundColor(T.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, StudioSpacing.s)
+                        .padding(.vertical, StudioSpacing.xs)
                         .frame(minHeight: 44)
                         .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.accentSoft))
                         .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(T.accent.opacity(0.4), lineWidth: 0.5))
@@ -207,8 +207,8 @@ struct HFTokenSheet: View {
                                 .font(T.mono(10, .semibold))
                                 .tracking(0.4)
                                 .foregroundColor(T.bad)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, StudioSpacing.s)
+                                .padding(.vertical, StudioSpacing.xs)
                                 .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.bad.opacity(0.10)))
                                 .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(T.bad.opacity(0.30), lineWidth: 0.5))
                         }
@@ -216,8 +216,8 @@ struct HFTokenSheet: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, StudioSpacing.m)
+            .padding(.vertical, StudioSpacing.m)
         }
     }
 
@@ -238,10 +238,10 @@ struct HFTokenSheet: View {
                         detail)
             }
         }()
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+            HStack(spacing: StudioSpacing.xs) {
                 Image(systemName: icon)
-                    .font(.system(size: 12))
+                    .font(.system(.caption))
                     .foregroundColor(tint)
                 Text(title.uppercased())
                     .font(T.mono(10, .semibold))
@@ -253,18 +253,18 @@ struct HFTokenSheet: View {
                 .foregroundColor(T.ink2)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(12)
+        .padding(StudioSpacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(tint.opacity(0.08)))
         .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(tint.opacity(0.35), lineWidth: 0.5))
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.s)
     }
 
     // MARK: - Help
 
     private var helpCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KCaption(text: "WHY DO I NEED THIS?")
             Text("Hugging Face requires a token for repositories where the publisher gates access — typically because the model has a license that requires you to accept terms. Examples: official google/gemma-* mirrors, meta-llama/* models, mistralai/Ministral-*.")
                 .font(T.sans(11))
@@ -274,10 +274,10 @@ struct HFTokenSheet: View {
                 .font(T.sans(11))
                 .foregroundColor(T.ink3)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
+                .padding(.top, StudioSpacing.xs)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 18)
+        .padding(.horizontal, StudioSpacing.l)
+        .padding(.top, StudioSpacing.l)
     }
 
     // MARK: - Actions

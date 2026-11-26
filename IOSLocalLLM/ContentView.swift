@@ -39,6 +39,11 @@ struct ContentView: View {
     @State private var showCoreAIPacks = false
     @State private var showModelImport = false
     @State private var showModelDownloads = false
+    @State private var showHFTokenSheet = false
+    /// The gated download that asked for a token; retried when the sheet closes.
+    @State private var tokenRetryModelID: String?
+    /// The saved token's preview when the sheet opened, so a retry only follows a new token.
+    @State private var tokenRetryBaseline: String?
     @State private var modelImportError: String?
     @State private var modelSettingsTarget: AssistantModelSettingsTarget?
     @State private var exportingModel: DownloadableModel?
@@ -123,8 +128,8 @@ struct ContentView: View {
                 if selectedTab != mapped { selectedTab = mapped }
             },
             onCameraModeSelection: { mode in
-                guard let lens = LensMode(rawValue: mode.rawValue) else { return }
-                settings.lensPromptPresetID = lens.preset.rawValue
+                // Clip and Live have no prompt preset but still reset the result.
+                syncLensPreset(to: mode)
                 settings.lensCustomPrompt = odBridge.store.lensQuestion
                 analysis.cancelCurrentAnalysis()
                 analysis.dismissActiveResult()
@@ -158,7 +163,18 @@ struct ContentView: View {
             odBridge.noteCameraState(error)
         }
         .onChange(of: analysis.activeResult?.extractedCode) { _, text in
-            odBridge.store.lensResultText = text
+            // Live keeps every comment, newest first; the panel shows the newest
+            // (the previous one until the next starts streaming), the sheet all.
+            odBridge.store.lensResultText = analysis.activeResult?.detection.label == AnalysisService.liveLabel
+                ? text?.components(separatedBy: "\n\n").first { !$0.isEmpty } : text
+        }
+        // "Speak in Lens": read each finished result aloud. Live speaks its
+        // comments one at a time instead.
+        .onChange(of: analysis.activeResult?.isStreaming) { was, streaming in
+            guard was == true, streaming == false, settings.voiceSpeakInLens, selectedTab == .camera,
+                  let result = analysis.activeResult, result.detection.label != AnalysisService.liveLabel else { return }
+            LensVoiceNarrator.shared.activate()
+            LensVoiceNarrator.shared.narrate(result.extractedCode)
         }
         // CameraRootView used to own this. The capture pipeline still has to be
         // configured before a capture can succeed, and it must start only when
@@ -265,6 +281,16 @@ struct ContentView: View {
             SpotlightIndexer.reindexAll(ConversationStore.shared.conversations)
         }
         // colorScheme is set by IOSLocalLLMApp root via AppSettings.appearance
+        // The prompt sheet can pick a preset of another mode; show that mode.
+        // ODBridge seeds the starting mode before views subscribe; a mount-time
+        // change here would reach onCameraModeSelection and clear the saved prompt.
+        .onChange(of: settings.lensPromptPresetID) { _, id in
+            let lens = LensMode.from(preset: LensPromptPreset.from(rawValue: id))
+            guard !odBridge.store.cameraMode.needsOmni,
+                  let mode = ODLensMode(rawValue: lens.rawValue),
+                  odBridge.store.cameraMode != mode else { return }
+            odBridge.store.cameraMode = mode
+        }
         // Switch tabs when the camera bridge requests it. Use a no-animation
         // transaction so the previous tab's subtree is torn down before the
         // new one mounts — a spring animation here used to keep both subtrees
@@ -304,7 +330,17 @@ struct ContentView: View {
         // nothing new was written for them, they simply had no entry point from
         // the redesigned shell.
         .sheet(isPresented: $showDiscovery) {
-            HFSearchView()
+            HFSearchView(initialQuery: odBridge.store.discoveryQuery)
+        }
+        .sheet(isPresented: $showHFTokenSheet, onDismiss: {
+            guard let id = tokenRetryModelID else { return }
+            tokenRetryModelID = nil
+            // Closing the sheet without saving a new token would only repeat the failure.
+            guard HFTokenStore.shared.hasToken,
+                  HFTokenStore.shared.maskedPreview != tokenRetryBaseline else { return }
+            Self.downloadableModel(matching: id)?.start()
+        }) {
+            HFTokenSheet()
         }
         .sheet(isPresented: $showStorageCleanup) {
             ModelStorageCleanupView()
@@ -377,7 +413,14 @@ struct ContentView: View {
             Task {
                 defer { if lensPhotoOperationID == operation { lensPhotoItem = nil } }
                 guard let data = try? await item.loadTransferable(type: Data.self),
-                      let image = UIImage(data: data) else { return }
+                      let image = UIImage(data: data) else {
+                    await MainActor.run {
+                        guard lensPhotoOperationID == operation else { return }
+                        ToastCenter.shared.error("Couldn't open the photo",
+                                                 detail: "Try another photo, or download it to this iPhone in Photos first.")
+                    }
+                    return
+                }
                 await MainActor.run {
                     guard lensPhotoOperationID == operation else { return }
                     // Same entry the Lens gallery button always used, so the
@@ -415,6 +458,9 @@ struct ContentView: View {
     // MARK: - Workbench bridge
 
     private func importModel(from urls: [URL]) async {
+        // A multi-GB copy can run for minutes; the Models page shows it as busy.
+        odBridge.store.modelImportInProgress = true
+        defer { odBridge.store.modelImportInProgress = false }
         do {
             // The service posts the success toast with the model's name.
             _ = try await LocalModelImportService.shared.importModel(from: urls)
@@ -461,6 +507,7 @@ struct ContentView: View {
         showLensPhotoPicker || showVisualModelPicker || showLensPresets || showLensHistory
             || showSettings || showHistory || showAssistantPicker || showVoiceEnginePicker
             || showDiscovery || showStorageCleanup || showCoreAIPacks || showModelImport || showModelDownloads
+            || showHFTokenSheet
             || modelSettingsTarget != nil || exportingModel != nil
     }
 
@@ -472,7 +519,23 @@ struct ContentView: View {
         if visible {
             camera.configure()
             camera.start()
-        } else { camera.stop() }
+        } else {
+            camera.stop()
+            #if LFM3_OMNI
+            // Live reads the preview; a stopped camera would only repeat its last frame.
+            analysis.stopLiveCommentary()
+            #endif
+        }
+    }
+
+    /// Writes the mode's default prompt only when the stored preset belongs to
+    /// another mode, so a finer preset picked in the prompt sheet survives.
+    private func syncLensPreset(to mode: ODLensMode) {
+        guard let lens = LensMode(rawValue: mode.rawValue) else { return }
+        let current = LensPromptPreset.from(rawValue: settings.lensPromptPresetID)
+        if LensMode.from(preset: current) != lens {
+            settings.lensPromptPresetID = lens.preset.rawValue
+        }
     }
 
     /// Point every ODAction at a real route. Presentation stays here — the
@@ -483,7 +546,6 @@ struct ContentView: View {
 
         routes.openSettings = { odBridge.store.secondaryRoute = .settings }
         routes.openModelPicker = { showAssistantPicker = true }
-        routes.openModelsTab = { odBridge.store.selectedTab = .models }
         // The Models hub owns discovery, Core AI packs and storage; its
         // sections are assistant/lens/voice/image.
         // Each of these now opens a real screen. They used to set the tab to
@@ -511,32 +573,30 @@ struct ContentView: View {
             AppBridge.shared.askAssistant(Self.prompt(for: action), autoSend: false)
             odBridge.store.selectedTab = .chat
         }
-        // The composer owns attachments; move to it and let the user use the
-        // real picker rather than opening a second one behind its back.
-        routes.addAttachment = { odBridge.store.selectedTab = .chat }
         routes.selectEngine = { showVoiceEnginePicker = true }
         // AVRoutePickerView can only be raised by its own tap, so there is no
         // programmatic route to open. `canSelectAudioRoute` is false and the
         // control reads as a status line instead of pretending to be a button.
         routes.selectAudioRoute = {}
-        // Session existence belongs to the service; presentation is the flag.
-        // Returning to a live session must not begin a second one.
-        routes.beginVoiceSession = {
-            odBridge.store.voiceSessionPresented = true
-            guard !odBridge.store.voiceSessionActive else { return }
-            Task { _ = await VoiceConversationService.shared.start() }
-        }
         routes.endVoiceSession = {
             VoiceConversationService.shared.stop()
             odBridge.store.voiceSessionPresented = false
         }
         routes.capture = { mode, question in
+            #if LFM3_OMNI
+            if mode == .clip {
+                analysis.captureClipAndAnalyze(question: question)
+                return
+            }
+            if mode == .live {
+                analysis.startLiveCommentary(question: question)
+                return
+            }
+            #endif
             lensPhotoOperationID = UUID()
             // Mirror the workbench's mode onto the app's preset so the capture
             // runs the right prompt — the job the old mode bar did.
-            if let lens = LensMode(rawValue: mode.rawValue) {
-                settings.lensPromptPresetID = lens.preset.rawValue
-            }
+            syncLensPreset(to: mode)
             settings.lensCustomPrompt = question
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if settings.analysisMode != AnalysisMode.visual.rawValue {
@@ -546,7 +606,7 @@ struct ContentView: View {
         }
         routes.analyzeLens = {
             settings.lensCustomPrompt = odBridge.store.lensQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let mode = LensMode(rawValue: odBridge.store.cameraMode.rawValue) { settings.lensPromptPresetID = mode.preset.rawValue }
+            syncLensPreset(to: odBridge.store.cameraMode)
             settings.analysisMode = AnalysisMode.visual.rawValue
             analysis.analyzeSelectedImage()
         }
@@ -606,6 +666,8 @@ struct ContentView: View {
                     HapticManager.impact(.medium)
                 case .delete:
                     ImageGenerationService.shared.deleteModel(image)
+                case .cancelDownload:
+                    ImageGenerationService.shared.cancelDownload(image)
                 default:
                     ImageGenerationService.shared.select(modelID)
                     odBridge.store.secondaryRoute = .imageStudio
@@ -624,6 +686,15 @@ struct ContentView: View {
                         ToastCenter.shared.info("\(downloadable.displayName) is already installed")
                     } else if downloadable.state.isActive {
                         // Already transferring — the card shows live progress.
+                    } else if case .failed = downloadable.state,
+                              [.tokenRequired, .tokenRejected].contains(downloadable.lastFailureKind) {
+                        // A gated repository fails the same way on every retry
+                        // until a token is saved, so ask for it, then retry.
+                        tokenRetryModelID = downloadable.id
+                        tokenRetryBaseline = HFTokenStore.shared.maskedPreview
+                        // One sheet at a time: Resume may come from the Downloads sheet.
+                        showModelDownloads = false
+                        showHFTokenSheet = true
                     } else {
                         downloadable.start()
                         HapticManager.impact(.medium)
@@ -715,6 +786,12 @@ struct ContentView: View {
         }
         HapticManager.tabSwitch()
         bridge.requestedTab = nil
+        if tab == 4, bridge.pendingVoiceStart {
+            bridge.pendingVoiceStart = false
+            if odBridge.store.capabilities.canStartVoice, !odBridge.store.voiceSessionActive {
+                odBridge.store.send(.beginVoiceSession)
+            }
+        }
     }
 
     /// Keeps transient notifications below each tab's top chrome. Assistant's

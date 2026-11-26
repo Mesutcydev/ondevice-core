@@ -182,7 +182,7 @@ public struct OnDeviceWorkbench: View {
             Button(ODLocalizedString("End voice and continue"), role: .destructive) { store.confirmInterruption() }
             Button(ODLocalizedString("Keep voice conversation"), role: .cancel) { store.cancelInterruption() }
         } message: {
-            Text("\(store.interruptionReason) needs the shared model or microphone. Your voice conversation will end before continuing.", bundle: .module)
+            Text("\(Text(odKey: store.interruptionReason)) needs the shared model or microphone. Your voice conversation will end before continuing.", bundle: .module)
         }
         .fullScreenCover(isPresented: $store.voiceSessionPresented) {
             voiceWorkspace

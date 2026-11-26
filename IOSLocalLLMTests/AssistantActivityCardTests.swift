@@ -75,6 +75,43 @@ final class AssistantActivityCardTests: XCTestCase {
         XCTAssertTrue(AssistantActivity.shouldFollowUpAfterTool(aborted: false))
     }
 
+    func test_startedImageSkipsFollowUpThatWouldRaceTheModelUnload() {
+        XCTAssertFalse(AssistantActivity.shouldFollowUpAfterTool(
+            aborted: false, name: "generate_image", result: "Started generating an image for: \"a dog\""))
+        XCTAssertTrue(AssistantActivity.shouldFollowUpAfterTool(
+            aborted: false, name: "generate_image", result: "Error: the image model isn't downloaded"))
+        XCTAssertTrue(AssistantActivity.shouldFollowUpAfterTool(
+            aborted: false, name: "calculator", result: "4"))
+    }
+
+    func test_finishedImageTurnReachesModelAsCaptionOnly() {
+        let ask = ChatMessage(role: .user, content: "generate a dog")
+        let call = ChatMessage(role: .assistant, content:
+            "<tool_call>\n<function=generate_image>\n<parameter=prompt>\na dog\n</parameter>\n</function>\n</tool_call>")
+        let result = ChatMessage(role: .user, content: ToolRunner.resultBlock(
+            name: "generate_image", result: "Started generating an image for: \"a dog\""))
+        let caption = ChatMessage(role: .assistant, content: "Here's the image of \"a dog\".")
+        let next = ChatMessage(role: .user, content: "write a animation html")
+        XCTAssertEqual(
+            AssistantActivity.collapsingFinishedImageTurns([ask, call, result, caption, next]).map(\.id),
+            [ask, caption, next].map(\.id))
+        // The round being answered keeps its call and result.
+        XCTAssertEqual(
+            AssistantActivity.collapsingFinishedImageTurns([ask, call, result]).map(\.id),
+            [ask, call, result].map(\.id))
+    }
+
+    func test_imageToolNeedsTheUserToAskForAnImage() {
+        for request in ["generate a dog", "generate a apple image", "draw a cat", "bir kedi resmi çiz",
+                        "Erstelle ein Bild von einem Hund", "猫の画像を生成して", "нарисуй кота"] {
+            XCTAssertTrue(AssistantActivity.asksForImage(request), request)
+        }
+        for request in ["Need a animated background html code", "write a animation hmtl",
+                        "generate a html landing page", "tell me about apples", "hesap makinesi kodu yaz"] {
+            XCTAssertFalse(AssistantActivity.asksForImage(request), request)
+        }
+    }
+
     func test_canResumeTruncatedReply_onlyWhenCutOffAndIdle() {
         XCTAssertTrue(
             AssistantActivity.canResumeTruncatedReply(

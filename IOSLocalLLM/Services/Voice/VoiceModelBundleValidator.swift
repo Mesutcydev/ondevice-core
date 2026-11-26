@@ -236,6 +236,89 @@ struct VoiceModelBundleValidator {
         }
     }
 
+    // MARK: - Supertonic 3
+    //
+    // Documents/VoiceModels/Supertonic/ mirrors Supertone/supertonic-3:
+    //   onnx/{duration_predictor,text_encoder,vector_estimator,vocoder}.onnx,
+    //   onnx/tts.json, onnx/unicode_indexer.json, voice_styles/<F1…M5>.json
+
+    /// The model folder when every file SupertonicTTSService loads is there.
+    static func supertonicDirectoryURL() -> URL? {
+        let required = ["duration_predictor.onnx", "text_encoder.onnx", "vector_estimator.onnx",
+                        "vocoder.onnx", "tts.json", "unicode_indexer.json"].map { "onnx/\($0)" }
+            + SupertonicTTSService.styleNames.map { "voice_styles/\($0).json" }
+        let directory = voiceModelsRoot().appendingPathComponent("Supertonic", isDirectory: true)
+        let complete = required.allSatisfy {
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
+        return complete ? directory : nil
+    }
+
+    static func isSupertonicAvailable() -> Bool {
+        supertonicDirectoryURL() != nil
+    }
+
+    // MARK: - Paradee-8M
+    //
+    // Documents/VoiceModels/Paradee/ mirrors sahilmahendrakar/Paradee-8M-v1.2:
+    //   onnx/paradee_int8.onnx, config.json (Kokoro's phoneme vocabulary)
+
+    /// The int8 model when it and the vocabulary KokoroPhonemizer reads are there.
+    static func paradeeModelURL() -> URL? {
+        let directory = voiceModelsRoot().appendingPathComponent("Paradee", isDirectory: true)
+        let model = directory.appendingPathComponent("onnx/paradee_int8.onnx")
+        let fm = FileManager.default
+        return fm.fileExists(atPath: model.path)
+            && fm.fileExists(atPath: directory.appendingPathComponent("config.json").path) ? model : nil
+    }
+
+    static func isParadeeAvailable() -> Bool {
+        paradeeModelURL() != nil
+    }
+
+    // MARK: - Parakeet TDT v3
+    //
+    // Documents/VoiceModels/Parakeet/ mirrors the int8 files of
+    // istupakov/parakeet-tdt-0.6b-v3-onnx that ParakeetTranscriber loads.
+
+    static let parakeetFiles = ["nemo128.onnx", "encoder-model.int8.onnx",
+                                "decoder_joint-model.int8.onnx", "vocab.txt"]
+    /// The int8 encoder and decoder/joint, the bulk of what loads into memory.
+    static let parakeetModelBytes: Int64 = 670_386_003
+
+    static func parakeetDirectoryURL() -> URL? {
+        let directory = voiceModelsRoot().appendingPathComponent("Parakeet", isDirectory: true)
+        let complete = parakeetFiles.allSatisfy {
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
+        return complete ? directory : nil
+    }
+
+    static func isParakeetAvailable() -> Bool {
+        parakeetDirectoryURL() != nil
+    }
+
+    // MARK: - Nemotron 3.5 ASR
+    //
+    // Documents/VoiceModels/Nemotron/ mirrors the files of
+    // soniqo/Nemotron-3.5-ASR-Streaming-Multilingual-0.6B-ONNX-INT8 that NemotronTranscriber loads.
+
+    static let nemotronFiles = ["encoder.onnx", "decoder.onnx", "decoder.onnx.data", "joint.onnx",
+                                "joint.onnx.data", "vocab.json", "languages.json"]
+    static let nemotronModelBytes: Int64 = 755_386_679
+
+    static func nemotronDirectoryURL() -> URL? {
+        let directory = voiceModelsRoot().appendingPathComponent("Nemotron", isDirectory: true)
+        let complete = nemotronFiles.allSatisfy {
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
+        return complete ? directory : nil
+    }
+
+    static func isNemotronAvailable() -> Bool {
+        nemotronDirectoryURL() != nil
+    }
+
     // MARK: - Silero VAD
     //
     // Voice-activity-detection model for the listening pipeline. Bundled

@@ -27,9 +27,9 @@ struct VoiceRouteControl: View {
     @Environment(\.koduTheme) private var T
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: StudioSpacing.xs) {
             Image(systemName: sessionManager.route.symbolName)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(.caption2, weight: .semibold))
                 .foregroundStyle(T.ink2)
             Text(sessionManager.route.displayName)
                 .font(T.mono(10, .semibold))
@@ -41,8 +41,8 @@ struct VoiceRouteControl: View {
                 .accessibilityLabel("Audio output route")
                 .accessibilityHint("Opens system route picker")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.horizontal, StudioSpacing.s)
+        .padding(.vertical, StudioSpacing.xs)
         .background(
             RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.surface)
                 .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(T.rule, lineWidth: 0.5))

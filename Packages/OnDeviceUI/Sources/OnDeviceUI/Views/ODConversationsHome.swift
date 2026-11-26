@@ -135,13 +135,13 @@ struct ODConversationListing: View {
     }
 
     private var homeBody: some View {
-        LazyVStack(alignment: .leading, spacing: 20) {
+        LazyVStack(alignment: .leading, spacing: ODLayout.groupGap) {
             if groups.pinned.isEmpty && groups.recent.isEmpty {
                 if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: ODLayout.elementGap) {
                         Text("Your conversations", bundle: .module).font(.headline)
                         Text("Start a chat to keep your ideas here.", bundle: .module).font(.subheadline).foregroundStyle(.secondary)
-                    }.padding(.vertical, 20)
+                    }.padding(.vertical, ODLayout.groupGap)
                 } else {
                     ContentUnavailableView.search(text: query)
                 }
@@ -151,11 +151,11 @@ struct ODConversationListing: View {
                     Button {
                         withAnimation(ODMotion.resolve(ODMotion.standard, reduceMotion: reduceMotion)) { pinnedExpanded.toggle() }
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: ODLayout.unit) {
                             Text("Pinned", bundle: .module).font(.subheadline.weight(.semibold))
                             Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
                                 .rotationEffect(.degrees(pinnedExpanded ? 0 : -90))
-                        }.frame(minHeight: 44).contentShape(Rectangle())
+                        }.frame(minHeight: ODLayout.minimumHit).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(sidebar ? "sidebar.pinned" : "home.pinned")
@@ -170,7 +170,7 @@ struct ODConversationListing: View {
             if !groups.recent.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Recents", bundle: .module).font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44, alignment: .leading).accessibilityAddTraits(.isHeader)
+                        .frame(minHeight: ODLayout.minimumHit, alignment: .leading).accessibilityAddTraits(.isHeader)
                     ForEach(groups.recent) { conversation in
                         ODConversationNavigationRow(conversation: conversation, sidebar: sidebar)
                     }
@@ -213,7 +213,7 @@ struct ODConversationNavigationRow: View {
         .disabled(!store.canPerformActions || (store.isResponding && store.selectedConversationID != conversation.id))
         .accessibilityIdentifier("\(sidebar ? "sidebar" : "home").conversation.\(conversation.id)")
         .accessibilityAddTraits(sidebar && isOpen ? .isSelected : [])
-        .accessibilityHint(Text("Open conversation. More actions are available.", bundle: .module))
+        .accessibilityHint(store.capabilities.canPinConversations ? Text("Open conversation. More actions are available.", bundle: .module) : Text(verbatim: ""))
         .contextMenu {
             if store.capabilities.canPinConversations {
                 Button(ODLocalizedString(key: conversation.isPinned ? "Unpin conversation" : "Pin conversation"),
@@ -249,7 +249,7 @@ struct ODConversationNavigationRow: View {
                     .accessibilityLabel(Text("Pinned", bundle: .module))
             }
             if store.isResponding && store.selectedConversationID == conversation.id {
-                ODBrandMark(height: 9, motion: .live).foregroundStyle(ODPalette.text)
+                ODBrandMark(height: ODLayout.liveMarkHeight, motion: .live).foregroundStyle(ODPalette.text)
                     .accessibilityElement(children: .ignore).accessibilityLabel(Text("Responding", bundle: .module))
             }
         }
@@ -257,16 +257,16 @@ struct ODConversationNavigationRow: View {
         .padding(.horizontal, ODLayout.sidebarContentInset).padding(.vertical, ODLayout.elementGap)
         .frame(minHeight: ODLayout.sidebarRowHeight)
         .background(isOpen ? Color(uiColor: .secondarySystemGroupedBackground) : .clear,
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous))
         .contentShape(Rectangle())
     }
 
     private var homeLabel: some View {
-            HStack(spacing: 12) {
+            HStack(spacing: ODLayout.labelGap) {
                 VStack(alignment: .leading, spacing: ODLayout.smallGap) {
                     let titleLayout = typeSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: ODLayout.unit))
+                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: ODLayout.labelGap))
                     titleLayout {
                         Text(conversation.title).font(.body.weight(.semibold))
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
@@ -283,13 +283,12 @@ struct ODConversationNavigationRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if store.isResponding && store.selectedConversationID == conversation.id {
-                    ODBrandMark(height: 9, motion: .live).foregroundStyle(ODPalette.text)
+                    ODBrandMark(height: ODLayout.liveMarkHeight, motion: .live).foregroundStyle(ODPalette.text)
                     .accessibilityElement(children: .ignore).accessibilityLabel(Text("Responding", bundle: .module))
                 }
             }
             .foregroundStyle(ODPalette.text)
-            .padding(.horizontal, ODLayout.conversationRowInset)
-            .padding(.vertical, 12).frame(minHeight: 68)
+            .padding(.vertical, ODLayout.labelGap).frame(minHeight: ODLayout.listRowMinimumHeight)
             .overlay(alignment: .bottom) { ODHairline() }
             .contentShape(Rectangle())
     }

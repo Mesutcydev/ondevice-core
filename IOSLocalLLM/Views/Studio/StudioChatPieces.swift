@@ -23,7 +23,7 @@ struct StudioWebPermissionCard: View {
 
     var body: some View {
         let S = T.studio
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: StudioSpacing.l) {
             WebPermissionHeader()
             WebPermissionDisclosure(query: query, reason: reason)
             WebPermissionActions(
@@ -49,14 +49,14 @@ private struct WebPermissionHeader: View {
 
     var body: some View {
         let S = T.studio
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: StudioSpacing.m) {
             Image(systemName: "globe")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(S.ink)
                 .frame(width: 36, height: 36)
-                .background(S.fillActive, in: RoundedRectangle(cornerRadius: 10))
+                .background(S.fillActive, in: RoundedRectangle(cornerRadius: StudioRadius.small))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text("Web access requested")
                     .font(S.sans(16, .semibold))
                     .foregroundStyle(S.ink)
@@ -75,8 +75,8 @@ private struct WebPermissionDisclosure: View {
 
     var body: some View {
         let S = T.studio
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: StudioSpacing.s) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text("REQUEST")
                     .font(S.mono(10, .medium))
                     .tracking(0.7)
@@ -88,7 +88,7 @@ private struct WebPermissionDisclosure: View {
                     .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
+            .padding(StudioSpacing.m)
             .background(S.fillActive, in: RoundedRectangle(cornerRadius: StudioRadius.tile))
 
             Text("Only this request is sent from your chat. The rest stays here.")
@@ -114,7 +114,7 @@ private struct WebPermissionActions: View {
 
     var body: some View {
         let S = T.studio
-        VStack(spacing: 5) {
+        VStack(spacing: StudioSpacing.xs) {
             Button {
                 HapticManager.impact(.light)
                 onAllowOnce()
@@ -123,13 +123,13 @@ private struct WebPermissionActions: View {
                     .font(S.sans(15, .semibold))
                     .foregroundStyle(S.paper)
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(S.ink, in: RoundedRectangle(cornerRadius: 13))
+                    .background(S.ink, in: RoundedRectangle(cornerRadius: StudioRadius.tile))
             }
             .buttonStyle(.plain)
 
             let secondaryLayout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(spacing: 0))
-                : AnyLayout(HStackLayout(spacing: 8))
+                : AnyLayout(HStackLayout(spacing: StudioSpacing.s))
             secondaryLayout {
                 if let onAlwaysAllow {
                     Button {
@@ -196,7 +196,7 @@ struct StudioStarterList: View {
                     HapticManager.impact(.light)
                     onPick(starter)
                 } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: StudioSpacing.s) {
                         Text(">")
                             .font(S.mono(13, .medium))
                             .foregroundStyle(S.accent)
@@ -207,7 +207,7 @@ struct StudioStarterList: View {
                             .multilineTextAlignment(.leading)
                         Spacer(minLength: 0)
                     }
-                    .padding(.vertical, 14)
+                    .padding(.vertical, StudioSpacing.m)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

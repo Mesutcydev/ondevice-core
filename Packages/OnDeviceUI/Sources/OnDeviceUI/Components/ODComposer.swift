@@ -349,14 +349,18 @@ private struct ODComposerAttachment: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Attachment: \(attachment.name)", bundle: .module))
         .task(id: attachment.previewData) {
-            guard let data = attachment.previewData,
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 336,
-                    kCGImageSourceCreateThumbnailWithTransform: true
-                  ] as CFDictionary) else { preview = nil; return }
-            preview = UIImage(cgImage: thumbnail)
+            guard let data = attachment.previewData else { preview = nil; return }
+            let decoded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                      let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 336,
+                        kCGImageSourceCreateThumbnailWithTransform: true
+                      ] as CFDictionary) else { return nil }
+                return UIImage(cgImage: thumbnail)
+            }.value
+            guard !Task.isCancelled else { return }
+            preview = decoded
         }
     }
 

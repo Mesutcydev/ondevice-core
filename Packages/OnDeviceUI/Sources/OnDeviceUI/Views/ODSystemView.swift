@@ -87,7 +87,7 @@ struct ODSystemView: View {
         switch store.phase(for: model) {
         case .preparing(let step):
             HStack(spacing: ODLayout.elementGap) {
-                ODBrandMark(height: 8, motion: .live)
+                ODBrandMark(height: ODLayout.liveMarkHeight, motion: .live)
                 Text(odKey: step.isEmpty ? "Preparing" : step).font(.caption).foregroundStyle(.secondary)
             }
         case .ready:

@@ -54,7 +54,7 @@ struct ODModelDetailView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         Text("Download size measures storage. Runtime memory varies with context and workload; the app checks availability before loading.", bundle: .module)
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.subheadline).foregroundStyle(.secondary)
                         availableActions(model)
                     }
                     .padding(ODLayout.pageInset)
@@ -194,14 +194,14 @@ struct ODModelDetailView: View {
                             .font(.caption).foregroundStyle(ODPalette.secondary)
                     }
                 } else {
-                    if (model.availableCommands ?? []).contains(.download) {
+                    if (model.availableCommands ?? store.capabilities.modelCommands).contains(.download) {
                         ODPrimaryButton("Download model", symbol: "arrow.down.circle") {
                             performAfterDismiss(.modelAction(modelID: model.id, command: .download))
                         }
                         .disabled(!store.canPerformActions)
                     } else {
                         Text("This model is not available for download.", bundle: .module)
-                            .font(.footnote).foregroundStyle(ODPalette.secondary)
+                            .font(.subheadline).foregroundStyle(ODPalette.secondary)
                     }
                 }
             }

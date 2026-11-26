@@ -239,6 +239,8 @@ final class ReviewFixture: ObservableObject {
         store.capabilities.canOpenCodeWorkspace = screen == "coding"
         store.capabilities.canPinConversations = true
         store.capabilities.canOpenAPIServer = true
+        // The production host turns this on once its routes are installed.
+        store.capabilities.canManageStorage = true
         ODBridge.shared.store = store
         store.voiceAvailabilityMessage = nil
         if screen == "home" {
@@ -312,6 +314,10 @@ final class ReviewFixture: ObservableObject {
         }
         if screen == "lens" {
             store.selectedTab = .lens
+            // Omni builds list Clip and Live; `-lens-mode live` selects one.
+            if args.contains("-lens-omni") { store.capabilities.canRecordLensClips = true }
+            if let mode = value("-lens-mode").flatMap(ODLensMode.init(rawValue:)) { store.cameraMode = mode }
+            if let text = value("-lens-result") { store.lensResultText = text }
             if let stage = value("-lens-waiting-stage") {
                 store.lensIsAnalyzing = true
                 store.lensAnalysisStartedAt = .now.addingTimeInterval(-45)

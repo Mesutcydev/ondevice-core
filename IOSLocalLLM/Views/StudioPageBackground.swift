@@ -38,7 +38,7 @@ struct KActivePinkBadge: View {
             .font(T.mono(9, .semibold))
             .tracking(0.4)
             .foregroundColor(T.ink)
-            .padding(.horizontal, 6).padding(.vertical, 2)
+            .padding(.horizontal, StudioSpacing.xs).padding(.vertical, StudioSpacing.xs)
             .overlay(
                 RoundedRectangle(cornerRadius: StudioRadius.spine, style: .continuous)
                     .stroke(T.rule, lineWidth: 1)

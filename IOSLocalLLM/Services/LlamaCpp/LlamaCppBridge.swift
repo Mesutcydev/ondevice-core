@@ -99,6 +99,8 @@ final class LlamaCppVLM: @unchecked Sendable {
     private let configuredContextSize: UInt32
     private let usesMiniCPMInstructTemplate: Bool
     private let usesLFM3VisionTemplate: Bool
+    /// LFM3-Omni can also answer in speech; text answers must not switch to it.
+    private let isOmni: Bool
     private let textGenerationActive = OSAllocatedUnfairLock(initialState: false)
     private var cachedSequence: [llama_token] = []
     private var cacheUsableForContinue = false
@@ -219,6 +221,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         self.configuredContextSize = contextSize
         self.usesMiniCPMInstructTemplate = MiniCPMV47Catalog.usesInstructVisionPrompt(for: llmPath)
         self.usesLFM3VisionTemplate = LFM3Catalog.isVision(llmPath)
+        self.isOmni = LFM3Catalog.isOmni(llmPath)
         if MiniCPMV47Catalog.is35B(llmPath)
             || MiniCPMV47Catalog.embeddedRuntimeIdentity(modelPath: llmPath) == MiniCPMV47Catalog.thirtyFiveBRepoID {
             guard allowMiniCPMStreamingText else {
@@ -331,6 +334,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             self.mtmdCtx = nil; self.ctx = nil; self.model = nil
             throw LlamaCppError.samplerInitFailed
         }
+        addTextOnlyBias(chain, model: m)
         if usesLFM3VisionTemplate {
             llama_sampler_chain_add(chain, llama_sampler_init_penalties(
                 llama_vocab_n_tokens(llama_model_get_vocab(m)), 64, 1.1, 0, 0
@@ -417,6 +421,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             throw LlamaCppError.samplerInitFailed
         }
         defer { llama_sampler_free(samp) }
+        addTextOnlyBias(samp, model: m)
         if spec.repetitionPenalty != 1.0 {
             llama_sampler_chain_add(samp, llama_sampler_init_penalties(
                 llama_vocab_n_tokens(llama_model_get_vocab(m)), -1, spec.repetitionPenalty, 0.0, 0.0
@@ -681,6 +686,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             throw LlamaCppError.samplerInitFailed
         }
         defer { llama_sampler_free(samp) }
+        addTextOnlyBias(samp, model: m)
         if spec.repetitionPenalty != 1.0 {
             llama_sampler_chain_add(samp, llama_sampler_init_penalties(
                 llama_vocab_n_tokens(llama_model_get_vocab(m)), -1, spec.repetitionPenalty, 0.0, 0.0
@@ -803,6 +809,9 @@ final class LlamaCppVLM: @unchecked Sendable {
         // before this fix. data: false drops only the position-tracking
         // metadata; the underlying KV tensor storage is reused.
         llama_memory_clear(llama_get_memory(c), false)
+        // The long-lived sampler's repetition window must not carry the
+        // previous caption into this one.
+        llama_sampler_reset(samp)
         invalidateTokenCache()
 
         // 1. Convert UIImage → RGB-packed bytes for mtmd_bitmap.
@@ -831,24 +840,38 @@ final class LlamaCppVLM: @unchecked Sendable {
         }
 
         // 3. Tokenize text + bitmap into a chunks list.
-        let chunks = mtmd_input_chunks_init()
+        let chunks = try tokenizeMultimodal(mc, prompt: fullPrompt, bitmaps: [mb])
         defer { mtmd_input_chunks_free(chunks) }
+        try evalAndGenerate(chunks: chunks, mc: mc, c: c, samp: samp, m: m, maxTokens: maxTokens,
+                            onToken: onToken, onComplete: onComplete)
+    }
 
-        let tokenizeStatus: Int32 = fullPrompt.withCString { cstr -> Int32 in
+    /// Text plus media into a chunk list the caller frees.
+    private func tokenizeMultimodal(_ mc: OpaquePointer, prompt: String, bitmaps: [OpaquePointer?]) throws -> OpaquePointer? {
+        let chunks = mtmd_input_chunks_init()
+        let tokenizeStatus: Int32 = prompt.withCString { cstr -> Int32 in
             var inputText = mtmd_input_text()
             inputText.text = cstr
             inputText.text_len = strlen(cstr)
             inputText.add_special = true
             inputText.parse_special = true
-            var bitmaps: [OpaquePointer?] = [mb]
-            return bitmaps.withUnsafeMutableBufferPointer { bp -> Int32 in
-                mtmd_tokenize(mc, chunks, &inputText, bp.baseAddress, 1)
+            var media = bitmaps
+            return media.withUnsafeMutableBufferPointer { bp -> Int32 in
+                mtmd_tokenize(mc, chunks, &inputText, bp.baseAddress, bp.count)
             }
         }
         guard tokenizeStatus == 0 else {
+            mtmd_input_chunks_free(chunks)
             throw LlamaCppError.tokenizeFailed(tokenizeStatus)
         }
+        return chunks
+    }
 
+    private func evalAndGenerate(
+        chunks: OpaquePointer?, mc: OpaquePointer, c: OpaquePointer, samp: UnsafeMutablePointer<llama_sampler>,
+        m: OpaquePointer, maxTokens: Int,
+        onToken: @escaping (String) -> Void, onComplete: @escaping (Double) -> Void
+    ) throws {
         // 4. Eval the chunks. mtmd-helper handles the text+image
         //    interleave + non-causal attention setup for image
         //    chunks. n_past starts at 0 (fresh KV cache).
@@ -947,6 +970,114 @@ final class LlamaCppVLM: @unchecked Sendable {
 
         onComplete(Self.tokensPerSec(tokens: tokensGenerated, start: startTime))
     }
+
+    /// Omni's text-only rule (OmniSpeech.textOnlyBias): a text answer never
+    /// opens an audio or mixed text+speech segment. No-op for other models,
+    /// and Omni loads only in LFM3_OMNI builds.
+    private func addTextOnlyBias(_ chain: UnsafeMutablePointer<llama_sampler>, model: OpaquePointer) {
+        #if LFM3_OMNI
+        guard isOmni else { return }
+        let vocab = llama_model_get_vocab(model)
+        var bias = OmniSpeech.textOnlyBias(vocab)
+        guard !bias.isEmpty else { return }
+        llama_sampler_chain_add(chain, llama_sampler_init_logit_bias(llama_vocab_n_tokens(vocab), Int32(bias.count), &bias))
+        #endif
+    }
+
+    // MARK: - LFM3-Omni video
+    // b11960-only API: normal (b11558) and rolled-back (b11938) builds do not
+    // have these headers, so the code exists only in LFM3_OMNI builds.
+    #if LFM3_OMNI
+
+    /// The audio encoder's sample rate, or 0 without one.
+    var audioSampleRate: Int {
+        mtmdCtx.map { max(0, Int(mtmd_get_audio_sample_rate($0))) } ?? 0
+    }
+
+    /// mtmd's frame count and size for this video. Nil unless the projector
+    /// takes LFM3 video and hears the soundtrack (LFM3-Omni).
+    func omniVideoConfig(width: Int, height: Int, sourceFrames: Int, fps: Double) -> (frames: Int, width: Int, height: Int)? {
+        guard let mc = mtmdCtx else { return nil }
+        let config = mtmd_get_video_config(mc, Int32(width), Int32(height), Int32(sourceFrames), Float(fps))
+        guard config.tmpl == MTMD_VIDEO_TEMPLATE_LFM3_OMNI, config.n_frames > 0 else { return nil }
+        return (Int(config.n_frames), Int(config.frame_width), Int(config.frame_height))
+    }
+
+    /// Answers about a decoded clip. Throws `promptTooLong` with the exact
+    /// token count when the clip does not fit beside `maxTokens`.
+    func describeVideo(
+        clip: OmniVideoClip, prompt: String, maxTokens: Int,
+        onToken: @escaping (String) -> Void, onComplete: @escaping (Double) -> Void
+    ) throws {
+        guard let mc = mtmdCtx, let c = ctx, let samp = sampler, let m = model else {
+            throw LlamaCppError.contextInitFailed
+        }
+        cancelFlag.withLock { $0 = false }
+        llama_memory_clear(llama_get_memory(c), false)
+        // The long-lived sampler's repetition window must not carry the
+        // previous answer into this one.
+        llama_sampler_reset(samp)
+        invalidateTokenCache()
+
+        let feed = OmniVideoFeed(clip)
+        guard let video = feed.makeBitmap(mc) else { throw LlamaCppError.bitmapInitFailed }
+        defer { mtmd_bitmap_free(video) }
+
+        let marker = String(cString: mtmd_get_marker(mc))
+        let chunks = try withExtendedLifetime(feed) {
+            try tokenizeMultimodal(mc, prompt: LFM3Catalog.visionPrompt(prompt, marker: marker), bitmaps: [video])
+        }
+        defer { mtmd_input_chunks_free(chunks) }
+        let promptTokens = mtmd_helper_get_n_tokens(chunks)
+        guard promptTokens + maxTokens + 1 <= Int(configuredContextSize) else {
+            throw LlamaCppError.promptTooLong(promptTokens)
+        }
+        try evalAndGenerate(chunks: chunks, mc: mc, c: c, samp: samp, m: m, maxTokens: maxTokens,
+                            onToken: onToken, onComplete: onComplete)
+    }
+
+    /// A text-only turn on the loaded Omni model (voice chat), so listening,
+    /// replying and speaking share one resident model. Throws `promptTooLong`
+    /// when `prompt` does not fit beside `maxTokens`.
+    func chat(prompt: String, maxTokens: Int,
+              onToken: @escaping (String) -> Void, onComplete: @escaping (Double) -> Void) throws {
+        guard let mc = mtmdCtx, let c = ctx, let samp = sampler, let m = model else {
+            throw LlamaCppError.contextInitFailed
+        }
+        cancelFlag.withLock { $0 = false }
+        llama_memory_clear(llama_get_memory(c), false)
+        // The long-lived sampler's repetition window must not carry the
+        // previous answer into this one.
+        llama_sampler_reset(samp)
+        invalidateTokenCache()
+        let chunks = try tokenizeMultimodal(mc, prompt: prompt, bitmaps: [])
+        defer { mtmd_input_chunks_free(chunks) }
+        let promptTokens = mtmd_helper_get_n_tokens(chunks)
+        guard promptTokens + maxTokens + 1 <= Int(configuredContextSize) else {
+            throw LlamaCppError.promptTooLong(promptTokens)
+        }
+        try evalAndGenerate(chunks: chunks, mc: mc, c: c, samp: samp, m: m, maxTokens: maxTokens,
+                            onToken: onToken, onComplete: onComplete)
+    }
+
+    /// Speech to text with LFM3-Omni's audio encoder (`samples` at `audioSampleRate`).
+    func transcribe(samples: [Float], language: String?) throws -> String {
+        guard let mc = mtmdCtx, let c = ctx, let m = model else { throw LlamaCppError.contextInitFailed }
+        cancelFlag.withLock { $0 = false }
+        invalidateTokenCache()
+        return try OmniSpeech.transcribe(samples, language: language, model: m, context: c, mtmd: mc,
+                                         isCancelled: { cancelFlag.withLock { $0 } })
+    }
+
+    /// LFM3-Omni's own voice: a 16-bit mono WAV.
+    func speak(text: String, language: String?, voice: String?) throws -> OmniSpeech.Audio {
+        guard let mc = mtmdCtx, let c = ctx, let m = model else { throw LlamaCppError.contextInitFailed }
+        cancelFlag.withLock { $0 = false }
+        invalidateTokenCache()
+        return try OmniSpeech.synthesize(text, language: language, voice: voice, model: m, context: c, mtmd: mc,
+                                         isCancelled: { cancelFlag.withLock { $0 } })
+    }
+    #endif
 
     // MARK: - Helpers
 

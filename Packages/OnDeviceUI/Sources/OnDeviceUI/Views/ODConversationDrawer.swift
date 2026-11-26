@@ -6,6 +6,7 @@ import SwiftUI
 struct ODConversationDrawer: View {
     @EnvironmentObject private var store: ODStore
     @AppStorage("token.sidebar.listLayout") private var usesListLayout = false
+    @Environment(\.odSidebarPinned) private var sidebarPinned
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -21,10 +22,12 @@ struct ODConversationDrawer: View {
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
-            ODVoiceSessionAccessory().padding(.horizontal, -ODLayout.pageInset)
+            if !sidebarPinned {
+                ODVoiceSessionAccessory().padding(.horizontal, -ODLayout.pageInset)
+            }
             ODSidebarFooter()
         }
-        .padding(.horizontal, ODLayout.sidebarInset).padding(.bottom, 8)
+        .padding(.horizontal, ODLayout.sidebarInset).padding(.bottom, ODLayout.elementGap)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Grouped background (black in dark, soft grey in light) so the
         // workspace reads as a lighter card resting on the drawer.
@@ -44,8 +47,8 @@ private struct ODSidebarHeader: View {
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 8))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: ODLayout.elementGap))
+            : AnyLayout(HStackLayout(spacing: ODLayout.elementGap))
         layout {
             HStack(spacing: ODLayout.labelGap) {
                 ODBrandTile(size: ODLayout.sidebarIconColumn)
@@ -57,7 +60,7 @@ private struct ODSidebarHeader: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.leading, ODLayout.sidebarContentInset)
-            HStack(spacing: 8) {
+            HStack(spacing: ODLayout.elementGap) {
                 if typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 Button {
                     usesListLayout.toggle()
@@ -106,21 +109,50 @@ private struct ODSidebarDestinations: View {
         return items
     }
 
+    @Environment(\.locale) private var locale
+    @State private var gridWidth: CGFloat = 0
+
+    /// Whether every label fits a three-column tile once it has scaled down as
+    /// far as the tile allows. Longer translations, such as "Студия
+    /// изображений" or "Estudio de imágenes", would otherwise be cut off.
+    private var labelsFitThreeColumns: Bool {
+        guard gridWidth > 0 else { return true }
+        let spacing = ODLayout.elementGap
+        let textWidth = (gridWidth - 2 * spacing) / 3 - 2 * ODLayout.elementGap
+        let base = UIFont.preferredFont(forTextStyle: .caption1)
+        let font = UIFont.systemFont(ofSize: base.pointSize, weight: .medium)
+        let widest = destinations.map { item -> CGFloat in
+            var resource = ODLocalizedString(key: item.title)
+            resource.locale = locale
+            return (String(localized: resource) as NSString).size(withAttributes: [.font: font]).width
+        }.max() ?? 0
+        return widest * ODSidebarTile.minimumLabelScale <= textWidth
+    }
+
     var body: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: usesListLayout || typeSize.isAccessibilitySize ? 1 : 3)
-        LazyVGrid(columns: columns, spacing: usesListLayout ? 4 : 8) {
-            ForEach(destinations, id: \.id) { item in
-                ODSidebarTile(title: item.title, symbol: item.symbol,
-                              selected: store.selectedTab == item.tab, id: item.id, usesListLayout: usesListLayout) {
-                    store.conversationsPresented = false
-                    store.selectedTab = item.tab
+        let count = usesListLayout || typeSize.isAccessibilitySize ? 1 : (labelsFitThreeColumns ? 3 : 2)
+        let items = destinations
+        VStack(spacing: usesListLayout ? ODLayout.unit : ODLayout.elementGap) {
+            // Rows of `count`; a shorter last row stretches its tiles so every row fills the width.
+            ForEach(Array(stride(from: 0, to: items.count, by: count)), id: \.self) { start in
+                HStack(spacing: ODLayout.elementGap) {
+                    ForEach(items[start..<min(start + count, items.count)], id: \.id) { item in
+                        ODSidebarTile(title: item.title, symbol: item.symbol,
+                                      selected: store.selectedTab == item.tab, id: item.id, usesListLayout: usesListLayout) {
+                            store.conversationsPresented = false
+                            store.selectedTab = item.tab
+                        }
+                    }
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
     }
 }
 
 private struct ODSidebarTile: View {
+    /// How far a grid label may shrink before the grid moves to two columns.
+    static let minimumLabelScale: CGFloat = 0.8
     let title: String
     let symbol: String
     let selected: Bool
@@ -133,27 +165,27 @@ private struct ODSidebarTile: View {
     var body: some View {
         Button(action: action) {
             let layout = usesListLayout || typeSize.isAccessibilitySize
-                ? AnyLayout(HStackLayout(spacing: 12))
+                ? AnyLayout(HStackLayout(spacing: ODLayout.labelGap))
                 : AnyLayout(VStackLayout(spacing: ODLayout.elementGap))
             layout {
                 Image(systemName: symbol).font(.body.weight(.medium)).frame(width: usesListLayout || typeSize.isAccessibilitySize ? listIconWidth : nil, height: typeSize.isAccessibilitySize ? nil : ODLayout.panelCorner).accessibilityHidden(true)
                 Text(odKey: title).font(usesListLayout ? .body.weight(.medium) : .caption.weight(.medium))
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(Self.minimumLabelScale)
                 if usesListLayout || typeSize.isAccessibilitySize { Spacer(minLength: 0) }
             }
             .foregroundStyle(ODPalette.text)
             .padding(.horizontal, usesListLayout ? ODLayout.sidebarContentInset : ODLayout.elementGap)
             .padding(.vertical, usesListLayout ? ODLayout.elementGap : 0)
-            .frame(maxWidth: .infinity, minHeight: usesListLayout ? ODLayout.sidebarRowHeight : 64)
+            .frame(maxWidth: .infinity, minHeight: usesListLayout ? ODLayout.sidebarRowHeight : ODLayout.tileMinimumHeight)
             .background(usesListLayout && !selected ? Color.clear : Color(uiColor: .secondarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        in: RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous))
             .overlay {
                 if selected && !usesListLayout {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous)
                         .strokeBorder(ODPalette.text.opacity(0.35), lineWidth: 1)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous))
         }
         .buttonStyle(ODPressButtonStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -168,12 +200,12 @@ private struct ODSidebarRecents: View {
         VStack(alignment: .leading, spacing: ODLayout.smallGap) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Recents", bundle: .module).font(.headline).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
+                Spacer(minLength: ODLayout.elementGap)
                 Button {
                     store.conversationsPresented = false
                     store.selectedTab = .home
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: ODLayout.unit) {
                         Text("All chats", bundle: .module)
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
                     }
@@ -192,15 +224,15 @@ private struct ODSidebarRecents: View {
                     store.conversationsPresented = false
                     store.selectedTab = .chat
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: ODLayout.unit) {
                         Text("New chat", bundle: .module).font(.body).lineLimit(1)
                         Text("Current chat", bundle: .module).font(.subheadline).foregroundStyle(ODPalette.secondary)
                     }
                     .foregroundStyle(ODPalette.text)
                     .padding(.horizontal, ODLayout.sidebarContentInset).padding(.vertical, ODLayout.elementGap)
-                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: ODLayout.sidebarRowHeight, alignment: .leading)
                     .background(store.selectedTab == .chat ? Color(uiColor: .secondarySystemGroupedBackground) : .clear,
-                                in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                in: RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(ODPressButtonStyle())
@@ -218,10 +250,10 @@ private struct ODSidebarFooter: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 8))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: ODLayout.elementGap))
+            : AnyLayout(HStackLayout(spacing: ODLayout.elementGap))
         layout {
-            ODIconButton("magnifyingglass", label: "Search conversations") {
+            ODIconButton("magnifyingglass", label: "Search chats") {
                 store.conversationsPresented = false
                 store.selectedTab = .home
                 store.chatSearchRequested = true
@@ -239,6 +271,6 @@ private struct ODSidebarFooter: View {
             .disabled(!store.canPerformActions || store.isResponding)
             .accessibilityLabel(Text("New chat", bundle: .module)).accessibilityIdentifier("sidebar.newChat")
         }
-        .padding(.top, 8)
+        .padding(.top, ODLayout.elementGap)
     }
 }

@@ -19,18 +19,26 @@ struct VoiceStatusView: View {
             Rectangle().fill(T.rule).frame(height: 1)
             engineRow("kokoro (experimental)", state: voiceService.kokoroState,
                       note: kokoroNote)
+            Rectangle().fill(T.rule).frame(height: 1)
+            engineRow("supertonic 3 (multilingual)", state: voiceService.supertonicState,
+                      note: VoiceModelBundleValidator.isSupertonicAvailable()
+                          ? "31 languages, 10 voices" : "not downloaded")
+            Rectangle().fill(T.rule).frame(height: 1)
+            engineRow("paradee (tiny english)", state: voiceService.paradeeState,
+                      note: VoiceModelBundleValidator.isParadeeAvailable()
+                          ? "2 voices, 9 MB" : "not downloaded")
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, StudioSpacing.xs)
     }
 
     @ViewBuilder
     private func engineRow(_ label: String, state: VoiceModelState, note: String) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: StudioSpacing.s) {
             Text(stateGlyph(state))
                 .font(T.mono(10))
                 .foregroundColor(stateColor(state))
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 KMono(text: label, size: 12, color: T.ink)
                 KMono(text: note, size: 9, color: T.ink3)
             }
@@ -39,7 +47,7 @@ struct VoiceStatusView: View {
 
             KMono(text: state.statusLabel.lowercased(), size: 10, color: T.ink3)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, StudioSpacing.s)
     }
 
     private var kittenNote: String {

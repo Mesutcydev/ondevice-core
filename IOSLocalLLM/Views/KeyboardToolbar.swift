@@ -76,7 +76,7 @@ struct KeyboardToolbar: View {
             }
 
             // Main toolbar row — always visible while keyboard is up
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 // Left cluster: editing accessories
                 actionButton(icon: "doc.on.clipboard",
                              label: "paste",
@@ -103,15 +103,15 @@ struct KeyboardToolbar: View {
                     KeyboardDismiss.now()
                     HapticManager.impact(.light)
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: StudioSpacing.xs) {
                         Image(systemName: "keyboard.chevron.compact.down")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(.caption2, weight: .medium))
                         Text("done")
                             .font(T.mono(11, .semibold))
                             .tracking(0.3)
                     }
                     .foregroundColor(T.ink2)
-                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .padding(.horizontal, StudioSpacing.s).padding(.vertical, StudioSpacing.xs)
                     .kGlass(cornerRadius: StudioRadius.small, fallbackFill: T.surface2)
                 }
                 .buttonStyle(.plain)
@@ -119,8 +119,8 @@ struct KeyboardToolbar: View {
 
                 sendButton
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, StudioSpacing.s)
+            .padding(.vertical, StudioSpacing.s)
         }
         .background(
             T.surface
@@ -136,9 +136,9 @@ struct KeyboardToolbar: View {
 
     private var recentsStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: StudioSpacing.xs) {
                 KCaption(text: "recent")
-                    .padding(.leading, 4)
+                    .padding(.leading, StudioSpacing.xs)
                 ForEach(Array(recentPrompts.enumerated()), id: \.offset) { _, prompt in
                     Button {
                         let glue: String = inputText.isEmpty ? "" : (inputText.hasSuffix(" ") ? "" : " ")
@@ -149,15 +149,15 @@ struct KeyboardToolbar: View {
                             .font(T.mono(10))
                             .foregroundColor(T.ink2)
                             .lineLimit(1)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .padding(.horizontal, StudioSpacing.s).padding(.vertical, StudioSpacing.xs)
                             .background(RoundedRectangle(cornerRadius: StudioRadius.panel).fill(T.surface2))
                             .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel).stroke(T.rule, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, StudioSpacing.s)
+            .padding(.vertical, StudioSpacing.xs)
         }
         .background(
             T.bg
@@ -194,7 +194,7 @@ struct KeyboardToolbar: View {
             saveRecent(inputText)
             onSend()
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: StudioSpacing.xs) {
                 if isSending {
                     ProgressView().tint(T.bg).scaleEffect(0.55)
                         .frame(width: 14, height: 14)
@@ -218,7 +218,7 @@ struct KeyboardToolbar: View {
                     .animation(.easeInOut(duration: 0.18), value: isSending)
             }
             .foregroundColor(T.studio.paper)
-            .padding(.horizontal, 12).padding(.vertical, 9)
+            .padding(.horizontal, StudioSpacing.m).padding(.vertical, StudioSpacing.s)
             .frame(minWidth: 78)
             // Matches the Assistant composer's send button. This used to be a
             // 9999-radius pill filled with the accent — the only pill left in

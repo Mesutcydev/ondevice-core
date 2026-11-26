@@ -99,14 +99,14 @@ private struct APIProviderPickerRow: View {
     let symbol: String
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: StudioSpacing.m) {
             Image(systemName: symbol)
                 .font(.body.weight(.medium))
                 .foregroundStyle(ODPalette.text)
                 .frame(width: 34, height: 34)
-                .background(ODPalette.text.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                .background(ODPalette.text.opacity(0.10), in: RoundedRectangle(cornerRadius: StudioRadius.small))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(title).font(.body.weight(.semibold)).foregroundStyle(ODPalette.text)
                 if let subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(ODPalette.secondary)
@@ -242,8 +242,8 @@ struct APIProviderModelsView: View {
         }
     }
     private func modelLabel(_ model: APIProviderModel, provider: APIProviderConfiguration) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: StudioSpacing.m) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(model.name).font(.subheadline.weight(.medium)).foregroundStyle(ODPalette.text)
                 if model.id != model.name {
                     Text(model.id).font(.footnote).foregroundStyle(ODPalette.secondary)
@@ -258,7 +258,7 @@ struct APIProviderModelsView: View {
                 Image(systemName: "checkmark").foregroundStyle(ODPalette.text).accessibilityLabel("Selected")
             }
         }
-        .padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, 12)
+        .padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, StudioSpacing.m)
         .frame(minHeight: ODLayout.settingsRowMinimumHeight).contentShape(Rectangle())
     }
     private func choose(_ model: APIProviderModel, provider: APIProviderConfiguration) {
@@ -351,7 +351,7 @@ struct APIProviderEditor: View {
                     if store.hasKey(for: draft.id) {
                         Label(removeKey ? "Key will be removed" : "API key saved in Keychain", systemImage: "lock.fill")
                             .font(.footnote).foregroundStyle(ODPalette.secondary)
-                            .padding(.horizontal, ODLayout.settingsPageInset).padding(.bottom, 12)
+                            .padding(.horizontal, ODLayout.settingsPageInset).padding(.bottom, StudioSpacing.m)
                         APIProviderRule()
                         APIProviderToggleRow(title: "Remove saved key", isOn: $removeKey)
                     }
@@ -409,7 +409,7 @@ struct APIProviderConsentView: View {
                 ODSettingsSection(title: "API privacy") {
                     APIProviderHeading(title: "Use \(provider.name) for this chat", subtitle: provider.endpointHost, symbol: "network")
                     APIProviderRule()
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.m) {
                         Text("When you send a message, conversation text, system instructions, tool results, attached file excerpts, and supported images included in the request will be sent to this endpoint.")
                         Text("The provider may route requests to its model operators. Its privacy, retention, and billing terms apply. Token AI cannot verify a custom server's practices.")
                         Text("You can choose an on-device model at any time. Local inference never silently switches to an API provider.")
@@ -421,7 +421,7 @@ struct APIProviderConsentView: View {
                     .fixedSize(horizontal: false, vertical: true).padding(ODLayout.settingsPageInset)
                 }
                 ODSettingsSection(title: "Your choice") {
-                    VStack(spacing: 12) {
+                    VStack(spacing: StudioSpacing.m) {
                         Button(action: onAccept) {
                             Text("Use API model").frame(maxWidth: .infinity, minHeight: ODLayout.minimumHit)
                         }
@@ -447,13 +447,13 @@ private struct APIProviderHeading: View {
     let symbol: String
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: StudioSpacing.m) {
             Image(systemName: symbol).font(.subheadline)
                 .foregroundStyle(ODPalette.text)
                 .frame(width: ODLayout.settingsIconSize, height: ODLayout.settingsIconSize)
-                .background(ODPalette.selected, in: RoundedRectangle(cornerRadius: 10))
+                .background(ODPalette.selected, in: RoundedRectangle(cornerRadius: StudioRadius.small))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(ODPalette.text)
                 Text(subtitle).font(.footnote).foregroundStyle(ODPalette.secondary)
             }.fixedSize(horizontal: false, vertical: true)
@@ -476,25 +476,25 @@ private struct APIProviderValueRow: View {
     var body: some View {
         Group {
             if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: StudioSpacing.s) {
                     Text(title).foregroundStyle(ODPalette.text)
                     valueLabel
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                HStack(spacing: 12) {
+                HStack(spacing: StudioSpacing.m) {
                     Text(title).foregroundStyle(ODPalette.text)
                     Spacer(minLength: 8)
                     valueLabel
                 }
             }
         }
-        .font(.subheadline).padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, 12)
+        .font(.subheadline).padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, StudioSpacing.m)
         .frame(minHeight: ODLayout.settingsRowMinimumHeight)
         .contentShape(Rectangle())
     }
     private var valueLabel: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: StudioSpacing.xs) {
             Text(value).foregroundStyle(ODPalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
@@ -526,11 +526,11 @@ private struct APIProviderField<Content: View>: View {
     let title: String
     @ViewBuilder let content: () -> Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             Text(title).font(.footnote).foregroundStyle(ODPalette.secondary)
             content().font(.subheadline).foregroundStyle(ODPalette.text)
         }
-        .padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, 12)
+        .padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, StudioSpacing.m)
         .frame(minHeight: ODLayout.settingsRowMinimumHeight)
     }
 }
@@ -540,7 +540,7 @@ private struct APIProviderToggleRow: View {
     @Binding var isOn: Bool
     var body: some View {
         Toggle(title, isOn: $isOn).font(.subheadline).tint(ODPalette.text)
-            .padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, 8)
+            .padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, StudioSpacing.s)
             .frame(minHeight: ODLayout.settingsRowMinimumHeight)
     }
 }
@@ -553,14 +553,14 @@ private struct APIProviderActionRow: View {
     @Environment(\.isEnabled) private var isEnabled
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: StudioSpacing.s) {
                 Image(systemName: symbol).frame(width: 20)
                 Text(title).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 if isWorking { ProgressView().tint(ODPalette.text) }
             }
             .font(.subheadline.weight(.medium)).foregroundStyle(ODPalette.text)
-            .padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, 12)
+            .padding(.horizontal, ODLayout.settingsPageInset).padding(.vertical, StudioSpacing.m)
             .frame(minHeight: ODLayout.settingsRowMinimumHeight).contentShape(Rectangle())
             .opacity(isEnabled ? 1 : 0.45)
         }.buttonStyle(.plain)
