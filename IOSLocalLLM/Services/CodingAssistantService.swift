@@ -277,6 +277,20 @@ enum AssistantGenerationBudget {
     /// Prompt space a growing-KV conversation must always keep. Rotating-KV
     /// profiles are exempt — their decode length does not grow the cache.
     static let reservedInputTokens = 512
+    /// The top reply-length tier ("Full · longest possible reply").
+    static let fullLengthSetting = 4_096
+
+    /// The reply length to ask a runtime for. The top tier means "as long as
+    /// the window holds": half of it, the share the bridge reserves for a
+    /// reply, and never less than the setting. Shorter tiers stand as picked:
+    /// a small model that starts repeating itself runs to whatever budget it
+    /// is given (LFM3-Omni 2B did on a one-page HTML request at 3K and at
+    /// 8K), so only an explicit "Full" buys the long run. A zero window
+    /// (unknown, or a runtime with its own budget) leaves the setting as is.
+    static func requestedOutputTokens(setting: Int, windowTokens: Int) -> Int {
+        guard setting >= fullLengthSetting else { return setting }
+        return max(setting, windowTokens / 2)
+    }
 
     static func coreAIOutputTokens(
         requested: Int,
@@ -398,9 +412,47 @@ enum GGUFGenerationProfile: Equatable, Sendable {
         }
     }
 
+    // MARK: Adaptive window
+    //
+    // The standard 4K window is a floor every phone can hold, not what a
+    // model needs: LFM3-Omni 2B was trained for 128K and its KV costs 22 KB
+    // per token, a 4B Qwen 147 KB. The bridge grows the window at load from
+    // the GGUF's own metadata and the memory actually free, so a small model
+    // can finish a long page while a large one stays at the validated size.
+
+    /// Upper bound for one context token of llama.cpp KV cache: f16 keys and
+    /// values for every KV head of every layer. Layers without attention
+    /// (LFM convolution blocks) report zero heads.
+    static func kvBytesPerToken(kvHeadsPerLayer: [Int], keyLength: Int, valueLength: Int) -> Int64 {
+        Int64(kvHeadsPerLayer.reduce(0, +)) * Int64(keyLength + valueLength) * 2
+    }
+
+    /// Memory the extra KV may take: a quarter of what is left after the
+    /// load's own headroom and, on Metal, half of what the weights leave.
+    static func kvGrowthBudget(spareMemory: Int64, spareMetal: Int64?) -> Int64 {
+        max(0, min(spareMemory / 4, (spareMetal ?? .max) / 2))
+    }
+
+    /// Doubles `baseline` while the model was trained for the larger window,
+    /// the device tier allows it and its extra KV fits the budget. Unknown
+    /// metadata (`kvBytesPerToken` 0) keeps the baseline.
+    static func adaptiveContextTokens(
+        baseline: Int, trained: Int, kvBytesPerToken: Int64, kvBudgetBytes: Int64, ceiling: Int
+    ) -> Int {
+        var context = baseline
+        while kvBytesPerToken > 0, context * 2 <= min(trained, ceiling),
+              Int64(context * 2 - baseline) * kvBytesPerToken <= kvBudgetBytes {
+            context *= 2
+        }
+        return context
+    }
+
     /// Prompt budget for message-level trimming. The bridge re-clamps with
     /// exact tokenizer counts, so this estimate only steers trimming.
-    func inputBudget(requestedOutputTokens: Int) -> Int {
+    /// `contextTokens` is the loaded model's window when it differs from the
+    /// profile's default.
+    func inputBudget(requestedOutputTokens: Int, contextTokens: Int? = nil) -> Int {
+        let contextTokens = contextTokens ?? self.contextTokens
         switch self {
         case .compact:
             return Self.compactInputBudget
@@ -417,13 +469,13 @@ enum GGUFGenerationProfile: Equatable, Sendable {
     }
 
     /// Clamps a requested output budget to what the profile allows.
-    func clampedOutputTokens(_ requested: Int) -> Int {
+    func clampedOutputTokens(_ requested: Int, contextTokens: Int? = nil) -> Int {
         switch self {
         case .compact:  return min(requested, Self.compactMaxOutputTokens)
         case .standard, .bonsai25:
             return min(
                 requested,
-                contextTokens - Self.standardReservedInputTokens - 16
+                (contextTokens ?? self.contextTokens) - Self.standardReservedInputTokens - 16
             )
         }
     }
@@ -434,9 +486,11 @@ enum GGUFGenerationProfile: Equatable, Sendable {
         isGGUF: Bool,
         profile: GGUFGenerationProfile,
         requested: Int,
-        thermalCap: Int
+        thermalCap: Int,
+        contextTokens: Int? = nil
     ) -> Int {
-        let profileCap = isGGUF ? profile.clampedOutputTokens(requested) : requested
+        let profileCap = isGGUF
+            ? profile.clampedOutputTokens(requested, contextTokens: contextTokens) : requested
         return min(requested, thermalCap, profileCap)
     }
 
@@ -525,6 +579,25 @@ final class CodingAssistantService: ObservableObject {
         )
     }
 
+    /// The window the loaded GGUF actually runs with (grown at load when the
+    /// model and device allow), or the profile's default before it is loaded.
+    private var ggufContextTokens: Int {
+        ggufModel?.contextSize ?? ggufProfile.contextTokens
+    }
+
+    /// The reply length to ask the active local runtime for: the saved
+    /// setting, with "Full" widened to what the model's window holds.
+    private var requestedOutputTokens: Int {
+        let setting = effectiveGenerationSettings.maxTokens
+        guard isLlamaCppExecution || isMLXExecution else { return setting }
+        return AssistantGenerationBudget.requestedOutputTokens(
+            setting: setting,
+            windowTokens: isLlamaCppExecution
+                ? ggufContextTokens
+                : min(activeModel.contextWindowTokens, DeviceTierAdvisor.contextCap,
+                      activeExecutionProfile.maxContextTokens))
+    }
+
     /// Functional capabilities of the active runtime + model pairing. Policy
     /// that asks "can this runtime do X?" reads this instead of matching on
     /// `ModelRuntime`; the mapping lives in `RuntimeEngineFactory`.
@@ -574,7 +647,10 @@ final class CodingAssistantService: ObservableObject {
     var effectiveOutputTokenCap: Int {
         if activeExecutionLocation == .externalCloud {
             guard let target = selectedAPITarget else { return 0 }
-            return min(max(1, AppSettings.shared.assistantMaxTokens), target.provider.maximumOutputTokens,
+            // "Full" hands the length to the provider's own Maximum output.
+            let setting = AppSettings.shared.assistantMaxTokens
+            let requested = setting >= AssistantGenerationBudget.fullLengthSetting ? Int.max : max(1, setting)
+            return min(requested, target.provider.maximumOutputTokens,
                        target.model.outputTokenLimit ?? target.provider.maximumOutputTokens)
         }
         if isEdge0Execution {
@@ -594,7 +670,7 @@ final class CodingAssistantService: ObservableObject {
         if isMLXExecution {
             return AssistantGenerationBudget.maxTokens(
                 runtime: .mlx,
-                requested: effectiveGenerationSettings.maxTokens,
+                requested: requestedOutputTokens,
                 thermalCap: DeviceSafetyMonitor.shared.recommendedMaxTokens,
                 profile: activeExecutionProfile,
                 contextWindowTokens: activeModel.contextWindowTokens
@@ -603,8 +679,9 @@ final class CodingAssistantService: ObservableObject {
         return GGUFGenerationProfile.outputTokenCap(
             isGGUF: isLlamaCppExecution,
             profile: ggufProfile,
-            requested: effectiveGenerationSettings.maxTokens,
-            thermalCap: DeviceSafetyMonitor.shared.recommendedMaxTokens
+            requested: requestedOutputTokens,
+            thermalCap: DeviceSafetyMonitor.shared.recommendedMaxTokens,
+            contextTokens: ggufContextTokens
         )
     }
     /// Cloud execution is deliberately tracked separately from local model
@@ -720,17 +797,17 @@ final class CodingAssistantService: ObservableObject {
             return min(safe, activeModel.contextWindowTokens)
         }
         if isLlamaCppExecution {
-            return ggufProfile.inputBudget(requestedOutputTokens: effectiveGenerationSettings.maxTokens)
+            return ggufProfile.inputBudget(requestedOutputTokens: requestedOutputTokens,
+                                           contextTokens: ggufContextTokens)
         }
         let executionProfile = activeExecutionProfile
-        let deviceContextCap = (DeviceTierAdvisor.current == .max) ? 16_384 : 8_192
         let requestedOutput = min(
-            effectiveGenerationSettings.maxTokens,
+            requestedOutputTokens,
             DeviceSafetyMonitor.shared.recommendedMaxTokens
         )
         return executionProfile.inputBudget(
             modelContextWindowTokens: activeModel.contextWindowTokens,
-            deviceContextCap: deviceContextCap,
+            deviceContextCap: DeviceTierAdvisor.contextCap,
             requestedOutputTokens: requestedOutput
         )
     }
@@ -2020,8 +2097,17 @@ final class CodingAssistantService: ObservableObject {
                     ))
                 }
                 let gpuLayers = loadPolicy.gpuLayers
+                // Only the standard profile grows: compact Gemma and Bonsai
+                // keep the windows they were validated with.
+                let contextGrowth: LlamaCppVLM.ContextGrowth? = ggufProfile == .standard
+                    ? .init(
+                        ceiling: UInt32(DeviceTierAdvisor.contextCap),
+                        kvBudgetBytes: GGUFGenerationProfile.kvGrowthBudget(
+                            spareMemory: available - minimumNeeded,
+                            spareMetal: gpuLayers > 0 ? GGUFLoadPolicy.metalBudget - fileBytes : nil))
+                    : nil
                 Diagnostics.shared.breadcrumb(
-                    "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · available=\(available) · gpuLayers=\(gpuLayers) · storageBacked=\(loadPolicy.storageBacked)",
+                    "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · available=\(available) · gpuLayers=\(gpuLayers) · storageBacked=\(loadPolicy.storageBacked) · kvGrowthBudget=\(contextGrowth?.kvBudgetBytes ?? 0)",
                     category: "assistant"
                 )
                 let loaded = try await Task.detached(priority: .userInitiated) {
@@ -2029,11 +2115,16 @@ final class CodingAssistantService: ObservableObject {
                         llmPath: modelURL.path,
                         nThreads: 4,
                         contextSize: context,
+                        contextGrowth: contextGrowth,
                         gpuLayers: gpuLayers,
                         allowMiniCPMStreamingText: usesMiniCPM35B,
                         miniCPMTextCacheSlots: miniCPMTextProfile.cacheSlots
                     )
                 }.value
+                Diagnostics.shared.breadcrumb(
+                    "GGUF context · tokens=\(loaded.contextSize) · baseline=\(context) · gpu=\(loaded.usesGPU)",
+                    category: "assistant"
+                )
                 guard activeLoadID == loadID, activeModel.id == loadingModel.id else {
                     Diagnostics.shared.breadcrumb(
                         "discarded stale GGUF assistant load · \(loadingModel.id)",
@@ -2690,9 +2781,7 @@ final class CodingAssistantService: ObservableObject {
         ) ?? (activeExecutionLocation.isCloud ? nil
             : .publisherDefaults(for: activeModel.repoID, from: s, supportsThinking: activeThinkingSwitch))
         let requestedMaxTokens = min(
-            maxTokensOverride
-                ?? modelSettings?.maxTokens
-                ?? s.assistantMaxTokens,
+            maxTokensOverride ?? requestedOutputTokens,
             safety.recommendedMaxTokens
         )
         let safeMaxTokens = AssistantGenerationBudget.maxTokens(
@@ -2810,12 +2899,11 @@ final class CodingAssistantService: ObservableObject {
         let messagesForRuntime = isImportedGGUF
             ? ggufProfile.messagesForRuntime(effectiveMessages)
             : effectiveMessages
-        let deviceContextCap = (DeviceTierAdvisor.current == .max) ? 16_384 : 8_192
         let inputBudget = isImportedGGUF
-            ? ggufProfile.inputBudget(requestedOutputTokens: safeMaxTokens)
+            ? ggufProfile.inputBudget(requestedOutputTokens: safeMaxTokens, contextTokens: ggufContextTokens)
             : executionProfile.inputBudget(
                 modelContextWindowTokens: activeModel.contextWindowTokens,
-                deviceContextCap: deviceContextCap,
+                deviceContextCap: DeviceTierAdvisor.contextCap,
                 requestedOutputTokens: safeMaxTokens
             )
         let trimmedMessages = Self.trimToInputBudget(messagesForRuntime, maxTokens: inputBudget)
@@ -2873,7 +2961,7 @@ final class CodingAssistantService: ObservableObject {
             // backends also bound output by the exact remaining context; the
             // MiniCPM text path must not inherit Lens's 256-token response cap.
             let usesMiniCPM35B = ggufModel.usesMiniCPMStreamingText
-            let ggufMaxTokens = ggufProfile.clampedOutputTokens(safeMaxTokens)
+            let ggufMaxTokens = ggufProfile.clampedOutputTokens(safeMaxTokens, contextTokens: ggufContextTokens)
             let ggufPrompt = ggufProfile.prompt(
                 from: trimmedMessages,
                 template: usesMiniCPM35B ? .qwen3 : template,

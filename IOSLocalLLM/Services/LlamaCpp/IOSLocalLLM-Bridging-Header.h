@@ -31,6 +31,10 @@
 // ggml — needed by mtmd.h's struct declarations.
 #import "ggml.h"
 
+// gguf — reads a model file's header (per-layer KV heads) to size the
+// context window; llama.h only exposes scalar metadata.
+#import "gguf.h"
+
 // mtmd — multimodal helpers. Experimental upstream API; the
 // "WARNING: This API is experimental and subject to many BREAKING
 // CHANGES" notice in mtmd.h is real. We pin to a specific llama.cpp

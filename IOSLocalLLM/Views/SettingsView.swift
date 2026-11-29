@@ -1785,11 +1785,9 @@ private enum ResponseLength: String, CaseIterable, Hashable {
         }
     }
 
+    /// Ties go to the shorter tier, so only a real 4096 reads as "Full".
     static func nearest(_ tokens: Int) -> Self {
-        if tokens <= 512  { return .short }
-        if tokens <= 768  { return .normal }
-        if tokens <= 1280 { return .detailed }
-        return .full
+        allCases.min { abs($0.maxTokens - tokens) < abs($1.maxTokens - tokens) } ?? .detailed
     }
 }
 

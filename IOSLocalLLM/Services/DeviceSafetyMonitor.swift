@@ -190,19 +190,22 @@ final class DeviceSafetyMonitor: ObservableObject {
     /// mode" badge so the user knows clocks are reduced.
     var recommendedMaxTokens: Int {
         // Device-tier ceiling, folded in so a low-RAM device can't exceed its
-        // safe KV-cache budget even with thermal warnings off. Uses a generous
-        // 3× of DeviceTierAdvisor's per-tier value so the SHIPPING tiers don't
-        // regress: .max (1536×3=4608)→4096, .pro (1280×3=3840)→3840 ≈ no change;
-        // only hypothetical low-RAM tiers (lite 512×3=1536) get clamped down.
+        // safe KV-cache budget even with thermal warnings off: 3× the tier's
+        // default reply, so .max (3072×3) reaches the 8192 cool-device cap
+        // and .pro (2048×3) stops at 6144. The cool-device cap is half the
+        // largest window a runtime may hold (`DeviceTierAdvisor.contextCap`),
+        // which is what "Full" asks for; it was 4096 while every window was
+        // 4K, and cut a long page short on models that now get 16K.
         let tierCeiling = DeviceTierAdvisor.recommendedMaxTokens * 3
+        let coolCap = min(8_192, tierCeiling)
         // The .critical clamp is a safety measure and applies even when
         // the user opted out of thermal warnings; only the softer
         // .serious clamp is gated by the setting.
         if effectiveThermalState == .critical { return min(512, tierCeiling) }
-        guard AppSettings.shared.thermalWarningsEnabled else { return min(4096, tierCeiling) }
+        guard AppSettings.shared.thermalWarningsEnabled else { return coolCap }
         switch effectiveThermalState {
         case .serious:  return min(1536, tierCeiling)
-        default:        return min(4096, tierCeiling)   // .nominal, .fair, low-power
+        default:        return coolCap   // .nominal, .fair, low-power
         }
     }
 

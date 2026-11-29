@@ -648,6 +648,9 @@ struct ComposerContractView: View {
                     if ProcessInfo.processInfo.arguments.contains("-response-actions") {
                         Text("Start with one important task.").font(.body)
                         StudioGenerationRate(tokensPerSecond: 18.4)
+                        if ProcessInfo.processInfo.arguments.contains("-reply-cut-off") {
+                            ChatReplyContinueButton { status = "Continue" }
+                        }
                         StudioAnswerActionRow(footnote: "local_Ornith-1.5-9B-Q5_K_M · 16s",
                             onCopy: { status = "Copied" }, onRegenerate: { status = "Regenerate" },
                             onShare: { status = "Share" }, onSpeak: { status = "Read aloud" },

@@ -20,8 +20,14 @@ trim = service[service.index("    nonisolated static func trimToInputBudget("):
                service.index("    // MARK: - Vision input helper")]
 constants = "\n".join(declaration(service, rf'    nonisolated static let {name} = """.*?\n    """')
                        for name in ["systemPrompt", "compactGroundingPrompt", "responseFormattingPrompt"])
+# The profile reads Bonsai's bounded window; its presets need the app catalog.
+bonsai = (root / "IOSLocalLLM/Models/Bonsai25Catalog.swift").read_text()
+bonsai = bonsai[bonsai.index("enum Bonsai25Catalog {"):bonsai.index("    /// Appended to `AssistantModelCatalog.sourcePresets`.")] + "}\n"
+budget = ("enum AssistantGenerationBudget {\n"
+          + service[service.index("    /// The top reply-length tier"):service.index("    static func coreAIOutputTokens(")]
+          + "}\n")
 (destination / "AssistantContextContract.swift").write_text(
-    "import Foundation\n" + profile + "\nextension CodingAssistantService {\n"
+    "import Foundation\n" + profile + "\n" + bonsai + budget + "extension CodingAssistantService {\n"
     + constants + "\n" + context + trim + "\n}\n")
 
 store = (root / "IOSLocalLLM/Models/ConversationStore.swift").read_text()
@@ -40,6 +46,9 @@ addenda = "\n".join(declaration(tools, rf'    static let {name} = """.*?\n    ""
 # the Foundation profile/prompt tests, rather than mocking those runtimes.
 profile_tests = (root / "IOSLocalLLMTests/GGUFGenerationProfileTests.swift").read_text()
 profile_tests = profile_tests[:profile_tests.index("    func test_prefixCache_reusesSharedTokens()")]
+saved_settings = profile_tests.index("    @MainActor\n    func test_bonsai25DefaultOutputAndSavedOverride()")
+profile_tests = (profile_tests[:saved_settings]
+                 + profile_tests[profile_tests.index("    func test_llamaAndGemma3Imports_getStandardProfile()"):])
 (tests / "GGUFGenerationProfileTests.swift").write_text(
     "import XCTest\n@testable import IOSLocalLLM\n"
     + profile_tests[profile_tests.index("final class GGUFGenerationProfileTests:"):] + "}\n")

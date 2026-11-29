@@ -451,6 +451,17 @@ final class NativeUIFlows: XCTestCase {
         XCTAssertEqual(field.value as? String, "Which language model")
         XCTAssertFalse(keyboard.exists)
     }
+    @MainActor func testCutOffReplyOffersContinue() {
+        let app = launch(["-response-actions", "-reply-cut-off"])
+        let resume = app.buttons["chat.reply.continue"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        XCTAssertEqual(resume.label, "Continue")
+        XCTAssertGreaterThanOrEqual(resume.frame.height, 44)
+        XCTAssertLessThan(resume.frame.maxY, app.buttons["Copy"].frame.minY + 1)
+        capture("reply-cut-off-continue")
+        resume.tap()
+        XCTAssertEqual(app.staticTexts["submission.status"].label, "Continue")
+    }
     @MainActor func testRejectedSubmissionPreservesDraftAndAttachments() {
         let app = launch(["-reject", "-attachments"])
         let field = app.descendants(matching: .any).matching(identifier: "chat.composer.text").firstMatch

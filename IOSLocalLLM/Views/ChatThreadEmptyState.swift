@@ -50,6 +50,26 @@ struct ChatThreadEmptyState: View {
     }
 }
 
+/// One-tap resume under a reply that stopped at its token budget. The same
+/// glass control as the retry notice, with the follow-up menu's label and
+/// symbol, so the two ways to continue read as one command.
+struct ChatReplyContinueButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label {
+                Text(odKey: QuickActionKind.continueReply.label)
+            } icon: {
+                Image(systemName: QuickActionKind.continueReply.systemImage)
+            }
+        }
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        .accessibilityIdentifier("chat.reply.continue")
+    }
+}
+
 struct ChatReplyFailureNotice: View {
     let detail: String
     let canRetry: Bool

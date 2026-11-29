@@ -175,6 +175,67 @@ final class GGUFGenerationProfileTests: XCTestCase {
         )
     }
 
+    // MARK: - Adaptive window
+
+    /// LFM3-Omni 2B: 11 attention layers of 4 KV heads, 128-wide keys/values.
+    private let lfm3KVBytes = GGUFGenerationProfile.kvBytesPerToken(
+        kvHeadsPerLayer: [0, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0],
+        keyLength: 128, valueLength: 128)
+    /// Qwen3 4B: 36 layers of 8 KV heads, 128-wide.
+    private let qwen4BKVBytes = GGUFGenerationProfile.kvBytesPerToken(
+        kvHeadsPerLayer: Array(repeating: 8, count: 36), keyLength: 128, valueLength: 128)
+
+    func test_adaptiveWindow_followsModelCostAndDeviceHeadroom() {
+        XCTAssertEqual(lfm3KVBytes, 22_528)
+        XCTAssertEqual(qwen4BKVBytes, 147_456)
+        // 12 GB iPhone: ~4 GB spare after load headroom, ~5.8 GB Metal spare.
+        let budget = GGUFGenerationProfile.kvGrowthBudget(
+            spareMemory: 4_000_000_000, spareMetal: 5_800_000_000)
+        XCTAssertEqual(budget, 1_000_000_000)
+        func window(_ kv: Int64, trained: Int = 128_000, budget: Int64, ceiling: Int = 16_384) -> Int {
+            GGUFGenerationProfile.adaptiveContextTokens(
+                baseline: 4_096, trained: trained, kvBytesPerToken: kv,
+                kvBudgetBytes: budget, ceiling: ceiling)
+        }
+        // The small model takes the whole device cap (277 MB of extra KV)...
+        XCTAssertEqual(window(lfm3KVBytes, budget: budget), 16_384)
+        // ...a 4B model stops at 8K (604 MB fits, 1.8 GB does not)...
+        XCTAssertEqual(window(qwen4BKVBytes, budget: budget), 8_192)
+        // ...and a 6 GB file that leaves Metal 400 MB keeps the validated 4K.
+        XCTAssertEqual(window(qwen4BKVBytes, budget: GGUFGenerationProfile.kvGrowthBudget(
+            spareMemory: 4_000_000_000, spareMetal: 400_000_000)), 4_096)
+        // Never past what the model was trained for or the tier allows.
+        XCTAssertEqual(window(lfm3KVBytes, trained: 8_192, budget: budget), 8_192)
+        XCTAssertEqual(window(lfm3KVBytes, budget: budget, ceiling: 8_192), 8_192)
+        // No memory to spare, or unreadable metadata: the validated window.
+        XCTAssertEqual(window(lfm3KVBytes, budget: GGUFGenerationProfile.kvGrowthBudget(
+            spareMemory: -1, spareMetal: nil)), 4_096)
+        XCTAssertEqual(window(0, budget: budget), 4_096)
+    }
+
+    func test_grownWindow_carriesLongRepliesAndLongerPrompts() {
+        let profile = GGUFGenerationProfile.standard
+        XCTAssertEqual(profile.clampedOutputTokens(8_192, contextTokens: 16_384), 8_192)
+        XCTAssertEqual(profile.inputBudget(requestedOutputTokens: 8_192, contextTokens: 16_384), 8_176)
+        XCTAssertEqual(GGUFGenerationProfile.outputTokenCap(
+            isGGUF: true, profile: profile, requested: 8_192, thermalCap: 8_192, contextTokens: 16_384
+        ), 8_192)
+        // The compact Gemma workaround ignores a window it never grows.
+        XCTAssertEqual(GGUFGenerationProfile.compact.inputBudget(
+            requestedOutputTokens: 8_192, contextTokens: 16_384), 320)
+    }
+
+    func test_fullLength_asksForHalfTheWindow() {
+        func requested(_ setting: Int, _ window: Int) -> Int {
+            AssistantGenerationBudget.requestedOutputTokens(setting: setting, windowTokens: window)
+        }
+        XCTAssertEqual(requested(4_096, 16_384), 8_192)   // Full on a 16K window
+        XCTAssertEqual(requested(4_096, 8_192), 4_096)    // Bonsai 2.5: unchanged
+        XCTAssertEqual(requested(4_096, 2_048), 4_096)    // rotating 2K MLX: unchanged
+        XCTAssertEqual(requested(4_096, 0), 4_096)        // window unknown
+        XCTAssertEqual(requested(3_072, 16_384), 3_072)   // shorter tiers stand
+    }
+
     func test_outputTokenCap_nonGGUFIgnoresProfile() {
         XCTAssertEqual(
             GGUFGenerationProfile.outputTokenCap(

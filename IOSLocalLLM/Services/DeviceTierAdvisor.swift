@@ -72,6 +72,9 @@ enum DeviceTierAdvisor {
         }
     }
 
+    /// Largest context window any local runtime may hold on this device.
+    static var contextCap: Int { current == .max ? 16_384 : 8_192 }
+
     /// Tier-appropriate response length cap (max tokens). Conservative on
     /// low-RAM devices so the KV cache doesn't stress limited GPU memory.
     static var recommendedMaxTokens: Int {

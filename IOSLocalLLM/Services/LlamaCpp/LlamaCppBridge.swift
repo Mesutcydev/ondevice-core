@@ -105,8 +105,15 @@ final class LlamaCppVLM: @unchecked Sendable {
     private var cachedSequence: [llama_token] = []
     private var cacheUsableForContinue = false
 
+    /// The window this instance decodes in; larger than the requested size
+    /// when `ContextGrowth` found room for more.
+    var contextSize: Int { Int(configuredContextSize) }
+
+    /// False once the window is full: the caller then re-prefills the newest
+    /// part of the reply instead of resuming a KV with no room left.
     var hasContinuableCache: Bool {
         cacheUsableForContinue && ctx != nil && !cachedSequence.isEmpty && mtmdCtx == nil
+            && cachedSequence.count + 1 < contextSize
     }
 
     func invalidateTokenCache() {
@@ -145,9 +152,58 @@ final class LlamaCppVLM: @unchecked Sendable {
     /// False when the model runs on CPU, including after a Metal fallback.
     let usesGPU: Bool
 
+    /// Lets a load widen its window past `contextSize`, up to `ceiling`,
+    /// while the extra KV cache fits `kvBudgetBytes`.
+    struct ContextGrowth: Sendable {
+        let ceiling: UInt32
+        let kvBudgetBytes: Int64
+    }
+
+    /// KV bytes per context token from the GGUF's own header; 0 if a key is
+    /// missing or oddly typed, which keeps the requested window. Read with
+    /// ggml's reader because `llama_model_meta_val_str` drops arrays, and
+    /// LFM's KV heads are one value per layer (zero for convolution blocks).
+    private static func kvBytesPerToken(path: String) -> Int64 {
+        guard let gguf = gguf_init_from_file(path, gguf_init_params(no_alloc: true, ctx: nil)) else {
+            return 0
+        }
+        defer { gguf_free(gguf) }
+        let archID = gguf_find_key(gguf, "general.architecture")
+        guard archID >= 0, gguf_get_kv_type(gguf, archID) == GGUF_TYPE_STRING,
+              let arch = gguf_get_val_str(gguf, archID).map({ String(cString: $0) })
+        else { return 0 }
+        // A scalar, or one value per layer.
+        func numbers(_ suffix: String) -> [Int] {
+            let id = gguf_find_key(gguf, "\(arch).\(suffix)")
+            guard id >= 0 else { return [] }
+            let type = gguf_get_kv_type(gguf, id)
+            if type == GGUF_TYPE_UINT32 { return [Int(gguf_get_val_u32(gguf, id))] }
+            guard type == GGUF_TYPE_ARRAY,
+                  gguf_get_arr_type(gguf, id) == GGUF_TYPE_UINT32
+                    || gguf_get_arr_type(gguf, id) == GGUF_TYPE_INT32,
+                  let data = gguf_get_arr_data(gguf, id)
+            else { return [] }
+            return UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt32.self),
+                                       count: gguf_get_arr_n(gguf, id)).map { Int($0) }
+        }
+        guard let layers = numbers("block_count").first, layers > 0,
+              let heads = numbers("attention.head_count").max(), heads > 0,
+              let embedding = numbers("embedding_length").first
+        else { return 0 }
+        var kvHeads = numbers("attention.head_count_kv")
+        if kvHeads.isEmpty { kvHeads = [heads] }
+        if kvHeads.count == 1 { kvHeads = Array(repeating: kvHeads[0], count: layers) }
+        let headLength = embedding / heads
+        return GGUFGenerationProfile.kvBytesPerToken(
+            kvHeadsPerLayer: kvHeads,
+            keyLength: numbers("attention.key_length").first ?? headLength,
+            valueLength: numbers("attention.value_length").first ?? headLength)
+    }
+
     private static func loadModelAndContext(
-        llmPath: String, nThreads: Int32, contextSize: UInt32, gpuLayers: Int32
-    ) throws -> (OpaquePointer, OpaquePointer) {
+        llmPath: String, nThreads: Int32, contextSize: UInt32, gpuLayers: Int32,
+        growth: ContextGrowth? = nil
+    ) throws -> (OpaquePointer, OpaquePointer, UInt32) {
         var modelParams = llama_model_default_params()
         modelParams.load_mode = LLAMA_LOAD_MODE_MMAP
         modelParams.n_gpu_layers = gpuLayers
@@ -168,6 +224,14 @@ final class LlamaCppVLM: @unchecked Sendable {
         guard let m = loaded else {
             throw LlamaCppError.modelLoadFailed(llmPath)
         }
+        let contextSize = growth.map {
+            UInt32(GGUFGenerationProfile.adaptiveContextTokens(
+                baseline: Int(contextSize),
+                trained: Int(llama_model_n_ctx_train(m)),
+                kvBytesPerToken: kvBytesPerToken(path: llmPath),
+                kvBudgetBytes: $0.kvBudgetBytes,
+                ceiling: Int($0.ceiling)))
+        } ?? contextSize
         // n_batch is the max tokens per llama_decode call; image embeddings
         // can arrive in larger batches than typical text, so we bump above
         // the 32-token default.
@@ -185,7 +249,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             llama_model_free(m)
             throw LlamaCppError.contextInitFailed
         }
-        return (m, c)
+        return (m, c, contextSize)
     }
 
     /// Runs one token through every weight, KV, and compute buffer, which is
@@ -213,12 +277,12 @@ final class LlamaCppVLM: @unchecked Sendable {
         mmprojPath: String? = nil,
         nThreads: Int32 = Int32(ProcessInfo.processInfo.activeProcessorCount),
         contextSize: UInt32 = 4096,
+        contextGrowth: ContextGrowth? = nil,
         gpuLayers: Int32 = 999,
         allowMiniCPMStreamingText: Bool = false,
         miniCPMTextCacheSlots: UInt32 = 16
     ) throws {
         self.configuredThreads = nThreads
-        self.configuredContextSize = contextSize
         self.usesMiniCPMInstructTemplate = MiniCPMV47Catalog.usesInstructVisionPrompt(for: llmPath)
         self.usesLFM3VisionTemplate = LFM3Catalog.isVision(llmPath)
         self.isOmni = LFM3Catalog.isOmni(llmPath)
@@ -243,6 +307,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                 }
             }
             usesGPU = true
+            configuredContextSize = contextSize
             return
         }
         Self.ensureBackendInit()
@@ -250,25 +315,28 @@ final class LlamaCppVLM: @unchecked Sendable {
         // 1–2. Load the text LLM (mmap: weights stay file-backed and are not
         //      charged to the app's jetsam footprint on Metal or CPU) and
         //      create the inference context.
-        var (m, c) = try Self.loadModelAndContext(
+        var growth = contextGrowth
+        var layers = gpuLayers
+        var (m, c, context) = try Self.loadModelAndContext(
             llmPath: llmPath, nThreads: nThreads,
-            contextSize: contextSize, gpuLayers: gpuLayers
+            contextSize: contextSize, gpuLayers: layers, growth: growth
         )
         // Metal has its own residency cap (~6.8–7.7 GiB on a 12 GB iPhone,
         // below `recommendedMaxWorkingSetSize`), enforced only when a command
         // buffer runs. Prove the placement with one decode; if Metal refuses,
-        // reload on CPU, which is slower but has the same small footprint.
-        if gpuLayers > 0, !Self.decodesOneToken(ctx: c, model: m) {
+        // give up a grown window first, then reload on CPU, which is slower
+        // but has the same small footprint.
+        while layers > 0, !Self.decodesOneToken(ctx: c, model: m) {
             llama_free(c)
             llama_model_free(m)
-            (m, c) = try Self.loadModelAndContext(
+            if context > contextSize { growth = nil } else { layers = 0 }
+            (m, c, context) = try Self.loadModelAndContext(
                 llmPath: llmPath, nThreads: nThreads,
-                contextSize: contextSize, gpuLayers: 0
+                contextSize: contextSize, gpuLayers: layers, growth: growth
             )
-            self.usesGPU = false
-        } else {
-            self.usesGPU = gpuLayers > 0
         }
+        self.usesGPU = layers > 0
+        self.configuredContextSize = context
         self.model = m
         self.ctx = c
 
@@ -359,6 +427,13 @@ final class LlamaCppVLM: @unchecked Sendable {
 
     // MARK: - Text generation
 
+    /// Tokens the repetition penalty looks back over: llama.cpp's default,
+    /// which is what a model card's bare `--repeat-penalty` assumes. This was
+    /// -1, which `llama_sampler_init_penalties` clamps to 0 and treats as
+    /// "disabled" (only llama.cpp's CLI layer reads -1 as the whole context),
+    /// so the setting never reached a GGUF chat.
+    private static let repetitionWindow: Int32 = 64
+
     /// Sampler settings for one text-generation request. Built into a fresh
     /// llama.cpp chain per call in the canonical order (penalties → top-k →
     /// top-p → temp → dist), so the user's settings actually reach imported
@@ -424,7 +499,8 @@ final class LlamaCppVLM: @unchecked Sendable {
         addTextOnlyBias(samp, model: m)
         if spec.repetitionPenalty != 1.0 {
             llama_sampler_chain_add(samp, llama_sampler_init_penalties(
-                llama_vocab_n_tokens(llama_model_get_vocab(m)), -1, spec.repetitionPenalty, 0.0, 0.0
+                llama_vocab_n_tokens(llama_model_get_vocab(m)), Self.repetitionWindow,
+                spec.repetitionPenalty, 0.0, 0.0
             ))
         }
         if spec.topK > 0 {
@@ -689,7 +765,8 @@ final class LlamaCppVLM: @unchecked Sendable {
         addTextOnlyBias(samp, model: m)
         if spec.repetitionPenalty != 1.0 {
             llama_sampler_chain_add(samp, llama_sampler_init_penalties(
-                llama_vocab_n_tokens(llama_model_get_vocab(m)), -1, spec.repetitionPenalty, 0.0, 0.0
+                llama_vocab_n_tokens(llama_model_get_vocab(m)), Self.repetitionWindow,
+                spec.repetitionPenalty, 0.0, 0.0
             ))
         }
         if spec.topK > 0 {
@@ -698,6 +775,10 @@ final class LlamaCppVLM: @unchecked Sendable {
         llama_sampler_chain_add(samp, llama_sampler_init_top_p(spec.topP, 1))
         llama_sampler_chain_add(samp, llama_sampler_init_temp(spec.temperature))
         llama_sampler_chain_add(samp, llama_sampler_init_dist(spec.seed ?? LLAMA_DEFAULT_SEED))
+
+        for token in cachedSequence.suffix(Int(Self.repetitionWindow)) {
+            llama_sampler_accept(samp, token)
+        }
 
         let vocab = llama_model_get_vocab(m)
         let promptTokenCount = cachedSequence.count

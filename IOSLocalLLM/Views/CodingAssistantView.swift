@@ -1995,9 +1995,9 @@ struct CodingAssistantView: View {
     /// moved to the Add sheet.
     private func transcriptRow(_ msg: ChatMessage) -> some View {
                                 VStack(spacing: 0) {
-                                    MessageBubble(message: msg) { imgData in
+                                    MessageBubble(message: msg, onAnalyzeImage: { imgData in
                                         analyzeImageWithVLM(imageData: imgData)
-                                    }
+                                    }, onContinue: continueAction(for: msg))
                                         .equatable()
                                         .contextMenu {
                                             Button {
@@ -2055,6 +2055,15 @@ struct CodingAssistantView: View {
                                         .padding(.bottom, StudioSpacing.xs)
                                     }
                                 }
+    }
+
+    /// Non-nil only for the newest reply, and only while it can be resumed.
+    private func continueAction(for msg: ChatMessage) -> (() -> Void)? {
+        guard msg.hitTokenLimit == true, !isGenerating, assistant.canGenerateSelectedTarget,
+              let index = AssistantActivity.continuationMessageIndex(in: messages),
+              messages[index].id == msg.id
+        else { return nil }
+        return { continueTruncatedReply() }
     }
 
     /// Chat options. Everyday actions form the compact row at the top;
@@ -5131,6 +5140,8 @@ struct MessageBubble: View, Equatable {
     let message: ChatMessage
     @State private var toolExpanded = false
     var onAnalyzeImage: ((Data) -> Void)? = nil
+    /// Set when this reply stopped at its token budget and can be resumed.
+    var onContinue: (() -> Void)? = nil
     @Environment(\.displayScale) private var displayScale
     @Environment(\.koduTheme) private var T
 
@@ -5152,7 +5163,8 @@ struct MessageBubble: View, Equatable {
         lhs.message.role == rhs.message.role &&
         lhs.message.generationModelID == rhs.message.generationModelID &&
         lhs.message.generationExecutionLocation == rhs.message.generationExecutionLocation &&
-        lhs.message.hitTokenLimit == rhs.message.hitTokenLimit
+        lhs.message.hitTokenLimit == rhs.message.hitTokenLimit &&
+        (lhs.onContinue == nil) == (rhs.onContinue == nil)
     }
 
     var body: some View {
@@ -5271,6 +5283,10 @@ struct MessageBubble: View, Equatable {
                 }
                 .foregroundColor(S.ink3)
                 .accessibilityElement(children: .combine)
+            }
+
+            if let onContinue {
+                ChatReplyContinueButton(action: onContinue)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

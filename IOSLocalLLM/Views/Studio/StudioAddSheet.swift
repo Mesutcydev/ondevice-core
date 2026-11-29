@@ -145,6 +145,7 @@ struct StudioAnswerStyleView: View {
                     choiceRow(title: option.label, subtitle: subtitle(forLength: option.label),
                               selected: StudioAnswerStyle.lengthLabel == option.label) {
                         settings.assistantMaxTokens = option.tokens
+                        settings.hasPickedResponseLength = true
                     }
                 }
             }

@@ -3,9 +3,14 @@
 Liquid AI released LFM3 on October 27, 2026. Token AI's experimental build
 adds the publisher's LFM3 1.7B text model and LFM3 VL 2B image model, both in
 QAD Q4_0 GGUF. The vision download also contains the matching Q8_0 projector.
-The app uses a bounded 4,096-token runtime context and existing residency,
-memory, cancellation, and thermal controls. The model's larger advertised
-context is not allocated by this integration.
+The app sizes the runtime context at load: it starts from 4,096 tokens and
+doubles while the model was trained for the larger window, the device tier
+allows it (16,384 on 12 GB phones, 8,192 otherwise) and the extra KV cache
+fits a quarter of the memory left after load headroom. LFM3's KV costs about
+22 KB per token (11 attention layers of 4 KV heads; read from the GGUF
+header), so it gets the full tier window, while a 4B model at 147 KB per token
+stops at 8,192. The model's 128K trained context is never allocated. The
+existing residency, memory, cancellation, and thermal controls still apply.
 
 The normal build continues to use llama.cpp b11558. LFM3 requires b11938, so
 the experimental framework is built separately and the catalog is hidden
@@ -21,7 +26,14 @@ their whitespace exactly. As in Liquid's parser, a reply may answer before its
 call; the call runs only when calls end the reply outside Markdown code, and
 the answer text stays visible. Without a saved per-model profile, LFM3 chat
 samples with the model card's values (temperature 0.1, top-k 50, repeat
-penalty 1.1). LFM3-Omni-2B (Q4_0 with the Q8_0 projector) is offered only
+penalty 1.1 over the last 64 tokens). Until 2026-11-29 the bridge passed a
+penalty window of -1, which `llama_sampler_init_penalties` treats as
+disabled, so no GGUF chat had a repetition penalty. A Mac replay that day
+(LFM3-Omni 2B Q4_0, "Create a pagoda garden in a single HTML file", b11960)
+shows what a longer reply budget cannot fix: the model either returns a
+small complete page in 450-600 tokens (thinking on, or some seeds at
+temperature 0.7) or repeats CSS rules until the budget ends, at 3,072 and at
+8,192 tokens, with the penalty off, on, or over the whole context. LFM3-Omni-2B (Q4_0 with the Q8_0 projector) is offered only
 in `LFM3_OMNI` builds. It answers about images through the LFM3 VL path and
 about videos (frames plus soundtrack) through `OmniVideoInput.swift`, a port of
 b11960's mtmd-helper video reader to AVFoundation; see `Docs/LFM3_OMNI_PLAN.md`.
