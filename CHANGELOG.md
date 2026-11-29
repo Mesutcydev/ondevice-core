@@ -3,6 +3,21 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and intends to use semantic version tags for source releases.
 
+## [2.3.1] - 2026-11-29 (TestFlight, not yet on the App Store)
+
+- Imported GGUF models no longer share one fixed 4,096-token context. The
+  window is sized at load from the model's own KV cost and the memory that is
+  free: up to 16,384 tokens on 12 GB iPhones and 8,192 on others. LFM3 gets the
+  full window; larger models keep 4,096 or 8,192.
+- "Full" response length now means half the active window instead of a flat
+  4,096 tokens, so a long page can reach 8,192 tokens on a 12 GB iPhone.
+- A Continue button appears under a reply that stopped at its token limit and
+  resumes it in the same message.
+- The repetition penalty now reaches GGUF chats; it had been disabled by an
+  invalid window value.
+- Settings shows the response length that is actually set, and a length picked
+  in the composer sheet survives a relaunch.
+
 ## [2.3] - 2026-11-26
 
 - Added the optional Ternary Bonsai 2.5 27B PTQ1_0 text model for on-device
