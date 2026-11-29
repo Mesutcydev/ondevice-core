@@ -1,0 +1,6 @@
+• Longer replies on small models: LFM3 and other small GGUF models now get a context window sized to the model and the device, up to 16,384 tokens on 12 GB iPhones. With Response length set to Full, one reply can use up to half of that window.
+• Continue: when a reply stops at the token limit, a Continue button appears under it and resumes in the same message.
+• The repetition penalty now applies to GGUF models.
+• Settings shows the Response length that is actually set, and a length picked in the composer is kept after a relaunch.
+
+Please test LFM3 on a 12 GB iPhone: set Response length to Full, ask for a complete HTML page and check reply length, speed, heat and memory. If the reply stops at the limit, tap Continue. If the model starts repeating itself, try Thinking mode or a larger model such as Bonsai 2.5.
