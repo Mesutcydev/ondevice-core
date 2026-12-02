@@ -92,7 +92,7 @@ final class BridgeManager: ObservableObject {
 
     /// Called by BridgeServer on the main actor during /v1/pair.
     func verifyAndConsumeNonce(_ nonce: String) -> Bool {
-        guard !currentNonce.isEmpty, nonce == currentNonce else { return false }
+        guard !currentNonce.isEmpty, Self.constantTimeEqual(nonce, currentNonce) else { return false }
         if let issued = nonceIssuedAt,
            Date().timeIntervalSince(issued) > Self.nonceTTL {
             currentNonce = ""
@@ -102,6 +102,21 @@ final class BridgeManager: ObservableObject {
         currentNonce = ""   // one-time use
         nonceIssuedAt = nil
         return true
+    }
+
+    private static func constantTimeEqual(_ a: String, _ b: String) -> Bool {
+        let ab = Array(a.utf8), bb = Array(b.utf8)
+        guard ab.count == bb.count else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<ab.count { diff |= ab[i] ^ bb[i] }
+        return diff == 0
+    }
+
+    private static func isLocalBridgeHost(_ host: String) -> Bool {
+        let lower = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        if lower == "localhost" || lower.hasSuffix(".local") { return true }
+        return URLSafetyValidator.isPrivateOrReserved(lower)
     }
 
     // MARK: - Pairing Callback
@@ -209,6 +224,10 @@ final class BridgeManager: ObservableObject {
         // TLS when the Mac advertised a cert fingerprint in its QR;
         // pin that leaf so a LAN MITM can't intercept the nonce/bearer.
         // Legacy plaintext Macs (no fingerprint) still pair over http.
+        guard Self.isLocalBridgeHost(payload.macHost) else {
+            pairingPhase = .failed("Mac pairing is only allowed on your local network.")
+            return
+        }
         let scheme = payload.macCertFingerprint != nil ? "https" : "http"
         guard let bodyData = try? JSONSerialization.data(withJSONObject: body),
               let url = URL(string: "\(scheme)://\(payload.macHost):\(payload.pairingPort)/v1/pair") else {
@@ -226,6 +245,11 @@ final class BridgeManager: ObservableObject {
         let session: URLSession = pinDelegate.map {
             URLSession(configuration: .ephemeral, delegate: $0, delegateQueue: nil)
         } ?? .shared
+        defer {
+            if pinDelegate != nil {
+                session.finishTasksAndInvalidate()
+            }
+        }
 
         do {
             let (data, resp) = try await session.data(for: req)
@@ -237,15 +261,20 @@ final class BridgeManager: ObservableObject {
                 // succeeds, the iPhone just can't initiate /v1/agent
                 // calls until that Mac updates.
                 let resp = (try? JSONDecoder().decode(MacPairResponse.self, from: data))
-                try? BridgePairingStore.shared.save(
-                    token:          token,
-                    clientName:     payload.macName,
-                    macBearerToken: resp?.macBearerToken,
-                    macHost:        payload.macHost,
-                    macAgentPort:   resp?.agentPort.map(UInt16.init)
-                        ?? payload.pairingPort,
-                    macCertFingerprint: payload.macCertFingerprint
-                )
+                let validatedAgentPort = resp?.agentPort.flatMap { UInt16(exactly: $0) } ?? payload.pairingPort
+                do {
+                    try BridgePairingStore.shared.save(
+                        token:          token,
+                        clientName:     payload.macName,
+                        macBearerToken: resp?.macBearerToken,
+                        macHost:        payload.macHost,
+                        macAgentPort:   validatedAgentPort,
+                        macCertFingerprint: payload.macCertFingerprint
+                    )
+                } catch {
+                    pairingPhase = .failed("Could not store pairing credentials in Keychain.")
+                    return
+                }
                 refreshPairedClients()
                 onPaired(clientName: payload.macName)
                 pairingPhase = .paired(macName: payload.macName)

@@ -122,12 +122,15 @@ final class Edge0RuntimeBackend: RuntimeEngineBackend, RuntimeParityProbing {
             }
         }
         let engine = Edge0Engine()
-        try await engine.load(configuration: .init(
+        let config = Edge0Engine.Configuration(
             modelDirectory: directory,
             expertPoolSlots: poolSlots,
             expertPoolBytes: poolBytes,
             maxConcurrentReads: Edge0EnginePreferences.expertLoadConcurrency
-        ))
+        )
+        try await MLXGenerationGate.shared.run {
+            try await engine.load(configuration: config)
+        }
         engine8B = engine
         loadedFamily = .bailing8B
         Diagnostics.shared.breadcrumb(
@@ -174,12 +177,15 @@ final class Edge0RuntimeBackend: RuntimeEngineBackend, RuntimeParityProbing {
         // (and any 2/4/6 experiment) never reached this family.
         let readConcurrency = Edge0EnginePreferences.expertLoadConcurrency
         let engine = Edge0_35BEngine()
-        try await engine.load(configuration: .init(
+        let config = Edge0_35BEngine.Configuration(
             modelDirectory: directory,
             expertPoolSlots: poolSlots,
             expertPoolBytes: poolBytes,
             maxConcurrentReads: readConcurrency
-        ))
+        )
+        try await MLXGenerationGate.shared.run {
+            try await engine.load(configuration: config)
+        }
         engine35B = engine
         loadedFamily = .qwen35MoE
         budget35B = budget
@@ -198,8 +204,12 @@ final class Edge0RuntimeBackend: RuntimeEngineBackend, RuntimeParityProbing {
     }
 
     func unload() async {
-        generationTask?.cancel()
+        let running = generationTask
         generationTask = nil
+        running?.cancel()
+        engine8B?.cancel()
+        engine35B?.cancel()
+        await running?.value
         if let engine8B {
             await engine8B.unload()
         }
@@ -759,26 +769,34 @@ final class Edge0RuntimeBackend: RuntimeEngineBackend, RuntimeParityProbing {
                             continuation.finish()
                         }
                     }
+                    let capturedMessages = templatedMessages
+                    let capturedOptions = engineOptions
                     switch family {
                     case .bailing8B:
                         guard let engine8B else {
                             throw RuntimeError.noActiveModel
                         }
-                        try await engine8B.generate(
-                            messages: templatedMessages,
-                            options: engineOptions,
-                            onEvent: relay
-                        )
+                        try await MLXGenerationGate.shared.run {
+                            try await engine8B.generate(
+                                messages: capturedMessages,
+                                options: capturedOptions,
+                                onEvent: relay
+                            )
+                        }
                     case .qwen35MoE:
                         guard let engine35B else {
                             throw RuntimeError.noActiveModel
                         }
-                        try await engine35B.generate(
-                            messages: templatedMessages,
-                            options: engineOptions,
-                            onEvent: relay
-                        )
+                        try await MLXGenerationGate.shared.run {
+                            try await engine35B.generate(
+                                messages: capturedMessages,
+                                options: capturedOptions,
+                                onEvent: relay
+                            )
+                        }
                     }
+                } catch is MLXGenerationGate.Cancelled {
+                    continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
                 }

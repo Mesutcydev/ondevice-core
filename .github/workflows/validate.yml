@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Validate repository contents
         run: ./scripts/validate_open_source.sh
+      - name: Run Python verification tests
+        run: python3 -m unittest discover -s scripts/tests -v
 
   voice-orb:
     runs-on: macos-15
@@ -23,3 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Test VoiceAgentOrb
         run: swift test --package-path Packages/VoiceAgentOrb
+      - name: Run portable host policy tests
+        run: |
+          ./scripts/test_studio_policies.sh
+          ./scripts/test_memory_budgets.sh

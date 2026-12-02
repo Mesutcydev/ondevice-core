@@ -110,6 +110,10 @@ struct ODVoiceLibraryView: View {
                     .menuOrder(.fixed)
                     .labelStyle(.iconOnly)
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    ODKeyboardDismissKey(focus: $searchFocused)
+                    Spacer(minLength: 0)
+                }
             }
         }
         .tint(ODPalette.text)
@@ -173,6 +177,7 @@ struct ODVoiceLibraryView: View {
             }
         }
         .pickerStyle(.menu).labelsHidden().frame(minHeight: ODLayout.minimumHit)
+        .accessibilityLabel(Text("Language", bundle: .module))
         .accessibilityIdentifier("voice.language")
     }
 

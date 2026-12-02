@@ -29,9 +29,47 @@ final class ConversationStore: ObservableObject {
     /// It isn't empty, so nothing may replace it. Guarded by `writeLock`.
     private var fileIsUnreadable = false
 
+    static var defaultDirectoryURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Conversations", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    static var defaultFileURL: URL {
+        defaultDirectoryURL.appendingPathComponent("conversations.json")
+    }
+
+    /// Migrates pre-2.3.2 `Documents/conversations.json` into Application Support
+    /// so `UIFileSharingEnabled` (used for model folders) does not expose private
+    /// chat transcripts in the Files app.
+    private static func resolveDefaultFileURL() -> URL {
+        let fm = FileManager.default
+        let target = defaultFileURL
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let legacy = docs.appendingPathComponent("conversations.json")
+        if !fm.fileExists(atPath: target.path), fm.fileExists(atPath: legacy.path) {
+            do {
+                try fm.moveItem(at: legacy, to: target)
+            } catch {
+                return legacy
+            }
+        }
+        // Move any legacy unreadable recovery copies alongside the migrated store.
+        let targetDir = target.deletingLastPathComponent()
+        for name in (try? fm.contentsOfDirectory(atPath: docs.path)) ?? []
+        where name.hasPrefix(Self.unreadableCopyPrefix) {
+            let src = docs.appendingPathComponent(name)
+            let dst = targetDir.appendingPathComponent(name)
+            if !fm.fileExists(atPath: dst.path) {
+                try? fm.moveItem(at: src, to: dst)
+            }
+        }
+        return target
+    }
+
     init(fileURL: URL? = nil) {
-        self.fileURL = fileURL ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("conversations.json")
+        self.fileURL = fileURL ?? Self.resolveDefaultFileURL()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         decoder.dateDecodingStrategy = .iso8601

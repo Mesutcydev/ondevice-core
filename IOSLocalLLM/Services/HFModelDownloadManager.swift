@@ -773,7 +773,7 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
                 BackgroundDownloadCoordinator.shared.fail(jobID: backgroundDownloadID)
                 state = .failed("Download is incomplete (\(names)). Retry the download.")
                 DownloadLiveActivityManager.shared.fail(
-                    repoID: repoID,
+                    repoID: backgroundDownloadID,
                     reason: "Incomplete files"
                 )
                 return
@@ -1313,6 +1313,7 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
                     )
                 }
                 guard isComplete(meta) else {
+                    try? FileManager.default.removeItem(at: destination)
                     throw NSError(domain: "HFDownload", code: Self.checksumMismatchCode,
                                   userInfo: [NSLocalizedDescriptionKey:
                                     "Incomplete file \(meta.name) — retry the download."])
@@ -1438,6 +1439,7 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
             // alive until the loop ended (2 GB hashed peaked at 2.2 GB), and
             // iOS killed the app right as a big download finished.
             while try autoreleasepool(invoking: { () throws -> Bool in
+                try Task.checkCancellation()
                 guard let chunk = try handle.read(upToCount: 4 << 20), !chunk.isEmpty else { return false }
                 hasher.update(data: chunk)
                 return true

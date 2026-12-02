@@ -102,8 +102,11 @@ final class LlamaCppVLM: @unchecked Sendable {
     /// LFM3-Omni can also answer in speech; text answers must not switch to it.
     private let isOmni: Bool
     private let textGenerationActive = OSAllocatedUnfairLock(initialState: false)
-    private var cachedSequence: [llama_token] = []
-    private var cacheUsableForContinue = false
+    private struct TokenCacheState {
+        var sequence: [llama_token] = []
+        var usableForContinue = false
+    }
+    private let tokenCache = OSAllocatedUnfairLock(initialState: TokenCacheState())
 
     /// The window this instance decodes in; larger than the requested size
     /// when `ContextGrowth` found room for more.
@@ -112,13 +115,18 @@ final class LlamaCppVLM: @unchecked Sendable {
     /// False once the window is full: the caller then re-prefills the newest
     /// part of the reply instead of resuming a KV with no room left.
     var hasContinuableCache: Bool {
-        cacheUsableForContinue && ctx != nil && !cachedSequence.isEmpty && mtmdCtx == nil
-            && cachedSequence.count + 1 < contextSize
+        guard ctx != nil, mtmdCtx == nil else { return false }
+        let limit = contextSize
+        return tokenCache.withLock {
+            $0.usableForContinue && !$0.sequence.isEmpty && $0.sequence.count + 1 < limit
+        }
     }
 
     func invalidateTokenCache() {
-        cachedSequence = []
-        cacheUsableForContinue = false
+        tokenCache.withLock {
+            $0.sequence = []
+            $0.usableForContinue = false
+        }
     }
 
     // MARK: - Cancellation
@@ -177,14 +185,31 @@ final class LlamaCppVLM: @unchecked Sendable {
             let id = gguf_find_key(gguf, "\(arch).\(suffix)")
             guard id >= 0 else { return [] }
             let type = gguf_get_kv_type(gguf, id)
-            if type == GGUF_TYPE_UINT32 { return [Int(gguf_get_val_u32(gguf, id))] }
-            guard type == GGUF_TYPE_ARRAY,
-                  gguf_get_arr_type(gguf, id) == GGUF_TYPE_UINT32
-                    || gguf_get_arr_type(gguf, id) == GGUF_TYPE_INT32,
-                  let data = gguf_get_arr_data(gguf, id)
-            else { return [] }
-            return UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt32.self),
-                                       count: gguf_get_arr_n(gguf, id)).map { Int($0) }
+            switch type {
+            case GGUF_TYPE_UINT32:
+                return [Int(gguf_get_val_u32(gguf, id))]
+            case GGUF_TYPE_INT32:
+                let v = gguf_get_val_i32(gguf, id)
+                return v >= 0 ? [Int(v)] : []
+            case GGUF_TYPE_UINT64:
+                let v = gguf_get_val_u64(gguf, id)
+                return v <= UInt64(Int.max) ? [Int(v)] : []
+            case GGUF_TYPE_ARRAY:
+                guard let data = gguf_get_arr_data(gguf, id) else { return [] }
+                let count = gguf_get_arr_n(gguf, id)
+                let arrType = gguf_get_arr_type(gguf, id)
+                if arrType == GGUF_TYPE_UINT32 {
+                    return UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt32.self), count: count)
+                        .map { Int($0) }
+                } else if arrType == GGUF_TYPE_INT32 {
+                    let values = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Int32.self), count: count)
+                    guard values.allSatisfy({ $0 >= 0 }) else { return [] }
+                    return values.map { Int($0) }
+                }
+                return []
+            default:
+                return []
+            }
         }
         guard let layers = numbers("block_count").first, layers > 0,
               let heads = numbers("attention.head_count").max(), heads > 0,
@@ -315,25 +340,44 @@ final class LlamaCppVLM: @unchecked Sendable {
         // 1–2. Load the text LLM (mmap: weights stay file-backed and are not
         //      charged to the app's jetsam footprint on Metal or CPU) and
         //      create the inference context.
+        // Metal has its own residency cap (~6.8–7.7 GiB on a 12 GB iPhone,
+        // below `recommendedMaxWorkingSetSize`), enforced at context init or
+        // when a command buffer runs. Prove the placement with one decode; if
+        // Metal refuses (either during init or decode), give up a grown window
+        // first, then reload on CPU, which is slower but keeps the same small
+        // footprint.
         var growth = contextGrowth
         var layers = gpuLayers
-        var (m, c, context) = try Self.loadModelAndContext(
-            llmPath: llmPath, nThreads: nThreads,
-            contextSize: contextSize, gpuLayers: layers, growth: growth
-        )
-        // Metal has its own residency cap (~6.8–7.7 GiB on a 12 GB iPhone,
-        // below `recommendedMaxWorkingSetSize`), enforced only when a command
-        // buffer runs. Prove the placement with one decode; if Metal refuses,
-        // give up a grown window first, then reload on CPU, which is slower
-        // but has the same small footprint.
-        while layers > 0, !Self.decodesOneToken(ctx: c, model: m) {
-            llama_free(c)
-            llama_model_free(m)
-            if context > contextSize { growth = nil } else { layers = 0 }
-            (m, c, context) = try Self.loadModelAndContext(
-                llmPath: llmPath, nThreads: nThreads,
-                contextSize: contextSize, gpuLayers: layers, growth: growth
-            )
+        var loaded: (OpaquePointer, OpaquePointer, UInt32)?
+        while true {
+            do {
+                let candidate = try Self.loadModelAndContext(
+                    llmPath: llmPath, nThreads: nThreads,
+                    contextSize: contextSize, gpuLayers: layers, growth: growth
+                )
+                if layers == 0 || Self.decodesOneToken(ctx: candidate.1, model: candidate.0) {
+                    loaded = candidate
+                    break
+                }
+                llama_free(candidate.1)
+                llama_model_free(candidate.0)
+                if candidate.2 > contextSize {
+                    growth = nil
+                } else {
+                    layers = 0
+                }
+            } catch LlamaCppError.contextInitFailed {
+                if growth != nil {
+                    growth = nil
+                } else if layers > 0 {
+                    layers = 0
+                } else {
+                    throw LlamaCppError.contextInitFailed
+                }
+            }
+        }
+        guard let (m, c, context) = loaded else {
+            throw LlamaCppError.contextInitFailed
         }
         self.usesGPU = layers > 0
         self.configuredContextSize = context
@@ -592,8 +636,9 @@ final class LlamaCppVLM: @unchecked Sendable {
         let c: OpaquePointer
         var decodeFrom = 0
         if reuseContext, let existing = ctx {
+            let priorSequence = tokenCache.withLock { $0.sequence }
             let shared = GGUFPrefixCache.reuseOffset(
-                cached: cachedSequence,
+                cached: priorSequence,
                 next: tokens,
                 reuseContext: true
             )
@@ -697,14 +742,8 @@ final class LlamaCppVLM: @unchecked Sendable {
                 break
             }
 
-            var pieceBuffer = [Int8](repeating: 0, count: 256)
-            let pieceCount = pieceBuffer.withUnsafeMutableBufferPointer { buffer in
-                llama_token_to_piece(vocab, tokenID, buffer.baseAddress, Int32(buffer.count), 0, true)
-            }
-            if pieceCount > 0 {
-                pendingUTF8.append(
-                    contentsOf: pieceBuffer.prefix(Int(pieceCount)).map { UInt8(bitPattern: $0) }
-                )
+            if let bytes = Self.tokenPieceBytes(vocab: vocab, token: tokenID, special: true) {
+                pendingUTF8.append(contentsOf: bytes)
                 let (piece, tail) = Self.splitCompleteUTF8Prefix(pendingUTF8)
                 pendingUTF8 = tail
                 if !piece.isEmpty { onToken(piece) }
@@ -728,8 +767,10 @@ final class LlamaCppVLM: @unchecked Sendable {
         if !pendingUTF8.isEmpty {
             onToken(String(decoding: pendingUTF8, as: UTF8.self))
         }
-        cachedSequence = tokens + generatedIDs
-        cacheUsableForContinue = reuseContext && hitTokenLimit
+        tokenCache.withLock { state in
+            state.sequence = tokens + generatedIDs
+            state.usableForContinue = reuseContext && hitTokenLimit
+        }
         return GGUFTextResult(
             tokensPerSecond: Self.tokensPerSec(tokens: tokensGenerated, start: startTime),
             hitTokenLimit: hitTokenLimit,
@@ -745,7 +786,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         sampler spec: GGUFSamplerSpec = .init(),
         onToken: @escaping (String) -> Void
     ) throws -> GGUFTextResult {
-        guard mtmdCtx == nil, let m = model, let c = ctx, hasContinuableCache else {
+        guard mtmdCtx == nil, let m = model, let c = ctx else {
             throw LlamaCppError.contextInitFailed
         }
         let acquired = textGenerationActive.withLock { active -> Bool in
@@ -756,7 +797,16 @@ final class LlamaCppVLM: @unchecked Sendable {
         guard acquired else { throw LlamaCppError.generationInProgress }
         defer { textGenerationActive.withLock { $0 = false } }
         cancelFlag.withLock { $0 = false }
-        cacheUsableForContinue = false
+        let limit = contextSize
+        let priorSequence = tokenCache.withLock { state -> [llama_token]? in
+            guard state.usableForContinue, !state.sequence.isEmpty,
+                  state.sequence.count + 1 < limit else { return nil }
+            state.usableForContinue = false
+            return state.sequence
+        }
+        guard let priorSequence else {
+            throw LlamaCppError.contextInitFailed
+        }
 
         guard let samp = llama_sampler_chain_init(llama_sampler_chain_default_params()) else {
             throw LlamaCppError.samplerInitFailed
@@ -776,12 +826,12 @@ final class LlamaCppVLM: @unchecked Sendable {
         llama_sampler_chain_add(samp, llama_sampler_init_temp(spec.temperature))
         llama_sampler_chain_add(samp, llama_sampler_init_dist(spec.seed ?? LLAMA_DEFAULT_SEED))
 
-        for token in cachedSequence.suffix(Int(Self.repetitionWindow)) {
+        for token in priorSequence.suffix(Int(Self.repetitionWindow)) {
             llama_sampler_accept(samp, token)
         }
 
         let vocab = llama_model_get_vocab(m)
-        let promptTokenCount = cachedSequence.count
+        let promptTokenCount = priorSequence.count
         let generationLimit = GGUFPrefixCache.continuationLimit(
             contextSize: Int(configuredContextSize),
             cachedTokenCount: promptTokenCount,
@@ -812,14 +862,8 @@ final class LlamaCppVLM: @unchecked Sendable {
                 hitTokenLimit = false
                 break
             }
-            var pieceBuffer = [Int8](repeating: 0, count: 256)
-            let pieceCount = pieceBuffer.withUnsafeMutableBufferPointer { buffer in
-                llama_token_to_piece(vocab, tokenID, buffer.baseAddress, Int32(buffer.count), 0, true)
-            }
-            if pieceCount > 0 {
-                pendingUTF8.append(
-                    contentsOf: pieceBuffer.prefix(Int(pieceCount)).map { UInt8(bitPattern: $0) }
-                )
+            if let bytes = Self.tokenPieceBytes(vocab: vocab, token: tokenID, special: true) {
+                pendingUTF8.append(contentsOf: bytes)
                 let (piece, tail) = Self.splitCompleteUTF8Prefix(pendingUTF8)
                 pendingUTF8 = tail
                 if !piece.isEmpty { onToken(piece) }
@@ -850,8 +894,10 @@ final class LlamaCppVLM: @unchecked Sendable {
         if !pendingUTF8.isEmpty {
             onToken(String(decoding: pendingUTF8, as: UTF8.self))
         }
-        cachedSequence.append(contentsOf: generatedIDs)
-        cacheUsableForContinue = hitTokenLimit
+        tokenCache.withLock { state in
+            state.sequence = priorSequence + generatedIDs
+            state.usableForContinue = hitTokenLimit
+        }
         return GGUFTextResult(
             tokensPerSecond: Self.tokensPerSec(tokens: tokensGenerated, start: startTime),
             hitTokenLimit: hitTokenLimit,
@@ -986,7 +1032,9 @@ final class LlamaCppVLM: @unchecked Sendable {
         // partial tail for the next piece.
         var pendingUTF8: [UInt8] = []
 
-        for _ in 0..<maxTokens {
+        let remainingSlots = max(0, Int(configuredContextSize) - Int(nPast))
+        let decodeLimit = min(maxTokens, remainingSlots)
+        for _ in 0..<decodeLimit {
             if cancelFlag.withLock({ $0 }) {
                 // Contract (see doc-comment above): on throw, onComplete
                 // is NOT called — the caller's catch handler owns the
@@ -1004,24 +1052,16 @@ final class LlamaCppVLM: @unchecked Sendable {
                 break
             }
 
-            // Token → UTF-8 piece. 128-byte buffer covers any
-            // single-token piece (most are <16).
-            var pieceBuf = [Int8](repeating: 0, count: 128)
-            let n = pieceBuf.withUnsafeMutableBufferPointer { buf -> Int32 in
-                llama_token_to_piece(vocab, tokenID, buf.baseAddress, Int32(buf.count), 0, true)
-            }
-            if n > 0 {
-                // Take exactly `n` bytes. String(cString:) is wrong here on
-                // both counts: it needs a NUL terminator (absent when the
-                // piece fills the buffer — OOB read) and it mangles a
-                // multi-byte sequence split across tokens.
-                pendingUTF8.append(
-                    contentsOf: pieceBuf.prefix(Int(n)).map { UInt8(bitPattern: $0) })
+            if let bytes = Self.tokenPieceBytes(vocab: vocab, token: tokenID, special: true) {
+                pendingUTF8.append(contentsOf: bytes)
                 let (piece, tail) = Self.splitCompleteUTF8Prefix(pendingUTF8)
                 pendingUTF8 = tail
                 if !piece.isEmpty { onToken(piece) }
             }
             tokensGenerated += 1
+            if Int(nPast) + 1 >= Int(configuredContextSize) {
+                break
+            }
 
             // Next batch: single token at position nPast, logits
             // requested on this position so the next iteration
@@ -1166,7 +1206,7 @@ final class LlamaCppVLM: @unchecked Sendable {
     /// UTF-8 character and the trailing bytes of an incomplete multi-byte
     /// sequence (0–3 bytes). llama.cpp tokens routinely split a character
     /// across pieces, so the tail is carried over to the next piece.
-    private static func splitCompleteUTF8Prefix(_ bytes: [UInt8]) -> (String, [UInt8]) {
+    static func splitCompleteUTF8Prefix(_ bytes: [UInt8]) -> (String, [UInt8]) {
         guard !bytes.isEmpty else { return ("", []) }
         // Walk back over at most 3 trailing continuation bytes to find the
         // lead byte of the final character, then check whether the sequence
@@ -1281,11 +1321,45 @@ final class LlamaCppVLM: @unchecked Sendable {
         let height: Int
     }
 
+    /// Decode a llama token piece into raw UTF-8 bytes, resizing if the piece
+    /// exceeds the initial stack-sized buffer (negative return = `-required`).
+    static func tokenPieceBytes(
+        vocab: OpaquePointer?,
+        token: llama_token,
+        special: Bool
+    ) -> [UInt8]? {
+        var pieceBuf = [Int8](repeating: 0, count: 256)
+        var count = pieceBuf.withUnsafeMutableBufferPointer { buf in
+            llama_token_to_piece(vocab, token, buf.baseAddress, Int32(buf.count), 0, special)
+        }
+        if count < 0 {
+            let needed = Int(-count)
+            guard needed > 0, needed <= 65_536 else { return nil }
+            pieceBuf = [Int8](repeating: 0, count: needed)
+            count = pieceBuf.withUnsafeMutableBufferPointer { buf in
+                llama_token_to_piece(vocab, token, buf.baseAddress, Int32(buf.count), 0, special)
+            }
+        }
+        guard count > 0 else { return nil }
+        return pieceBuf.prefix(Int(count)).map { UInt8(bitPattern: $0) }
+    }
+
     private static func makeRGBBitmap(from image: UIImage) throws -> RGBBitmap {
+        let normalizedImage: UIImage
+        if image.imageOrientation != .up, image.size.width > 0, image.size.height > 0 {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = image.scale
+            format.opaque = true
+            normalizedImage = UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: image.size))
+            }
+        } else {
+            normalizedImage = image
+        }
         let cg: CGImage
-        if let cgImage = image.cgImage {
+        if let cgImage = normalizedImage.cgImage {
             cg = cgImage
-        } else if let ciImage = image.ciImage {
+        } else if let ciImage = normalizedImage.ciImage {
             let renderCtx = CIContext()
             guard let made = renderCtx.createCGImage(ciImage, from: ciImage.extent) else {
                 throw LlamaCppError.bitmapInitFailed

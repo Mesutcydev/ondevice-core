@@ -235,8 +235,8 @@ public struct OnDeviceWorkbench: View {
                         ODWorkspaceBottomBar { EmptyView() }
                     }
                 }
-                .environment(\.odWorkspaceVisible, store.selectedTab == destination && !store.conversationsPresented && !store.voiceSessionPresented && store.secondaryRoute == nil)
-                .animation(ODMotion.fade) { $0.opacity(store.selectedTab == destination ? 1 : 0) }
+                .environment(\.odWorkspaceVisible, store.selectedTab == destination && !store.conversationsPresented && !store.voiceSessionPresented && !store.lensResultPresented && store.secondaryRoute == nil)
+                .animation(ODMotion.resolve(ODMotion.fade, reduceMotion: reduceMotion)) { $0.opacity(store.selectedTab == destination ? 1 : 0) }
                 .allowsHitTesting(store.selectedTab == destination)
                 .accessibilityHidden(store.selectedTab != destination)
                 .zIndex(store.selectedTab == destination ? 1 : 0)

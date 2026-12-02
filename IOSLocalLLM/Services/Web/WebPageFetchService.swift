@@ -114,6 +114,9 @@ public actor WebPageFetchService {
 private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
 
     private let validator: URLSafetyValidator
+    private let lock = NSLock()
+    private var hopsByTask: [Int: Int] = [:]
+    private static let maxRedirects = 5
 
     init(validator: URLSafetyValidator) {
         self.validator = validator
@@ -128,11 +131,22 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
             completionHandler(nil)
             return
         }
-        // Synchronously block until validator says yes/no — we're already on
-        // a URLSession delegate queue.
+        let hops: Int = lock.withLock {
+            let next = (hopsByTask[task.taskIdentifier] ?? 0) + 1
+            hopsByTask[task.taskIdentifier] = next
+            return next
+        }
+        guard hops <= Self.maxRedirects else {
+            completionHandler(nil)
+            return
+        }
         Task {
             let verdict = await validator.validateStable(nextURL)
             completionHandler(verdict.isSafe ? request : nil)
         }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.withLock { _ = hopsByTask.removeValue(forKey: task.taskIdentifier) }
     }
 }

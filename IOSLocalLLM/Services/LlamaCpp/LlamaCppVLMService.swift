@@ -307,6 +307,16 @@ final class LlamaCppVLMService: ObservableObject {
         }
 
         let shortName = repoID.split(separator: "/").last.map(String.init) ?? repoID
+        if let reason = DeviceSafetyMonitor.shared.stopReason {
+            state = .failed(reason.detail)
+            return
+        }
+        if let remaining = MemoryAdvisor.pressureCooldownRemaining {
+            let secs = max(1, Int(remaining.rounded(.up)))
+            state = .failed("iOS just reported a memory-pressure spike. Wait ~\(secs)s for it to recover memory, then retry.")
+            return
+        }
+
         let profile = LlamaCppVLMExecutionProfile.resolve(repoID: runtimeIdentity)
 
         // Memory gate. Ordinary GGUFs materialize only the projector: the language
@@ -418,6 +428,14 @@ final class LlamaCppVLMService: ObservableObject {
         let inference = inferenceTask
         load?.cancel()
         inference?.cancel()
+        #if LFM3_OMNI
+        let omni = omniQueue
+        let activeOmni = activeOmniWork
+        omniQueue = nil
+        activeOmniWork = nil
+        omni?.cancel()
+        activeOmni?.cancel()
+        #endif
         vlm?.cancelCurrent()
         vlm = nil
         activeRepoID = nil
@@ -438,6 +456,14 @@ final class LlamaCppVLMService: ObservableObject {
         inferenceTask = nil
         load?.cancel()
         inference?.cancel()
+        #if LFM3_OMNI
+        let omni = omniQueue
+        let activeOmni = activeOmniWork
+        omniQueue = nil
+        activeOmniWork = nil
+        omni?.cancel()
+        activeOmni?.cancel()
+        #endif
         vlm?.cancelCurrent()
         vlm = nil
         activeRepoID = nil
@@ -445,6 +471,9 @@ final class LlamaCppVLMService: ObservableObject {
         state = .unloaded
         if let load { _ = try? await load.value }
         _ = await inference?.value
+        #if LFM3_OMNI
+        await activeOmni?.value
+        #endif
         autoreleasepool { }
     }
 
@@ -458,6 +487,11 @@ final class LlamaCppVLMService: ObservableObject {
         inferenceTask = nil
         load?.cancel()
         inference?.cancel()
+        #if LFM3_OMNI
+        let activeOmni = activeOmniWork
+        activeOmniWork = nil
+        activeOmni?.cancel()
+        #endif
         vlm?.cancelCurrent()
         vlm = nil
         activeRepoID = nil
@@ -465,6 +499,9 @@ final class LlamaCppVLMService: ObservableObject {
         state = .unloaded
         if let load { _ = try? await load.value }
         _ = await inference?.value
+        #if LFM3_OMNI
+        await activeOmni?.value
+        #endif
         autoreleasepool { }
     }
 
@@ -472,6 +509,10 @@ final class LlamaCppVLMService: ObservableObject {
     func cancelCurrentInference() {
         loadingTask?.cancel()
         inferenceTask?.cancel()
+        #if LFM3_OMNI
+        omniQueue?.cancel()
+        activeOmniWork?.cancel()
+        #endif
         vlm?.cancelCurrent()
         // Keep state/task latched until native decode really exits. Marking
         // `.ready` here allowed a foreground retry to enter while the cancelled
@@ -609,13 +650,25 @@ final class LlamaCppVLMService: ObservableObject {
         let previous = omniQueue
         let run = Task { @MainActor in
             await previous?.value
+            try Task.checkCancellation()
             return try await self.runOmni(work)
         }
-        omniQueue = Task { _ = try? await run.value }
-        return try await run.value
+        omniQueue = Task {
+            await withTaskCancellationHandler {
+                _ = try? await run.value
+            } onCancel: {
+                run.cancel()
+            }
+        }
+        return try await withTaskCancellationHandler {
+            try await run.value
+        } onCancel: {
+            run.cancel()
+        }
     }
 
     private var omniQueue: Task<Void, Never>?
+    private var activeOmniWork: Task<Void, Never>?
 
     private func runOmni<T: Sendable>(_ work: @escaping @Sendable (LlamaCppVLM) throws -> T) async throws -> T {
         // Same gates as describe(): Metal work while backgrounding aborts the
@@ -627,12 +680,31 @@ final class LlamaCppVLMService: ObservableObject {
         if activeRepoID != LFM3Catalog.omni.repoID || vlm == nil {
             await switchTo(repoID: LFM3Catalog.omni.repoID)
         }
+        try Task.checkCancellation()
         guard case .ready = state, let model = vlm?.standard, LFM3Catalog.isOmni(activeRepoID ?? "") else {
             throw OmniSpeech.Failure.step("loading LFM3 Omni 2B (download it under Models)")
         }
         state = .generating
-        defer { if case .generating = state { state = .ready } }
-        return try await Task.detached(priority: .userInitiated) { try work(model) }.value
+        let detached = Task.detached(priority: .userInitiated) { try work(model) }
+        let drainHandle = Task<Void, Never> {
+            await withTaskCancellationHandler {
+                _ = try? await detached.value
+            } onCancel: {
+                model.cancelCurrent()
+                detached.cancel()
+            }
+        }
+        activeOmniWork = drainHandle
+        defer {
+            if activeOmniWork == drainHandle { activeOmniWork = nil }
+            if case .generating = state { state = .ready }
+        }
+        return try await withTaskCancellationHandler {
+            try await detached.value
+        } onCancel: {
+            model.cancelCurrent()
+            detached.cancel()
+        }
     }
 
     /// Speech to text with LFM3-Omni; `samples` are mono at 16 kHz.

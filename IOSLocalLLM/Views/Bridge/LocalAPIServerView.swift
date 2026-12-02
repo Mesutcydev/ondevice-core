@@ -11,6 +11,7 @@ struct LocalAPIServerView: View {
     let onOpenMenu: () -> Void
     @EnvironmentObject private var store: ODStore
     @Environment(\.odSidebarPinned) private var sidebarPinned
+    @Environment(\.odWorkspaceVisible) private var workspaceVisible
     @ObservedObject private var manager = LocalAPIManager.shared
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var assistant = CodingAssistantService.shared
@@ -111,9 +112,9 @@ struct LocalAPIServerView: View {
                 DiagnosticsView()
             } label: {
                 Image(systemName: "ladybug")
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(ODPalette.text)
-                    .frame(width: 42, height: 42)
+                    .frame(width: ODLayout.minimumHit, height: ODLayout.minimumHit)
                     .background(ODPalette.input,
                                 in: RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous))
                     .overlay {
@@ -338,7 +339,7 @@ struct LocalAPIServerView: View {
             }
 
             LocalAPIActivityView(activity: liveActivity, tokenRate: assistant.tokenRate,
-                                 isVisible: store.selectedTab == .apiServer)
+                                 isVisible: workspaceVisible)
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: StudioSpacing.s) { lifecycleButton; restartButton }

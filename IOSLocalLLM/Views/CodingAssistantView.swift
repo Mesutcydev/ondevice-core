@@ -2187,10 +2187,11 @@ struct CodingAssistantView: View {
                 inputFocused = false
                 dictationResetID = UUID()
                 let ui = ODBridge.shared.store
-                if ui.voiceSessionActive { ui.voiceSessionPresented = true }
-                else {
+                if ui.voiceSessionActive {
+                    ui.voiceSessionPresented = true
+                } else if ui.capabilities.canStartVoice {
                     ui.selectedTab = .voice
-                    if ui.capabilities.canStartVoice { ui.send(.beginVoiceSession) }
+                    ui.send(.beginVoiceSession)
                 }
             } : nil,
             onAdd: { showAddSheet = true },
@@ -4154,6 +4155,10 @@ struct CodingAssistantView: View {
     /// state machinery (streaming message append, web tool decision,
     /// stop-button toolbar, etc.) keeps working unchanged.
     private func sendQuickAction(_ kind: QuickActionKind) {
+        if ODBridge.shared.store.voiceSessionActive {
+            ODBridge.shared.store.requestExclusiveOperation("Sending a chat message") { sendQuickAction(kind) }
+            return
+        }
         guard !isGenerating, assistant.canGenerateSelectedTarget else { return }
         if kind == .continueReply,
            AssistantActivity.continuationMessageIndex(in: messages) != nil {
@@ -4186,6 +4191,10 @@ struct CodingAssistantView: View {
     /// Standard GGUFs keep the native KV when possible; otherwise this
     /// re-prefills an open assistant turn (still no fake "continue" user message).
     private func continueTruncatedReply() {
+        if ODBridge.shared.store.voiceSessionActive {
+            ODBridge.shared.store.requestExclusiveOperation("Continuing this reply") { continueTruncatedReply() }
+            return
+        }
         guard assistant.canGenerateSelectedTarget,
               let idx = AssistantActivity.continuationMessageIndex(in: messages)
         else { return }
@@ -4254,6 +4263,10 @@ struct CodingAssistantView: View {
     // MARK: - Regenerate
 
     private func regenerateLastResponse() {
+        if ODBridge.shared.store.voiceSessionActive {
+            ODBridge.shared.store.requestExclusiveOperation("Regenerating this reply") { regenerateLastResponse() }
+            return
+        }
         stopGeneration()
         userAbortedToolTurn = false
         pendingToolWeb = nil

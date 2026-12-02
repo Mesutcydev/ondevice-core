@@ -2,10 +2,10 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ios-local-llm-1.0.1-source",
-  "documentNamespace": "https://github.com/Mesutcydev/ios-local-llm/sbom/1.0.1/2026-10-10",
+  "name": "ios-local-llm-2.3.2-source",
+  "documentNamespace": "https://github.com/Mesutcydev/ios-local-llm/sbom/2.3.2/2026-12-02",
   "creationInfo": {
-    "created": "2026-10-10T00:00:00Z",
+    "created": "2026-12-02T00:00:00Z",
     "creators": [
       "Tool: manual-lockfile-inventory",
       "Organization: iOS Local LLM contributors"
@@ -19,7 +19,7 @@
     {
       "name": "ios-local-llm",
       "SPDXID": "SPDXRef-Package-ios-local-llm",
-      "versionInfo": "2.3.1",
+      "versionInfo": "2.3.2",
       "downloadLocation": "git+https://github.com/Mesutcydev/ios-local-llm.git",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT AND LicenseRef-Apple-Sample-Code AND LicenseRef-CMUdict",
@@ -239,12 +239,22 @@
     {
       "name": "onnxruntime-objc",
       "SPDXID": "SPDXRef-Package-onnxruntime-objc",
-      "versionInfo": "1.23.0",
+      "versionInfo": "1.30.0",
       "downloadLocation": "https://cdn.cocoapods.org/",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT",
       "licenseDeclared": "MIT",
       "copyrightText": "NOASSERTION"
+    },
+    {
+      "name": "OnDeviceUI",
+      "SPDXID": "SPDXRef-Package-ondevice-ui",
+      "versionInfo": "2.3.2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "Copyright 2026 Mesut and iOS Local LLM contributors"
     },
     {
       "name": "VoiceAgentOrb",

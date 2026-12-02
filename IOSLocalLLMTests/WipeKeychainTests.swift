@@ -4,6 +4,17 @@ import XCTest
 @MainActor
 final class WipeKeychainTests: XCTestCase {
 
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        // WipeAllDataService.wipeAll() operates on the live host container.
+        // Require explicit opt-in so running the test suite on a real device
+        // never wipes user models, conversations, or Keychain credentials.
+        try XCTSkipUnless(
+            ProcessInfo.processInfo.environment["ALLOW_DESTRUCTIVE_WIPE_TESTS"] == "1",
+            "Set ALLOW_DESTRUCTIVE_WIPE_TESTS=1 on a dedicated test device to run live-container wipe tests."
+        )
+    }
+
     func test_wipeAll_clearsWebAPIKeys() {
         KeychainStore.set("test-brave", account: "brave.apiKey")
         KeychainStore.set("test-tavily", account: "tavily.apiKey")

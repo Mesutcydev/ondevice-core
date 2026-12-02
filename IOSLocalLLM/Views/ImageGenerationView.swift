@@ -72,7 +72,7 @@ struct ImageGenerationView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                .animation(ODMotion.fade, value: service.isWorking)
+                .animation(ODMotion.resolve(ODMotion.fade, reduceMotion: reduceMotion), value: service.isWorking)
                 .animation(ODMotion.resolve(ODMotion.standard, reduceMotion: reduceMotion), value: service.resultURL)
                 .padding(ODLayout.pageInset)
             }
@@ -314,10 +314,9 @@ struct ImageGenerationView: View {
                 modelScope = ImageGenerationService.catalog.contains(where: service.isInstalled) ? .installed : .discover
             }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showsModels = false } } }
-            .confirmationDialog("Delete image model?", isPresented: Binding(get: { deletingModel != nil }, set: { if !$0 { deletingModel = nil } })) {
+            .confirmationDialog("Delete image model?", item: $deletingModel) { model in
                 Button("Delete", role: .destructive) {
-                    if let model = deletingModel { service.deleteModel(model) }
-                    deletingModel = nil
+                    service.deleteModel(model)
                 }
             }
         }

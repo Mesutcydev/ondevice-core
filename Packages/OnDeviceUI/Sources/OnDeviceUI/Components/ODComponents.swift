@@ -307,7 +307,8 @@ public struct ODAppMenuButton: View {
                 Capsule().frame(width: 20, height: 2)
                 Capsule().frame(width: 13, height: 2)
             }
-            .frame(width: 20, height: 20)
+            .frame(minWidth: ODLayout.minimumHit, minHeight: ODLayout.minimumHit)
+            .contentShape(Rectangle())
             .foregroundStyle(ODPalette.text)
         }
         .buttonBorderShape(.circle)

@@ -15,6 +15,7 @@ struct ODConversationsHome: View {
                     .padding(.horizontal, ODLayout.pageInset)
                     .padding(.bottom, ODLayout.groupGap)
             }
+            .swipeActionsContainer()
             .scrollDismissesKeyboard(.interactively)
             .background { ODPageBackground().ignoresSafeArea() }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search chats", bundle: .module))
@@ -227,6 +228,19 @@ struct ODConversationNavigationRow: View {
                 Button(ODLocalizedString(key: conversation.isPinned ? "Unpin conversation" : "Pin conversation")) {
                     store.send(.setConversationPinned(conversation.id, !conversation.isPinned))
                 }
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            if !sidebar && store.capabilities.canPinConversations {
+                Button {
+                    store.send(.setConversationPinned(conversation.id, !conversation.isPinned))
+                } label: {
+                    Label(
+                        ODLocalizedString(key: conversation.isPinned ? "Unpin" : "Pin"),
+                        systemImage: conversation.isPinned ? "pin.slash" : "pin"
+                    )
+                }
+                .tint(ODPalette.text)
             }
         }
     }

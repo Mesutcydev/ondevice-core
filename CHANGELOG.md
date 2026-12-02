@@ -3,7 +3,29 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and intends to use semantic version tags for source releases.
 
-## [2.3.1] - 2026-11-29 (TestFlight, not yet on the App Store)
+## [Unreleased]
+
+## [2.3.2] - 2026-12-02
+
+- Runtime & safety fixes: resolved MLX mid-generation memory-warning deadlock on
+  `MLXGenerationGate`, GGUF prefix-cache exact-match stale-logit sampling,
+  `LlamaCppVLM` cancel data race, `Edge0RuntimeBackend` Metal serialization and
+  unload drain, `OmniVideoClip.monoPCM` buffer safety, LFM3-Omni unload drain,
+  grown GGUF context init fallback, `MemoryPressureCoordinator` async cache
+  reclamation, `WhisperRuntime` serialization + safety gates, and audio-session
+  deactivation on early exit.
+- Security, privacy & API fixes: fixed multi-file import path sanitization,
+  OpenAI tool-call SSE streaming truncation (`sendFinal` → `send`), mid-stream
+  API error reporting, SSRF redirect & IPv6/NAT64 validation, complete web
+  history & diagnostics wipe, private `conversations.json` migration out of
+  shared `Documents/`, and Mac bridge lifecycle/hardening.
+- UI & iOS 27 updates: fixed Voice early-dismiss mic leak, voice-interruption
+  gating on Continue/Regenerate/Quick Actions, leading keyboard-hide keys across
+  all search/editor screens, Device storage parity, Lens/API visibility gating,
+  44 pt hit targets, Reduce Motion consistency, iOS 27 `alert`/`confirmationDialog`
+  item bindings, and `.swipeActionsContainer()` swipe-to-pin on Chats.
+
+## [2.3.1] - 2026-11-29
 
 - Imported GGUF models no longer share one fixed 4,096-token context. The
   window is sized at load from the model's own KV cost and the memory that is
@@ -25,8 +47,6 @@ and intends to use semantic version tags for source releases.
 - Increased Bonsai 2.5's bounded context to 8,192 tokens and its default reply
   budget to 4,096 tokens, with additional memory admission headroom and existing
   thermal safeguards. Saved per-model settings still take precedence.
-
-## [Unreleased]
 
 ## [2.1.7] - 2026-11-10 (TestFlight, not yet on the App Store)
 

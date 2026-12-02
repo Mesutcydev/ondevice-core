@@ -208,7 +208,13 @@ final class BridgeAgentClient: ObservableObject {
         timeout:  TimeInterval = 15
     ) async throws -> AgentEnvelope<Out> {
         // HTTPS + cert-pinning when the Mac advertised a TLS fingerprint
-        // at pairing; plaintext http only for legacy Macs that didn't.
+        // at pairing; plaintext http only when explicitly opted into.
+        if target.pinnedFingerprint == nil {
+            let allowInsecure = await MainActor.run { AppSettings.shared.allowInsecureBridgePairing }
+            guard allowInsecure else {
+                throw AgentClientError.macUnreachable("Mac pairing has no TLS certificate pin. Re-pair your Mac or allow legacy pairing in settings.")
+            }
+        }
         let scheme = target.pinnedFingerprint != nil ? "https" : "http"
         guard let url = URL(string: "\(scheme)://\(target.host):\(target.port)\(path)") else {
             throw AgentClientError.malformedTarget
@@ -227,6 +233,11 @@ final class BridgeAgentClient: ObservableObject {
         let session: URLSession = pinDelegate.map {
             URLSession(configuration: .ephemeral, delegate: $0, delegateQueue: nil)
         } ?? .shared
+        defer {
+            if pinDelegate != nil {
+                session.finishTasksAndInvalidate()
+            }
+        }
 
         let data: Data
         let resp: URLResponse
@@ -247,11 +258,19 @@ final class BridgeAgentClient: ObservableObject {
             let bodyStr = String(data: data, encoding: .utf8) ?? ""
             throw AgentClientError.httpStatus(http.statusCode, bodyStr)
         }
+        let decoded: AgentEnvelope<Out>
         do {
-            return try AgentCoding.decoder.decode(AgentEnvelope<Out>.self, from: data)
+            decoded = try AgentCoding.decoder.decode(AgentEnvelope<Out>.self, from: data)
         } catch {
             throw AgentClientError.decodeFailed(error.localizedDescription)
         }
+        guard decoded.version == AgentEnvelopeVersion.current else {
+            throw AgentClientError.decodeFailed("Incompatible bridge protocol version: \(decoded.version)")
+        }
+        guard decoded.sender == .mac else {
+            throw AgentClientError.decodeFailed("Unexpected bridge envelope sender")
+        }
+        return decoded
     }
 
     // MARK: - JSONValue helpers

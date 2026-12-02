@@ -30,8 +30,14 @@ final class VoiceService: ObservableObject {
     private let audioOwnerID = UUID()
     @Published private(set) var isPlaying = false {
         didSet {
-            if isPlaying { VoiceAudioSessionManager.shared.acquire(audioOwnerID) }
-            else { VoiceAudioSessionManager.shared.release(audioOwnerID) }
+            if isPlaying {
+                VoiceAudioSessionManager.shared.acquire(audioOwnerID)
+            } else {
+                VoiceAudioSessionManager.shared.release(
+                    audioOwnerID,
+                    deactivateIfUnused: !VoiceConversationService.shared.hasSession
+                )
+            }
         }
     }
     @Published private(set) var currentEngineKind: VoiceEngineKind = .appleSystem

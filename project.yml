@@ -26,7 +26,7 @@ packages:
   #     1.3.x + swift-huggingface; depends on mlx-swift-lm 3.31.3+)
   #   • PrismML mlx-swift at the pinned revision below → upstream-compatible MLX plus the
   #     1-bit affine kernels required by the Bonsai presets (iOS 17)
-  # Everything is iOS 17; the app target is iOS 18, so there is no platform
+  # Everything is iOS 17+; the app target is iOS 27.0, so there is no platform
   # conflict at `archive`. Move these in lockstep.
   # Do not replace this fork with upstream while the catalog contains
   # `Bonsai-*-mlx-1bit`. Upstream MLX rejects bits=1 in mlx_quantize; its
@@ -40,7 +40,7 @@ packages:
     exactVersion: "3.32.3"
   swift-transformers-mlx:
     url: https://github.com/DePasqualeOrg/swift-transformers-mlx
-    from: "0.2.0"
+    exactVersion: "0.2.0"
   coreai-models:
     # Vendored Apple Core AI runtime utilities. Carries the required iOS-27
     # dyld fix documented in Packages/coreai-models/COREAI_PIN_PATCH.md.
@@ -54,7 +54,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "2.3.1"
+    MARKETING_VERSION: "2.3.2"
     # Restored product owner's team. Release packaging can override this value
     # with its explicit TEAM_ID argument; forks must select their own team.
     DEVELOPMENT_TEAM: PUH4GMFV56
@@ -70,6 +70,12 @@ settings:
     CLANG_ANALYZER_SECURITY_FLOATLOOPCOUNTER: YES
     CLANG_ANALYZER_SECURITY_INSECUREAPI_RAND: YES
     CLANG_ANALYZER_SECURITY_INSECUREAPI_STRCPY: YES
+    CLANG_ANALYZER_SECURITY_KEYCHAIN_API: YES
+    CLANG_ANALYZER_SECURITY_INSECUREAPI_UNCHECKEDRETURN: YES
+    CLANG_ANALYZER_SECURITY_INSECUREAPI_MKSTEMP: YES
+    CLANG_ANALYZER_SECURITY_INSECUREAPI_VFORK: YES
+    CLANG_ANALYZER_SECURITY_INSECUREAPI_GETPW: YES
+    CLANG_WARN_UNGUARDED_AVAILABILITY: YES_AGGRESSIVE
     SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     # The bundled llama/whisper Catalyst frameworks are Apple-Silicon-only.
     "EXCLUDED_ARCHS[sdk=macosx*]": "x86_64"
@@ -83,14 +89,6 @@ settings:
       - "$(BUILT_PRODUCTS_DIR)"
       - "$(SDKROOT)/System/iOSSupport/usr/lib"
       - "$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/maccatalyst"
-    # The postCompileScripts below (Copy bundled VLM, Compile FastVLM)
-    # rsync/coremlcompiler into TARGET_BUILD_DIR. Their outputs aren't
-    # declarable statically (rsync mirrors a directory tree of varying
-    # contents), so user script sandboxing — which only permits writes
-    # to declared output paths — rejects them with mkdir deny errors.
-    # Disabling sandboxing per-build-script in xcodegen isn't supported,
-    # so disable it project-wide.
-    ENABLE_USER_SCRIPT_SANDBOXING: NO
     # The default stays on the validated shared runtime. LFM3 experiments can
     # explicitly select a separate framework without replacing that artifact.
     ONDEVICE_LLAMA_FRAMEWORK_DIR: "$(SRCROOT)/build/ClassifierNative"
@@ -230,7 +228,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLM/IOSLocalLLM.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "120"
+        CURRENT_PROJECT_VERSION: "121"
         # Release uses public-distribution entitlements. PCC is optional and
         # requires Apple's managed grant; the App Store script can select the
         # PCC variant without overriding the share extension's entitlements.
@@ -272,12 +270,10 @@ targets:
         # alternate icons to be compiled into the bundle.
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         SWIFT_EMIT_LOC_STRINGS: YES
-        # IOSLocalLLMTests uses `@testable import IOSLocalLLM`, and the scheme
-        # builds the tests for both Debug and Release configs. Without
-        # ENABLE_TESTABILITY on Release, the test module dependency
-        # can't resolve and `xcodebuild -configuration Release build`
-        # fails. Cost is a small loss of dead-code stripping in Release.
-        ENABLE_TESTABILITY: YES
+        # The postCompileScripts below (Copy bundled VLM, Compile FastVLM)
+        # rsync/coremlcompiler into TARGET_BUILD_DIR. Scope sandboxing opt-out
+        # to IOSLocalLLM so extensions and test targets remain sandboxed.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         # ── llama.cpp + mtmd integration ────────────────────────
         # Bridging header exposes llama.h / mtmd.h / mtmd-helper.h
         # to Swift via LlamaCppBridge.swift.
@@ -295,7 +291,12 @@ targets:
           # full module-map gymnastics.
           - "$(ONDEVICE_WHISPER_ROOT)/include"
       configs:
+        Debug:
+          # Only enable `@testable import IOSLocalLLM` in Debug so Release /
+          # App Store builds preserve full dead-code stripping and symbol privacy.
+          ENABLE_TESTABILITY: YES
         Release:
+          ENABLE_TESTABILITY: NO
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_MODEL_POLICY) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
           "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
           "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
@@ -558,7 +559,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "120"
+        CURRENT_PROJECT_VERSION: "121"
         APPLICATION_EXTENSION_API_ONLY: YES
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_EMIT_LOC_STRINGS: YES
@@ -593,7 +594,7 @@ targets:
         INFOPLIST_FILE: DownloadActivityExtension/Info.plist
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "120"
+        CURRENT_PROJECT_VERSION: "121"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1"

@@ -13,7 +13,6 @@ struct ODModelsView: View {
     @FocusState private var searchFocused: Bool
     @State private var detailModel: ODModel?
     @State private var useDestinationModel: ODModel?
-    @State private var showsUseDestinations = false
     @State private var deferredModelAction: ODAction?
     @Namespace private var modelZoom
 
@@ -163,6 +162,10 @@ struct ODModelsView: View {
                         .accessibilityIdentifier("navigation.menu")
                     }
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    ODKeyboardDismissKey(focus: $searchFocused)
+                    Spacer(minLength: 0)
+                }
             }
             .sheet(item: $detailModel, onDismiss: {
                 if let action = deferredModelAction {
@@ -179,9 +182,8 @@ struct ODModelsView: View {
             }
             .confirmationDialog(
                 ODLocalizedString("Use model in"),
-                isPresented: $showsUseDestinations,
-                titleVisibility: .visible,
-                presenting: useDestinationModel
+                item: $useDestinationModel,
+                titleVisibility: .visible
             ) { model in
                 Button(ODLocalizedString("Assistant")) {
                     store.send(.loadModelInWorkspace(model.id, .language))
@@ -275,7 +277,6 @@ struct ODModelsView: View {
         if model.supportedKinds.contains(.language)
             && model.supportedKinds.contains(.vision) {
             useDestinationModel = model
-            showsUseDestinations = true
         } else {
             store.send(.loadModel(model.id))
         }
@@ -478,6 +479,7 @@ private struct ODModelBadge: View {
 
 /// The CodeLens selection card translated to a compact, actionable phone row.
 private struct ODModelCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: ODModel
     /// Host-wide commands for models that don't list their own.
     let fallbackCommands: [ODModelCommand]
@@ -564,8 +566,8 @@ private struct ODModelCard: View {
             RoundedRectangle(cornerRadius: ODLayout.cornerCard, style: .continuous)
                 .strokeBorder(isSelected ? ODPalette.text.opacity(0.42) : ODPalette.line.opacity(0.6), lineWidth: isSelected ? 1.25 : 0.5)
         }
-        .animation(ODMotion.fade, value: phase)
-        .animation(ODMotion.fade, value: model.downloadStatus == nil)
+        .animation(ODMotion.resolve(ODMotion.fade, reduceMotion: reduceMotion), value: phase)
+        .animation(ODMotion.resolve(ODMotion.fade, reduceMotion: reduceMotion), value: model.downloadStatus == nil)
         .confirmationDialog(ODLocalizedString("Cancel download of \(model.name)?"),
                             isPresented: $cancelConfirmationPresented, titleVisibility: .visible) {
             Button(ODLocalizedString("Cancel download"), role: .destructive, action: onCancel)

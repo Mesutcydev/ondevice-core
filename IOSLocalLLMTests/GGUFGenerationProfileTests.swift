@@ -386,6 +386,20 @@ final class GGUFGenerationProfileTests: XCTestCase {
             GGUFPrefixCache.reuseOffset(cached: [9, 8], next: [1, 2], reuseContext: true),
             0
         )
+        // Exact match and cached-superset prefix match must still hold back
+        // the final prompt token so prefill computes fresh logits.
+        XCTAssertEqual(
+            GGUFPrefixCache.reuseOffset(cached: [1, 2, 3], next: [1, 2, 3], reuseContext: true),
+            2
+        )
+        XCTAssertEqual(
+            GGUFPrefixCache.reuseOffset(cached: [1, 2, 3, 4, 5], next: [1, 2, 3], reuseContext: true),
+            2
+        )
+        XCTAssertEqual(
+            GGUFPrefixCache.reuseOffset(cached: [1], next: [1], reuseContext: true),
+            0
+        )
     }
 
     func test_continuationStartsAfterCachedSequence() {

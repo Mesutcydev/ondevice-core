@@ -41,13 +41,6 @@ struct HFTokenSheet: View {
         case networkError(String)
     }
 
-    init() {
-        // Don't pre-fill the field with the existing token — Keychain
-        // exposure is a security trade-off we don't want by default.
-        // The masked preview is shown as a separate eyebrow instead.
-        _input = State(initialValue: "")
-    }
-
     // MARK: - Body
 
     var body: some View {

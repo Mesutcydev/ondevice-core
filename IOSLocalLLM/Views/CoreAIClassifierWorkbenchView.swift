@@ -80,9 +80,8 @@ struct CoreAIClassifierWorkbenchView: View {
                     ToolbarItem(placement: .topBarLeading) { ODAppMenuButton(action: onOpenMenu) }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
-                    Button { editing = false } label: { Image(systemName: "keyboard.chevron.compact.down") }
-                        .accessibilityLabel("Hide keyboard")
-                    Spacer()
+                    ODKeyboardDismissKey(focus: $editing)
+                    Spacer(minLength: 0)
                 }
             }
             .tint(ODPalette.text)
@@ -310,9 +309,8 @@ private struct ClassifierTaskEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 ToolbarItemGroup(placement: .keyboard) {
-                    Button { editing = false } label: { Image(systemName: "keyboard.chevron.compact.down") }
-                        .accessibilityLabel("Hide keyboard")
-                    Spacer()
+                    ODKeyboardDismissKey(focus: $editing)
+                    Spacer(minLength: 0)
                 }
             }
             .tint(ODPalette.text)
@@ -448,14 +446,25 @@ private struct ClassifierImageSection: View {
         .buttonStyle(.glass).controlSize(.regular)
         .disabled(controller.phase.busy)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.image]) { result in
-            do {
-                let url = try result.get()
-                let granted = url.startAccessingSecurityScopedResource()
-                defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                let handle = try FileHandle(forReadingFrom: url)
-                defer { try? handle.close() }
-                try select(handle.read(upToCount: 20 * 1_024 * 1_024 + 1) ?? Data())
-            } catch { errorMessage = error.localizedDescription }
+            switch result {
+            case .failure(let error):
+                errorMessage = error.localizedDescription
+            case .success(let url):
+                Task {
+                    do {
+                        let data = try await Task.detached(priority: .userInitiated) { () throws -> Data in
+                            let granted = url.startAccessingSecurityScopedResource()
+                            defer { if granted { url.stopAccessingSecurityScopedResource() } }
+                            let handle = try FileHandle(forReadingFrom: url)
+                            defer { try? handle.close() }
+                            return try handle.read(upToCount: 20 * 1_024 * 1_024 + 1) ?? Data()
+                        }.value
+                        try select(data)
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+            }
         }
         .task(id: photo) {
             guard let photo else { return }
@@ -464,20 +473,25 @@ private struct ClassifierImageSection: View {
                 try Task.checkCancellation(); try select(data)
             } catch is CancellationError {} catch { errorMessage = error.localizedDescription }
         }
-        .onAppear { updateThumbnail() }
-        .onChange(of: controller.imageData) { _, _ in updateThumbnail() }
+        .task(id: controller.imageData) {
+            thumbnail = nil
+            guard let data = controller.imageData else { return }
+            let rendered = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                          kCGImageSourceCreateThumbnailFromImageAlways: true,
+                          kCGImageSourceCreateThumbnailWithTransform: true,
+                          kCGImageSourceThumbnailMaxPixelSize: 640
+                      ] as CFDictionary) else { return nil }
+                return UIImage(cgImage: image)
+            }.value
+            if !Task.isCancelled { thumbnail = rendered }
+        }
     }
     private func select(_ data: Data) throws {
         guard !controller.phase.busy, !data.isEmpty, data.count <= 20 * 1_024 * 1_024,
               CGImageSourceCreateWithData(data as CFData, nil) != nil else { throw CoreAIInferenceError.invalidImage("Choose a valid image under 20 MB.") }
         controller.imageData = data; errorMessage = nil
-    }
-    private func updateThumbnail() {
-        thumbnail = nil
-        guard let data = controller.imageData, let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 640] as CFDictionary) else { return }
-        thumbnail = UIImage(cgImage: image)
     }
 }
 
@@ -514,8 +528,8 @@ private struct SavedClassifierTasksSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 ToolbarItemGroup(placement: .keyboard) {
-                    Button { naming = false } label: { Image(systemName: "keyboard.chevron.compact.down") }.accessibilityLabel("Hide keyboard")
-                    Spacer()
+                    ODKeyboardDismissKey(focus: $naming)
+                    Spacer(minLength: 0)
                 }
             }
         }

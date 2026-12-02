@@ -246,9 +246,13 @@ struct OmniVideoClip: Sendable {
             ready.withUnsafeSampleBuffer { buffer in
                 guard let block = CMSampleBufferGetDataBuffer(buffer) else { return }
                 let length = CMBlockBufferGetDataLength(block)
-                var chunk = [Float](repeating: 0, count: length / MemoryLayout<Float>.size)
+                let sampleCount = length / MemoryLayout<Float>.size
+                guard sampleCount > 0 else { return }
+                let copyBytes = sampleCount * MemoryLayout<Float>.size
+                var chunk = [Float](repeating: 0, count: sampleCount)
                 chunk.withUnsafeMutableBytes { raw in
-                    _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: raw.baseAddress!)
+                    guard let base = raw.baseAddress else { return }
+                    _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: copyBytes, destination: base)
                 }
                 samples.append(contentsOf: chunk)
             }

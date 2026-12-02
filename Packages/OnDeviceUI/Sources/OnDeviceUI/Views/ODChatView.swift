@@ -201,10 +201,11 @@ struct ODChatView: View {
             }),
             onVoice: {
                 composerFocused = false
-                if store.voiceSessionActive { store.voiceSessionPresented = true }
-                else {
+                if store.voiceSessionActive {
+                    store.voiceSessionPresented = true
+                } else if store.capabilities.canStartVoice {
                     store.selectedTab = .voice
-                    if store.capabilities.canStartVoice { store.send(.beginVoiceSession) }
+                    store.send(.beginVoiceSession)
                 }
             },
             thinking: store.thinkingEnabled,

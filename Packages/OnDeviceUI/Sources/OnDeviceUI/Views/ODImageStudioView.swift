@@ -68,6 +68,16 @@ struct ODImageStudioView: View {
                         }
                     }
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    ODKeyboardDismissKey(focus: $promptFocused)
+                    Spacer(minLength: 0)
+                }
+            }
+            .onChange(of: store.conversationsPresented) { _, open in
+                if open { promptFocused = false }
+            }
+            .onChange(of: store.selectedTab) { _, tab in
+                if tab != .imageStudio { promptFocused = false }
             }
             .sheet(isPresented: $modelPickerPresented) { imageModelPicker }
         }
@@ -366,12 +376,12 @@ public struct ODImagePromptSuggestions: View {
             .contentMargins(.horizontal, 0, for: .scrollContent)
         }
         .padding(.vertical, ODLayout.elementGap)
-        .alert(ODLocalizedString("Replace your image prompt?"), isPresented: Binding(get: { pendingExample != nil }, set: { if !$0 { pendingExample = nil } })) {
+        .alert(ODLocalizedString("Replace your image prompt?"), item: $pendingExample) { example in
             Button(ODLocalizedString("Replace prompt")) {
-                if let example = pendingExample { prompt = example; onSelect() }
-                pendingExample = nil
+                prompt = example
+                onSelect()
             }
-            Button(ODLocalizedString("Keep draft"), role: .cancel) { pendingExample = nil }
+            Button(ODLocalizedString("Keep draft"), role: .cancel) {}
         }
     }
 }

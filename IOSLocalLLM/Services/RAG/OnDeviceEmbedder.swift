@@ -63,7 +63,9 @@ final class OnDeviceEmbedder: @unchecked Sendable {
             if n > 0 {
                 return Self.normalize(acc.map { $0 / Double(n) })
             }
-            // Fall through to word-space only if sentence space produced nothing.
+            // Keep vector space consistent: never mix 300-dim word embeddings
+            // into an index whose other vectors are 512-dim sentence embeddings.
+            return nil
         }
 
         guard let word else { return nil }

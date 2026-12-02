@@ -1791,7 +1791,7 @@ actor LocalAPIServer {
             return
         }
         authThrottle.recordSuccess(host)
-        if request.method == "POST", request.declaresChunkedBody {
+        if request.declaresChunkedBody {
             connectionKeepAlive[ObjectIdentifier(connection)] = false
             await error(connection, status: 411,
                         message: "Transfer-Encoding bodies are not supported. Send JSON with Content-Length.",
@@ -2108,7 +2108,7 @@ actor LocalAPIServer {
                             )
                         }
                     }
-                    if let failure = inferenceSignal.failure, !streamsAsText, calls.isEmpty {
+                    if let failure = inferenceSignal.failure, calls.isEmpty {
                         try? await sendFinal(
                             connection,
                             streamingErrorPayload(dialect: dialect, message: failure)
@@ -2284,7 +2284,7 @@ actor LocalAPIServer {
                 do { try await send(connection, payload) }
                 catch { await cancelInference(); connection.cancel(); return }
             }
-            if let failure = inferenceSignal.failure, streamedOutput.isEmpty {
+            if let failure = inferenceSignal.failure {
                 try? await sendFinal(
                     connection,
                     streamingErrorPayload(dialect: dialect, message: failure)
@@ -2345,7 +2345,7 @@ actor LocalAPIServer {
                     }
                 }
             }
-            if let failure = inferenceSignal.failure, output.isEmpty, detectedCalls.isEmpty {
+            if let failure = inferenceSignal.failure, detectedCalls.isEmpty {
                 await error(connection, status: 500, message: failure, dialect: dialect, corsOrigin: corsOrigin)
                 return
             }
@@ -2704,7 +2704,7 @@ actor LocalAPIServer {
     ) async throws {
         switch dialect {
         case .openAIChat:
-            try await sendFinal(
+            try await send(
                 connection,
                 Data("data: ".utf8)
                     + LocalAPIResponse.openAIChunk(
@@ -2957,8 +2957,10 @@ actor LocalAPIServer {
         case 204: reason = "No Content"
         case 400: reason = "Bad Request"
         case 401: reason = "Unauthorized"
-        case 411: reason = "Length Required"
         case 404: reason = "Not Found"
+        case 408: reason = "Request Timeout"
+        case 409: reason = "Conflict"
+        case 411: reason = "Length Required"
         case 415: reason = "Unsupported Media Type"
         case 429: reason = "Too Many Requests"
         case 503: reason = "Service Unavailable"

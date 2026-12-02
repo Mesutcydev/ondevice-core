@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "OnDeviceUI",
     defaultLocalization: "en",
-    platforms: [.iOS("26.0")],
+    platforms: [.iOS("27.0")],
     products: [.library(name: "OnDeviceUI", targets: ["OnDeviceUI"])],
     targets: [
         .target(name: "OnDeviceUI", resources: [.process("Resources")]),

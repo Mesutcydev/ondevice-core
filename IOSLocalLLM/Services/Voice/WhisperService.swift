@@ -235,6 +235,32 @@ final class WhisperRuntime: @unchecked Sendable {
         return ctx
     }
 
+    /// Serialize lookup + transcription on the cached `WhisperContext` so
+    /// concurrent dictations cannot race `whisper_full` on the same C pointer.
+    func transcribe(
+        modelPath: String,
+        samples: [Float],
+        language: String = "auto",
+        translateToEnglish: Bool = false
+    ) throws -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let ctx: WhisperContext
+        if let cached, cached.path == modelPath {
+            ctx = cached.ctx
+        } else {
+            cached = nil
+            let loaded = try WhisperContext(modelPath: modelPath)
+            cached = (modelPath, loaded)
+            ctx = loaded
+        }
+        return try ctx.transcribe(
+            samples: samples,
+            language: language,
+            translateToEnglish: translateToEnglish
+        )
+    }
+
     /// Drop the cached context. Useful after the user wipes data or
     /// deletes the model file, when the cached pointer would otherwise
     /// reference a freed/now-invalid file handle.
@@ -254,6 +280,69 @@ final class WhisperRuntime: @unchecked Sendable {
 // roll their own conversion graph each time.
 
 extension WhisperContext {
+    private final class ResamplerCache: @unchecked Sendable {
+        struct Key: Equatable {
+            let sampleRate: Double
+            let channels: AVAudioChannelCount
+            let commonFormat: AVAudioCommonFormat
+            let interleaved: Bool
+        }
+        static let shared = ResamplerCache()
+        private let lock = NSLock()
+        private let targetFormat: AVAudioFormat? = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 16_000,
+            channels: 1,
+            interleaved: false
+        )
+        private var cachedKey: Key?
+        private var cachedConverter: AVAudioConverter?
+
+        func resample(_ buffer: AVAudioPCMBuffer) -> [Float]? {
+            guard let targetFormat else { return nil }
+            let key = Key(
+                sampleRate: buffer.format.sampleRate,
+                channels: buffer.format.channelCount,
+                commonFormat: buffer.format.commonFormat,
+                interleaved: buffer.format.isInterleaved
+            )
+            lock.lock()
+            defer { lock.unlock() }
+            let converter: AVAudioConverter
+            if cachedKey == key, let existing = cachedConverter {
+                existing.reset()
+                converter = existing
+            } else {
+                guard let created = AVAudioConverter(from: buffer.format, to: targetFormat) else {
+                    return nil
+                }
+                cachedKey = key
+                cachedConverter = created
+                converter = created
+            }
+            let ratio = targetFormat.sampleRate / buffer.format.sampleRate
+            let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)
+            guard let out = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else {
+                return nil
+            }
+            var error: NSError?
+            var fed = false
+            let status = converter.convert(to: out, error: &error) { _, inputStatus in
+                if fed {
+                    inputStatus.pointee = .noDataNow
+                    return nil
+                }
+                fed = true
+                inputStatus.pointee = .haveData
+                return buffer
+            }
+            guard error == nil, status != .error, let channel = out.floatChannelData?[0] else {
+                return nil
+            }
+            return Array(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
+        }
+    }
+
     /// Convert an `AVAudioPCMBuffer` (any common iOS mic format) to the
     /// `[Float]` shape whisper expects. Returns nil if conversion
     /// fails — caller treats nil as "skip this chunk".
@@ -265,36 +354,6 @@ extension WhisperContext {
            let channel = buffer.floatChannelData?[0] {
             return Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
         }
-        guard let targetFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: 16_000,
-            channels: 1,
-            interleaved: false
-        ) else { return nil }
-        guard let converter = AVAudioConverter(from: buffer.format, to: targetFormat) else {
-            return nil
-        }
-        // The ratio bounds the maximum output frames for one input
-        // buffer. We add a small slack for resampler tail samples.
-        let ratio = targetFormat.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)
-        guard let out = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else {
-            return nil
-        }
-        var error: NSError?
-        var fed = false
-        let status = converter.convert(to: out, error: &error) { _, inputStatus in
-            if fed {
-                inputStatus.pointee = .noDataNow
-                return nil
-            }
-            fed = true
-            inputStatus.pointee = .haveData
-            return buffer
-        }
-        guard error == nil, status != .error, let channel = out.floatChannelData?[0] else {
-            return nil
-        }
-        return Array(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
+        return ResamplerCache.shared.resample(buffer)
     }
 }

@@ -53,9 +53,18 @@ actor BridgeServer {
         listener = nil
     }
 
+    private static let maxConnections = 16
+    private var activeConnections = 0
+
     // MARK: - Connection
 
     private func handle(_ conn: NWConnection) async {
+        guard activeConnections < Self.maxConnections else {
+            conn.cancel()
+            return
+        }
+        activeConnections += 1
+        defer { activeConnections -= 1 }
         conn.start(queue: .global(qos: .userInitiated))
         do {
             let req = try await readRequest(conn)
@@ -124,6 +133,10 @@ actor BridgeServer {
     // MARK: - Router
 
     private func route(_ req: HTTPRequest, conn: NWConnection) async {
+        if req.declaresChunkedBody {
+            await respond(conn, status: 411, body: "Transfer-Encoding not supported")
+            return
+        }
         switch (req.method, req.path) {
         case ("POST", "/v1/pair"):   await handlePair(req, conn: conn)
         case ("GET",  "/v1/info"):   await handleInfo(req, conn: conn)
@@ -156,7 +169,12 @@ actor BridgeServer {
         let deviceId = await MainActor.run {
             UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString
         }
-        try? BridgePairingStore.shared.save(token: token, clientName: pr.clientName)
+        do {
+            try BridgePairingStore.shared.save(token: token, clientName: pr.clientName)
+        } catch {
+            await respond(conn, status: 500, body: "Could not save pairing credentials")
+            return
+        }
         await MainActor.run { BridgeManager.shared.onPaired(clientName: pr.clientName) }
 
         guard let data = try? JSONEncoder().encode(PairResponseDTO(bearerToken: token, deviceId: deviceId)) else {
@@ -168,7 +186,17 @@ actor BridgeServer {
     // MARK: - /v1/info
 
     private func handleInfo(_ req: HTTPRequest, conn: NWConnection) async {
-        guard bearerValid(req) else { await respond(conn, status: 401, body: "Unauthorized"); return }
+        let host = AuthFailureThrottle.host(of: conn)
+        if pairThrottle.isLocked(host) {
+            await respond(conn, status: 429, body: "Too many authentication attempts")
+            return
+        }
+        guard bearerValid(req) else {
+            pairThrottle.recordFailure(host)
+            await respond(conn, status: 401, body: "Unauthorized")
+            return
+        }
+        pairThrottle.recordSuccess(host)
         let info = await MainActor.run { BridgeManager.shared.deviceInfoResponse() }
         guard let data = try? JSONEncoder().encode(info) else {
             await respond(conn, status: 500, body: "Encode error"); return
@@ -179,7 +207,17 @@ actor BridgeServer {
     // MARK: - /v1/infer (SSE streaming)
 
     private func handleInfer(_ req: HTTPRequest, conn: NWConnection) async {
-        guard bearerValid(req) else { await respond(conn, status: 401, body: "Unauthorized"); return }
+        let host = AuthFailureThrottle.host(of: conn)
+        if pairThrottle.isLocked(host) {
+            await respond(conn, status: 429, body: "Too many authentication attempts")
+            return
+        }
+        guard bearerValid(req) else {
+            pairThrottle.recordFailure(host)
+            await respond(conn, status: 401, body: "Unauthorized")
+            return
+        }
+        pairThrottle.recordSuccess(host)
         guard let lease = await RemoteInferenceGate.shared.acquire() else {
             await respond(conn, status: 503, body: "Model busy")
             return
@@ -201,13 +239,13 @@ actor BridgeServer {
 
         let messages = ir.toChatMessages()
         for await token in inferStream(messages: messages) {
-            let esc = token
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
-                .replacingOccurrences(of: "\n", with: "\\n")
-                .replacingOccurrences(of: "\r", with: "\\r")
-            let line = "data: {\"type\":\"token\",\"text\":\"\(esc)\"}\n\n"
-            do { try await sendRaw(conn, Data(line.utf8)) }
+            guard let json = try? JSONSerialization.data(withJSONObject: ["type": "token", "text": token]) else {
+                continue
+            }
+            var frame = Data("data: ".utf8)
+            frame.append(json)
+            frame.append(Data("\n\n".utf8))
+            do { try await sendRaw(conn, frame) }
             catch { break }
         }
         try? await sendRaw(conn, Data("event: done\n\n".utf8))
@@ -391,14 +429,22 @@ struct HTTPRequest {
         let version = parts.count > 2 ? parts[2] : "HTTP/1.0"
 
         var hdrs: [String: String] = [:]
+        var seenContentLength = false
         for line in lines {
             if let colon = line.firstIndex(of: ":") {
                 let key = line[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !key.isEmpty else { continue }
+                if key == "content-length" {
+                    // Reject duplicate Content-Length headers to prevent request smuggling.
+                    guard !seenContentLength else { return nil }
+                    seenContentLength = true
+                }
                 hdrs[key] = val
             }
         }
+        // Reject ambiguous requests combining Transfer-Encoding and Content-Length.
+        if seenContentLength && hdrs["transfer-encoding"] != nil { return nil }
         guard let contentLength = Int(hdrs["content-length"] ?? "0") else { return nil }
         guard contentLength >= 0 else { return nil }
         let headerByteCount = separator.upperBound - data.startIndex

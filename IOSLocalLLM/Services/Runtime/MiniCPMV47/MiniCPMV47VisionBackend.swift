@@ -76,7 +76,9 @@ final class MiniCPMV47StreamingVLM {
         }
         func accept(_ bytes: UnsafePointer<CChar>, count: Int) {
             pending.append(UnsafeRawPointer(bytes).assumingMemoryBound(to: UInt8.self), count: count)
-            if let value = String(data: pending, encoding: .utf8) { pending.removeAll(keepingCapacity: true); onToken(value) }
+            let (piece, tail) = LlamaCppVLM.splitCompleteUTF8Prefix(Array(pending))
+            pending = Data(tail)
+            if !piece.isEmpty { onToken(piece) }
         }
     }
     func generateText(prompt: String, maxTokens: Int, sampler: LlamaCppVLM.GGUFSamplerSpec,

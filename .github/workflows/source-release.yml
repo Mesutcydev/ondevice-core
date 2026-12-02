@@ -37,8 +37,7 @@ jobs:
 
           version="${RELEASE_TAG#v}"
           declared_version="$(
-            awk -F'"' '/CFBundleShortVersionString:/ { print $2 }' project.yml |
-              sort -u
+            awk -F'"' '/MARKETING_VERSION:/ { print $2; exit }' project.yml
           )"
           if [[ "$declared_version" != "$version" ]]; then
             echo "Tag $RELEASE_TAG does not match project version $declared_version" >&2

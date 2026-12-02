@@ -386,7 +386,7 @@ final class BackgroundDownloadCoordinator: NSObject {
 
     nonisolated static func storeResumeData(_ data: Data, for url: URL?) {
         guard let url else { return }
-        try? data.write(to: resumeDataSidecar(for: url), options: [.atomic])
+        try? data.write(to: resumeDataSidecar(for: url), options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 
     /// Returns persisted resume data for `url` (deleting the sidecar — it's
@@ -556,11 +556,17 @@ extension BackgroundDownloadCoordinator: URLSessionDownloadDelegate {
         if let p = pending {
             destination = p.destination
         } else if let reference,
-                  let recovered = DispatchQueue.main.sync(execute: {
-                      MainActor.assumeIsolated { self.jobs[reference.jobID].flatMap { job in
-                          job.files.first(where: { $0.relativePath == reference.relativePath }).map { job.destination(for: $0, home: self.journal.home) }
-                      } }
-                  }) {
+                  let recovered = { () -> URL? in
+                      let resolve: () -> URL? = {
+                          MainActor.assumeIsolated {
+                              self.jobs[reference.jobID].flatMap { job in
+                                  job.files.first(where: { $0.relativePath == reference.relativePath })
+                                      .map { job.destination(for: $0, home: self.journal.home) }
+                              }
+                          }
+                      }
+                      return Thread.isMainThread ? resolve() : DispatchQueue.main.sync(execute: resolve)
+                  }() {
             destination = recovered
         } else if let path = downloadTask.taskDescription, path.hasPrefix(NSHomeDirectory() + "/") {
             destination = URL(fileURLWithPath: path)

@@ -36,7 +36,7 @@ struct NativeDeviceView: View {
                     LabeledContent("Thermal state", value: bridge.store.metrics.thermalLabel ?? "Unavailable")
                 }
                 Section("Storage") {
-                    LabeledContent("Model files", value: ODFormat.bytes(center.totalStorageUsed))
+                    LabeledContent("Model files", value: ODFormat.bytes(bridge.store.metrics.modelStorageBytes ?? center.totalStorageUsed))
                     LabeledContent("Free device storage", value: bridge.store.metrics.diskFreeBytes.map(ODFormat.bytes) ?? "Unavailable")
                     Button { bridge.store.selectedTab = .models } label: {
                         HStack { Text("Models and imports"); Spacer(); Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary) }

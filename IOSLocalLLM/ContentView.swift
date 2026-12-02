@@ -274,7 +274,7 @@ struct ContentView: View {
             // A Siri/Shortcuts App Intent can set `requestedTab` before this
             // view mounts on a cold launch — `.onChange` won't fire for a
             // value already present at first render, so apply it here too.
-            if bridge.requestedTab != nil { applyRequestedTab(bridge.requestedTab) }
+            if bridge.requestedTab != nil, !legal.needsAnyAcceptance { applyRequestedTab(bridge.requestedTab) }
             // Seed the Spotlight index with existing chats on launch (the
             // per-save reindex in ConversationStore.persist keeps it fresh
             // thereafter).
@@ -378,13 +378,10 @@ struct ContentView: View {
         .sheet(isPresented: $showModelDownloads) {
             ModelDownloadCenterView()
         }
-        .alert("Import failed", isPresented: Binding(
-            get: { modelImportError != nil },
-            set: { if !$0 { modelImportError = nil } }
-        )) {
-            Button("OK", role: .cancel) { modelImportError = nil }
-        } message: {
-            Text(modelImportError ?? "The model could not be imported.")
+        .alert("Import failed", item: $modelImportError) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(message)
         }
         .sheet(item: $modelSettingsTarget) { target in
             AssistantModelSettingsView(target: target)
@@ -504,7 +501,8 @@ struct ContentView: View {
     }
 
     private var lensHostSheetPresented: Bool {
-        showLensPhotoPicker || showVisualModelPicker || showLensPresets || showLensHistory
+        legal.needsAnyAcceptance || !settings.hasSeenOnboarding
+            || showLensPhotoPicker || showVisualModelPicker || showLensPresets || showLensHistory
             || showSettings || showHistory || showAssistantPicker || showVoiceEnginePicker
             || showDiscovery || showStorageCleanup || showCoreAIPacks || showModelImport || showModelDownloads
             || showHFTokenSheet

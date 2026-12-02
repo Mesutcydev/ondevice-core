@@ -25,13 +25,11 @@
   <!-- User-chosen file import (local model import, document/code files). -->
   <key>com.apple.security.files.user-selected.read-write</key>
   <true/>
-  <!-- Shared container used by the app (also the iOS share extension on
-       the iOS build). Kept so shared UserDefaults/containers resolve. -->
+  <!-- Shared container used by the app on macOS (App Sandbox requires the
+       team-prefixed form). -->
   <key>com.apple.security.application-groups</key>
   <array>
-    <string>group.com.token.TokenAI</string>
+    <string>$(TeamIdentifierPrefix)group.com.token.TokenAI</string>
   </array>
-  <!-- Match the iOS target so conversation sync uses the same private
-       CloudKit container when the app runs through Mac Catalyst. -->
 </dict>
 </plist>

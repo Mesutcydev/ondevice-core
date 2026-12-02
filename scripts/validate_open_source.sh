@@ -120,6 +120,7 @@ if version == "$(MARKETING_VERSION)":
 for plist_path in (
     Path("IOSLocalLLM/Info.plist"),
     Path("IOSLocalLLMShareExtension/Info.plist"),
+    Path("DownloadActivityExtension/Info.plist"),
 ):
     with plist_path.open("rb") as plist_file:
         plist_version = plistlib.load(plist_file)["CFBundleShortVersionString"]
@@ -127,6 +128,13 @@ for plist_path in (
         raise SystemExit(
             f"error: {plist_path} version {plist_version} does not match {version}"
         )
+
+with Path("codemeta.json").open(encoding="utf-8") as codemeta_file:
+    codemeta_version = json.load(codemeta_file).get("version")
+if codemeta_version != version:
+    raise SystemExit(
+        f"error: codemeta.json version {codemeta_version} does not match {version}"
+    )
 
 citation_text = Path("CITATION.cff").read_text(encoding="utf-8")
 if not re.search(rf"^version:\s*{re.escape(version)}\s*$", citation_text, re.MULTILINE):

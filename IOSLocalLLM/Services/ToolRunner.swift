@@ -385,10 +385,19 @@ enum ToolRunner {
         private struct Parser {
             let tokens: [Token]
             var pos = 0
+            var depth = 0
+            private static let maxDepth = 64
             var atEnd: Bool { pos >= tokens.count }
             func peek() -> Token? { pos < tokens.count ? tokens[pos] : nil }
 
+            private mutating func enterRecursion() throws {
+                depth += 1
+                guard depth <= Self.maxDepth else { throw EvalError.syntax }
+            }
+
             mutating func parseExpression() throws -> Double {
+                try enterRecursion()
+                defer { depth -= 1 }
                 var value = try parseTerm()
                 while let t = peek(), t == .plus || t == .minus {
                     pos += 1
@@ -407,6 +416,8 @@ enum ToolRunner {
                 return value
             }
             mutating func parsePower() throws -> Double {
+                try enterRecursion()
+                defer { depth -= 1 }
                 let base = try parseUnary()
                 if peek() == .pow {
                     pos += 1
@@ -416,6 +427,8 @@ enum ToolRunner {
                 return base
             }
             mutating func parseUnary() throws -> Double {
+                try enterRecursion()
+                defer { depth -= 1 }
                 if let t = peek(), t == .plus || t == .minus {
                     pos += 1
                     let v = try parseUnary()
@@ -475,7 +488,9 @@ enum ToolRunner {
     }
 
     private static func formatNumber(_ d: Double) -> String {
-        if d.truncatingRemainder(dividingBy: 1) == 0 { return "\(Int(d))" }
+        if d.isFinite, abs(d) < 1e15, d.truncatingRemainder(dividingBy: 1) == 0 {
+            return "\(Int(d))"
+        }
         return String(format: "%g", d)
     }
 

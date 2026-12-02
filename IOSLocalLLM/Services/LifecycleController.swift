@@ -110,6 +110,7 @@ final class LifecycleController: Sendable {
         VoiceConversationService.shared.suspendForBackground()
 
         await LocalAPIManager.shared.stop()
+        await BridgeManager.shared.stop()
 
         // Cancel any previous background transition.
         backgroundTransitionTask?.cancel()
@@ -147,8 +148,9 @@ final class LifecycleController: Sendable {
         // writes immediately but is small JSON.
         ConversationStore.shared.flush()
 
-        // Begin a background task for MLX teardown. If the system needs the
-        // CPU/GPU back, the expiration handler fires and we bail.
+        // Begin a background task for MLX teardown. End any stale ID first so
+        // rapid transitions cannot leak a previous assertion.
+        endBackgroundTaskIfNeeded()
         bgTaskExpired = false
         bgTaskID = UIApplication.shared.beginBackgroundTask(
             withName: "LifecycleCleanup"
@@ -231,6 +233,7 @@ final class LifecycleController: Sendable {
         endBackgroundTaskIfNeeded()
 
         // Re-arm the unclean-exit marker. A kill while active leaves it set.
+        CrashReporter.shared.markRunning()
         RecoveryManager.shared.markRunning(
             slot: "foreground",
             modelID: CodingAssistantService.shared.activeModelRepoID,

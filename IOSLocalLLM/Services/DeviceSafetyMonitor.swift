@@ -481,7 +481,7 @@ final class MemoryPressureCoordinator {
             let event = src.data
             Task { @MainActor in
                 if event.contains(.critical) {
-                    MemoryPressureCoordinator.shared.handleCritical()
+                    await MemoryPressureCoordinator.shared.handleCritical()
                 } else if event.contains(.warning) {
                     MemoryPressureCoordinator.shared.handleWarning()
                 }
@@ -519,8 +519,18 @@ final class MemoryPressureCoordinator {
     /// loaded model and the retry landed inside the cooldown. So first reclaim
     /// the cheap buffer pool, then re-check OUR headroom; only dump if we're
     /// genuinely the one in trouble.
-    private func handleCritical() {
-        handleWarning()   // flush MLX/Metal pool + drop discardable caches
+    private func handleCritical() async {
+        // Flush discardable caches synchronously, then give the MLX buffer pool
+        // a brief bounded window to reclaim before re-measuring headroom. If a
+        // generation currently owns MLXGenerationGate, the 150 ms cap prevents
+        // waiting indefinitely and still lets us dump models before Jetsam.
+        NotificationCenter.default.post(name: .iosLocalLLMDropDiscardableCaches, object: nil)
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await MLXGenerationGate.shared.clearCacheWhenIdle() }
+            group.addTask { try? await Task.sleep(nanoseconds: 150_000_000) }
+            await group.next()
+            group.cancelAll()
+        }
         if MemoryAdvisor.availableMemoryForModel > Self.criticalDumpHeadroom {
             return        // pressure is another app's — keep our model resident
         }

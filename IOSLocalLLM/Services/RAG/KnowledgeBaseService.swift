@@ -78,7 +78,18 @@ final class KnowledgeBaseService: ObservableObject {
 
     private init() {
         isEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
-        load()
+        let loadGeneration = importGate.generation
+        Task.detached(priority: .utility) {
+            guard let data = try? Data(contentsOf: Self.indexURL),
+                  let index = try? JSONDecoder().decode(Index.self, from: data) else { return }
+            await MainActor.run { [weak self] in
+                guard let self,
+                      self.importGate.generation == loadGeneration,
+                      self.documents.isEmpty, self.chunks.isEmpty else { return }
+                self.documents = index.documents
+                self.chunks = index.chunks
+            }
+        }
     }
 
     // MARK: - Mutation
@@ -159,9 +170,16 @@ final class KnowledgeBaseService: ObservableObject {
     func addPDFDocument(
         name: String, pages: [FileAttachmentService.PDFPageText]
     ) async {
-        let readable = pages.filter {
-            !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
+        let readable: [FileAttachmentService.PDFPageText] = Array(
+            pages.compactMap { page -> FileAttachmentService.PDFPageText? in
+                let trimmed = page.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return nil }
+                return FileAttachmentService.PDFPageText(
+                    number: page.number,
+                    text: String(trimmed.prefix(chunkChars * 2))
+                )
+            }.prefix(maxChunksPerDoc)
+        )
         guard !readable.isEmpty, embedder.isAvailable else {
             if !embedder.isAvailable {
                 ToastCenter.shared.error("Knowledge Base unavailable",
@@ -355,9 +373,9 @@ final class KnowledgeBaseService: ObservableObject {
             let raw = String(text[cursor..<snapEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
             if !raw.isEmpty { out.append(raw) }
             if snapEnd >= text.endIndex { break }
-            let advance = max(snapEnd.utf16Offset(in: text) - overlapChars,
-                              cursor.utf16Offset(in: text) + 1)
-            cursor = String.Index(utf16Offset: min(advance, text.utf16.count), in: text)
+            let overlapped = text.index(snapEnd, offsetBy: -overlapChars, limitedBy: text.startIndex) ?? text.startIndex
+            let minNext = text.index(after: cursor)
+            cursor = overlapped > minNext ? overlapped : minNext
         }
         return out
     }

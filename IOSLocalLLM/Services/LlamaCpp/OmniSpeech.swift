@@ -63,6 +63,7 @@ enum OmniSpeech {
         }
         guard status == 0 else { throw Failure.step("prompt setup") }
         while true {
+            guard !isCancelled() else { throw Failure.cancelled }
             let left = mtmd_helper_gen_audio_step_prompt(gen, 512)
             guard left >= 0 else { throw Failure.step("prompt") }
             if left == 0 { break }
@@ -142,18 +143,23 @@ enum OmniSpeech {
         guard let sampler = llama_sampler_chain_init(llama_sampler_chain_default_params()) else { throw Failure.step("sampler") }
         defer { llama_sampler_free(sampler) }
         var bias = textOnlyBias(vocab)
-        llama_sampler_chain_add(sampler, llama_sampler_init_logit_bias(llama_vocab_n_tokens(vocab), Int32(bias.count), &bias))
+        if !bias.isEmpty {
+            llama_sampler_chain_add(sampler, llama_sampler_init_logit_bias(llama_vocab_n_tokens(vocab), Int32(bias.count), &bias))
+        }
         llama_sampler_chain_add(sampler, llama_sampler_init_greedy())
         var batch = llama_batch_init(1, 0, 1)
         defer { llama_batch_free(batch) }
         var bytes: [UInt8] = []
+        let contextLimit = llama_pos(llama_n_ctx(context))
         for _ in 0..<maxTokens {
             guard !isCancelled() else { throw Failure.cancelled }
+            guard past < contextLimit else { break }
             let token = llama_sampler_sample(sampler, context, -1)
             if llama_vocab_is_eog(vocab, token) { break }
-            var piece = [CChar](repeating: 0, count: 128)
-            let count = llama_token_to_piece(vocab, token, &piece, 128, 0, false)
-            if count > 0 { bytes += piece.prefix(Int(count)).map { UInt8(bitPattern: $0) } }
+            if let pieceBytes = LlamaCppVLM.tokenPieceBytes(vocab: vocab, token: token, special: false) {
+                bytes += pieceBytes
+            }
+            if past + 1 >= contextLimit { break }
             batch.n_tokens = 1
             batch.token[0] = token
             batch.pos[0] = past

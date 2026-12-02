@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Network
 
@@ -150,15 +151,54 @@ public actor URLSafetyValidator {
     }
 
     private static func isPrivateIPv6(_ ip: String) -> Bool {
-        let lower = ip.lowercased()
-        if lower == "::1" || lower == "::" { return true }              // loopback / unspecified
-        if lower.hasPrefix("fe80:") || lower.hasPrefix("fe80::") { return true }  // link-local
-        if lower.hasPrefix("fc") || lower.hasPrefix("fd") { return true }         // fc00::/7 ULA
-        if lower.hasPrefix("ff") { return true }                                  // multicast
-        // IPv4-mapped (::ffff:10.0.0.1) — re-check the IPv4 portion
-        if let v4 = lower.split(separator: ":").last, v4.contains(".") {
-            return isPrivateIPv4(String(v4))
+        // Strip optional zone ID (e.g. "fe80::1%en0") and brackets before parsing.
+        var trimmed = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") {
+            trimmed = String(trimmed.dropFirst().dropLast())
         }
+        let hostPart = trimmed.split(separator: "%", maxSplits: 1).first.map(String.init) ?? trimmed
+        var addr = in6_addr()
+        let parsed = hostPart.withCString { inet_pton(AF_INET6, $0, &addr) }
+        guard parsed == 1 else { return true } // malformed → fail closed
+
+        let bytes = withUnsafeBytes(of: &addr) { Array($0) }
+        guard bytes.count == 16 else { return true }
+
+        // :: (unspecified) and ::1 (loopback)
+        let first15Zero = bytes[0..<15].allSatisfy { $0 == 0 }
+        if first15Zero && (bytes[15] == 0 || bytes[15] == 1) { return true }
+
+        // fe80::/10 link-local and fec0::/10 deprecated site-local
+        if bytes[0] == 0xfe && ((bytes[1] & 0xc0) == 0x80 || (bytes[1] & 0xc0) == 0xc0) { return true }
+
+        // fc00::/7 unique local (ULA)
+        if (bytes[0] & 0xfe) == 0xfc { return true }
+
+        // ff00::/8 multicast
+        if bytes[0] == 0xff { return true }
+
+        // 2001:db8::/32 documentation, 2002::/16 6to4, 100::/64 discard-only
+        if bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8 { return true }
+        if bytes[0] == 0x20 && bytes[1] == 0x02 { return true }
+        if bytes[0] == 0x01 && bytes[1] == 0x00 && bytes[2..<8].allSatisfy({ $0 == 0 }) { return true }
+
+        // IPv4-mapped ::ffff:0:0/96 (handles dotted and hex encodings like ::ffff:7f00:1)
+        if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xff && bytes[11] == 0xff {
+            return isPrivateIPv4("\(bytes[12]).\(bytes[13]).\(bytes[14]).\(bytes[15])")
+        }
+
+        // NAT64 well-known prefix 64:ff9b::/96 (RFC 6052) → inspect embedded IPv4
+        if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b
+            && bytes[4..<12].allSatisfy({ $0 == 0 }) {
+            return isPrivateIPv4("\(bytes[12]).\(bytes[13]).\(bytes[14]).\(bytes[15])")
+        }
+
+        // NAT64 local-use prefix 64:ff9b:1::/48 (RFC 8215)
+        if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b
+            && bytes[4] == 0x00 && bytes[5] == 0x01 {
+            return true
+        }
+
         return false
     }
 }

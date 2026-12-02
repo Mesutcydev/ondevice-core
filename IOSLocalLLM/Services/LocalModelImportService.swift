@@ -28,6 +28,20 @@ final class LocalModelImportService: ObservableObject {
         "Edge0Models", "WhisperModels", "VoiceModels", "BundledVoiceModels"
     ]
 
+    private static func sanitizeImportFolderName(_ raw: String) -> String {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+        var sanitized = raw
+            .replacingOccurrences(of: " ", with: "-")
+            .unicodeScalars
+            .map { allowed.contains($0) ? Character($0) : Character("-") }
+            .reduce(into: "") { $0.append($1) }
+        while sanitized.contains("..") {
+            sanitized = sanitized.replacingOccurrences(of: "..", with: "-")
+        }
+        sanitized = sanitized.trimmingCharacters(in: CharacterSet(charactersIn: ".-"))
+        return sanitized.isEmpty ? "Imported-model" : String(sanitized.prefix(80))
+    }
+
     private static var documentsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
@@ -128,13 +142,12 @@ final class LocalModelImportService: ObservableObject {
         // Destination under Documents/HFModels/local_<name>
         var sourceIsDirectory: ObjCBool = false
         FileManager.default.fileExists(atPath: first.path, isDirectory: &sourceIsDirectory)
-        let importName = multipleFiles
+        let rawName = multipleFiles
             ? (Self.metadataName(forFiles: urls) ?? "Imported-model")
             : sourceIsDirectory.boolValue
             ? first.lastPathComponent
             : first.deletingPathExtension().lastPathComponent
-        let cleaned = importName
-            .replacingOccurrences(of: " ", with: "-")
+        let cleaned = Self.sanitizeImportFolderName(rawName)
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let hfModelsRoot = docs.appendingPathComponent("HFModels", isDirectory: true)
 
@@ -148,6 +161,11 @@ final class LocalModelImportService: ObservableObject {
             folderName = "local_\(cleaned)-\(suffix)"
             dest = hfModelsRoot.appendingPathComponent(folderName)
             suffix += 1
+        }
+        let canonicalRoot = hfModelsRoot.standardizedFileURL.resolvingSymlinksInPath().path
+        let canonicalDest = dest.standardizedFileURL.resolvingSymlinksInPath().path
+        guard canonicalDest.hasPrefix(canonicalRoot + "/") else {
+            throw Self.importError("The model name contains invalid path characters.", code: -4)
         }
 
         // Free-space gate before copying: importing a multi-GB folder with

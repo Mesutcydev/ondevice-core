@@ -11,7 +11,7 @@ Repository: https://github.com/Mesutcydev/ios-local-llm
 Website: https://mesutcydev.github.io/ios-local-llm/
 License: MIT for original project code and documentation
 Swift module: IOSLocalLLM
-Xcode scheme and workspace: OnDeviceMax
+Xcode scheme and workspace: TokenAI
 
 ## OnDevice product line
 

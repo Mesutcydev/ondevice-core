@@ -80,8 +80,11 @@ public struct ODVoiceSessionView: View {
                 } else if !store.voiceSessionActive {
                     ToolbarItem(placement: .topBarLeading) {
                         Button(ODLocalizedString("Close voice conversation"), systemImage: "xmark") {
+                            if store.voicePhase == .preparing {
+                                store.send(.endVoiceSession)
+                            }
                             store.voiceSessionPresented = false
-                onClose?()
+                            onClose?()
                         }
                         .labelStyle(.iconOnly)
                     }
@@ -241,11 +244,15 @@ public struct ODVoiceSessionView: View {
                 destructive: store.voiceSessionActive,
                 hint: store.voiceSessionActive ? "Stops microphone capture and conversation audio" : ""
             ) {
-                if store.voiceSessionActive {
+                if store.voiceSessionActive || store.voicePhase == .preparing {
                     store.send(.endVoiceSession)
+                    if !store.voiceSessionActive {
+                        store.voiceSessionPresented = false
+                        onClose?()
+                    }
                 } else {
                     store.voiceSessionPresented = false
-                onClose?()
+                    onClose?()
                 }
             }
             .disabled(store.voiceSessionActive && !store.canPerformActions)

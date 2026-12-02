@@ -9,17 +9,32 @@ import Foundation
 public actor WebSearchService {
 
     private let session: URLSession
+    private let redirectGuard: SearchRedirectGuard
     private let validator: URLSafetyValidator
+    private static let maxResponseBytes = 2 * 1024 * 1024 // 2 MiB ceiling
 
     public init(validator: URLSafetyValidator) {
         self.validator = validator
+        self.redirectGuard = SearchRedirectGuard(validator: validator)
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 15
         cfg.timeoutIntervalForResource = 20
         cfg.httpAdditionalHeaders = [
             "User-Agent": "ios-local-llm/1.0 (Web Tool; +on-device)"
         ]
-        self.session = URLSession(configuration: cfg)
+        self.session = URLSession(configuration: cfg, delegate: redirectGuard, delegateQueue: nil)
+    }
+
+    private func fetchBoundedData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let (bytes, response) = try await session.bytes(for: request)
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count > Self.maxResponseBytes {
+                throw WebToolError.searchParsingFailed
+            }
+        }
+        return (data, response)
     }
 
     public func search(query: String, settings: WebToolSettings) async throws -> [WebSearchResult] {
@@ -58,7 +73,7 @@ public actor WebSearchService {
         guard let url = comps.url else {
             throw WebToolError.providerEndpointMissing
         }
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await fetchBoundedData(for: URLRequest(url: url))
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
               let html = String(data: data, encoding: .utf8) else {
             throw WebToolError.searchParsingFailed
@@ -82,7 +97,7 @@ public actor WebSearchService {
         var req = URLRequest(url: url)
         req.setValue(key, forHTTPHeaderField: "X-Subscription-Token")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await fetchBoundedData(for: req)
         guard let http = response as? HTTPURLResponse else { throw WebToolError.searchParsingFailed }
         if http.statusCode == 401 || http.statusCode == 403 { throw WebToolError.providerAuthFailed }
         guard http.statusCode == 200 else { throw WebToolError.searchParsingFailed }
@@ -129,7 +144,7 @@ public actor WebSearchService {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await fetchBoundedData(for: req)
         guard let http = response as? HTTPURLResponse else { throw WebToolError.searchParsingFailed }
         if http.statusCode == 401 || http.statusCode == 403 { throw WebToolError.providerAuthFailed }
         guard http.statusCode == 200 else { throw WebToolError.searchParsingFailed }
@@ -176,7 +191,7 @@ public actor WebSearchService {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(key, forHTTPHeaderField: "x-api-key")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await fetchBoundedData(for: req)
         guard let http = response as? HTTPURLResponse else { throw WebToolError.searchParsingFailed }
         if http.statusCode == 401 || http.statusCode == 403 { throw WebToolError.providerAuthFailed }
         guard http.statusCode == 200 else { throw WebToolError.searchParsingFailed }
@@ -207,7 +222,7 @@ public actor WebSearchService {
     // MARK: - SearXNG (user-hosted)
 
     private func searchSearXNG(endpoint: URL, query: String, max: Int) async throws -> [WebSearchResult] {
-        let verdict = await validator.validate(endpoint)
+        let verdict = await validator.validateStable(endpoint)
         if !verdict.isSafe { throw WebToolError.blockedByURLValidator(reason: verdict.reason) }
         guard var comps = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
             throw WebToolError.providerEndpointMissing
@@ -217,7 +232,7 @@ public actor WebSearchService {
         comps.queryItems = [URLQueryItem(name: "q", value: query),
                             URLQueryItem(name: "format", value: "json")]
         guard let url = comps.url else { throw WebToolError.providerEndpointMissing }
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await fetchBoundedData(for: URLRequest(url: url))
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw WebToolError.searchParsingFailed
         }
@@ -238,14 +253,14 @@ public actor WebSearchService {
     // MARK: - Custom
     /// Expected JSON: `{ "results": [{ "title", "url", "snippet" }] }`.
     private func searchCustom(endpoint: URL, query: String, max: Int) async throws -> [WebSearchResult] {
-        let verdict = await validator.validate(endpoint)
+        let verdict = await validator.validateStable(endpoint)
         if !verdict.isSafe { throw WebToolError.blockedByURLValidator(reason: verdict.reason) }
         var comps = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
         var items = comps?.queryItems ?? []
         items.append(URLQueryItem(name: "q", value: query))
         comps?.queryItems = items
         guard let url = comps?.url else { throw WebToolError.providerEndpointMissing }
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await fetchBoundedData(for: URLRequest(url: url))
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw WebToolError.searchParsingFailed
         }
@@ -340,5 +355,54 @@ public actor WebSearchService {
             out = out.replacingOccurrences(of: k, with: v)
         }
         return out
+    }
+}
+
+/// Validates every 3xx hop for search requests, blocks redirects on API-keyed
+/// requests (so tokens cannot leak cross-host), and enforces a hop ceiling.
+private final class SearchRedirectGuard: NSObject, URLSessionTaskDelegate {
+    private let validator: URLSafetyValidator
+    private let lock = NSLock()
+    private var hopsByTask: [Int: Int] = [:]
+    private static let maxRedirects = 3
+
+    init(validator: URLSafetyValidator) {
+        self.validator = validator
+    }
+
+    func urlSession(_ session: URLSession,
+                    task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        // Never follow redirects for requests carrying API credentials.
+        if let headers = task.originalRequest?.allHTTPHeaderFields {
+            let sensitive = Set(["authorization", "x-api-key", "x-subscription-token"])
+            if headers.keys.contains(where: { sensitive.contains($0.lowercased()) }) {
+                completionHandler(nil)
+                return
+            }
+        }
+        guard let nextURL = request.url else {
+            completionHandler(nil)
+            return
+        }
+        let hops: Int = lock.withLock {
+            let next = (hopsByTask[task.taskIdentifier] ?? 0) + 1
+            hopsByTask[task.taskIdentifier] = next
+            return next
+        }
+        guard hops <= Self.maxRedirects else {
+            completionHandler(nil)
+            return
+        }
+        Task {
+            let verdict = await validator.validateStable(nextURL)
+            completionHandler(verdict.isSafe ? request : nil)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.withLock { _ = hopsByTask.removeValue(forKey: task.taskIdentifier) }
     }
 }

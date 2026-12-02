@@ -77,7 +77,8 @@ enum WipeAllDataService {
         }
 
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        for sub in ["KnowledgeBase", "Registry", CodingWorkspaceVault.directoryName, "ClassifierModels"] {
+        Diagnostics.shared.clear()
+        for sub in ["KnowledgeBase", "Registry", CodingWorkspaceVault.directoryName, "ClassifierModels", "Diagnostics"] {
             let url = support.appendingPathComponent(sub, isDirectory: true)
             if fm.fileExists(atPath: url.path) {
                 r.bytesFreed += dirSize(at: url)
@@ -95,11 +96,14 @@ enum WipeAllDataService {
         InstalledModelRegistry.shared.wipe()
         PersonaStore.shared.resetForWipe()
 
-        // 3. Conversations (ConversationStore writes JSON to Documents)
-        let conv = docs.appendingPathComponent("conversations.json")
-        if let data = try? Data(contentsOf: conv),
-           let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] {
-            r.conversationsDeleted = arr.count
+        // 3. Conversations (Application Support/Conversations + legacy Documents)
+        let conv = ConversationStore.defaultFileURL
+        let legacyConv = docs.appendingPathComponent("conversations.json")
+        for pathURL in [conv, legacyConv] {
+            if let data = try? Data(contentsOf: pathURL),
+               let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+                r.conversationsDeleted += arr.count
+            }
         }
         // Clear the in-memory store first (and retire its pending and
         // in-flight saves). Otherwise a save finishing after the delete, or a
@@ -107,10 +111,13 @@ enum WipeAllDataService {
         // conversations.json AND re-index the wiped chats into Spotlight.
         ConversationStore.shared.clearAllForWipe()
         try? fm.removeItem(at: conv)
+        try? fm.removeItem(at: legacyConv)
         // Copies set aside because they couldn't be read are chats too.
-        for name in (try? fm.contentsOfDirectory(atPath: docs.path)) ?? []
-        where name.hasPrefix(ConversationStore.unreadableCopyPrefix) {
-            try? fm.removeItem(at: docs.appendingPathComponent(name))
+        for dir in [ConversationStore.defaultDirectoryURL, docs] {
+            for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+            where name.hasPrefix(ConversationStore.unreadableCopyPrefix) {
+                try? fm.removeItem(at: dir.appendingPathComponent(name))
+            }
         }
         // The open chat keeps its transcript in view state; without this it is
         // re-saved on the next background transition and survives the wipe.
@@ -149,6 +156,7 @@ enum WipeAllDataService {
         MemoryStore.shared.clearAll()
         SnippetStore.shared.resetToStarter()
         BenchmarkService.shared.clearHistory()
+        WebActivityLogger.shared.clear()
         for k in keysToWipe { defaults.removeObject(forKey: k) }
 
         // 5. Reset onboarding + model-pick flags so the next launch feels
@@ -191,6 +199,8 @@ enum WipeAllDataService {
         let webKeysBefore = ["brave.apiKey", "tavily.apiKey", "exa.apiKey"]
             .filter { KeychainStore.has(account: $0) }.count
         KeychainStore.deleteAll()
+        Task { await LocalAPIManager.shared.stop() }
+        LocalAPIManager.shared.rotateKey()
         r.keychainItemsCleared += webKeysBefore
         let apiKeysBefore = APIProviderStore.shared.providers.filter { APIProviderStore.shared.hasKey(for: $0.id) }.count
         do {

@@ -1,6 +1,7 @@
 import AVFoundation
 import Speech
 import Combine
+import UIKit
 
 // MARK: - SpeechDictationService
 // Wraps SFSpeechRecognizer + AVAudioEngine. Two operating modes:
@@ -779,7 +780,12 @@ final class SpeechDictationService: ObservableObject {
             // at stop time.
             guard let samples = WhisperContext.resampleTo16kMonoFloat(buffer) else { return }
             Task { @MainActor [weak self] in
-                self?.whisperBuffer?.append(contentsOf: samples)
+                guard let self else { return }
+                let cap = 960_000 // 60 s @ 16 kHz, matching turnAudio
+                guard var buf = self.whisperBuffer, buf.count < cap else { return }
+                let remaining = cap - buf.count
+                buf.append(contentsOf: samples.prefix(remaining))
+                self.whisperBuffer = buf
             }
         }
 
@@ -911,14 +917,27 @@ final class SpeechDictationService: ObservableObject {
         // transcription can take ~1-2 seconds on A17 Pro; we don't want
         // the mic indicator to keep showing during that window.
         cleanup()
+        let fileBytes = (try? FileManager.default.attributesOfItem(atPath: modelPath)[.size] as? Int64) ?? 150_000_000
+        let needed = Int64(Double(fileBytes) * MemoryAdvisor.loadSpikeMultiplier) + MemoryAdvisor.loadHeadroomReserve
+        guard !DeviceSafetyMonitor.shared.shouldStopHeavyWork,
+              UIApplication.shared.applicationState == .active,
+              MemoryAdvisor.availableMemoryForModel >= needed else {
+            ToastCenter.shared.error(
+                "Whisper can't run right now",
+                detail: "The phone is too warm, low on memory, or backgrounded. Try again, or switch speech-to-text to System."
+            )
+            callback?("", true)
+            return
+        }
         Task.detached(priority: .userInitiated) { [callback] in
             do {
-                // Cached runtime — reuses a previously loaded context
-                // for the same model file. First call after launch
-                // pays the ~250 ms whisper_init cost; subsequent calls
-                // skip it entirely.
-                let ctx = try WhisperRuntime.shared.context(for: modelPath)
-                let text = try ctx.transcribe(samples: buffer, language: "auto")
+                // Serialized cached runtime — reuses a previously loaded
+                // context safely without racing whisper_full across calls.
+                let text = try WhisperRuntime.shared.transcribe(
+                    modelPath: modelPath,
+                    samples: buffer,
+                    language: "auto"
+                )
                 await MainActor.run { callback?(text, true) }
             } catch {
                 // Drop the cached context — if the failure was due to a

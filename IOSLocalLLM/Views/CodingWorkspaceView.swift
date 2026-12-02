@@ -84,6 +84,12 @@ struct CodingWorkspaceView: View {
             }
             .background { ODPageBackground().ignoresSafeArea() }
             .foregroundStyle(ODPalette.text).tint(ODPalette.text)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    ODKeyboardDismissKey(focus: $questionFocused)
+                    Spacer(minLength: 0)
+                }
+            }
             .sheet(item: $sheet) { destination in sheetContent(destination) }
             .sheet(item: $review) { plan in
                 GitHubReviewView(workspace: workspace, plan: plan) { result, approved in
@@ -163,7 +169,7 @@ struct CodingWorkspaceView: View {
                 Text(message).font(.footnote).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                 Button {
                     controller.error = nil; controller.notice = nil
-                } label: { Image(systemName: "xmark").frame(minWidth: 32, minHeight: 32) }.accessibilityLabel("Dismiss workspace message")
+                } label: { Image(systemName: "xmark").frame(minWidth: ODLayout.minimumHit, minHeight: ODLayout.minimumHit) }.accessibilityLabel("Dismiss workspace message")
             }.foregroundStyle(ODPalette.secondary).padding(.horizontal, ODLayout.pageInset).padding(.vertical, StudioSpacing.xs)
                 .background(ODPalette.surface).accessibilityIdentifier("coding.status")
         }
@@ -232,7 +238,7 @@ struct CodingWorkspaceView: View {
                             HStack(spacing: StudioSpacing.xs) {
                                 if file.hasUnstagedChanges { Circle().fill(ODPalette.text).frame(width: 5, height: 5) }
                                 Text((file.path as NSString).lastPathComponent).font(.caption.weight(.medium)).lineLimit(1)
-                            }.frame(minHeight: 40)
+                            }.frame(minHeight: ODLayout.minimumHit)
                         }.accessibilityLabel(file.path + (file.hasUnstagedChanges ? ", edited" : ""))
                             .accessibilityIdentifier("coding.tab.\(file.path)")
                         Button {
@@ -244,7 +250,7 @@ struct CodingWorkspaceView: View {
                                 } else { controller.close(file.path) }
                             }
                         } label: {
-                            Image(systemName: "xmark").font(.caption2).frame(width: 32, height: 40)
+                            Image(systemName: "xmark").font(.caption2).frame(minWidth: ODLayout.minimumHit, minHeight: ODLayout.minimumHit)
                         }.accessibilityLabel("Close \(file.path)")
                     }.padding(.leading, StudioSpacing.s)
                         .background(file.path == controller.state.activePath ? ODPalette.selected : .clear, in: RoundedRectangle(cornerRadius: StudioRadius.small))
@@ -274,7 +280,7 @@ struct CodingWorkspaceView: View {
                     .accessibilityIdentifier("coding.question")
                 Button { ask(.ask) } label: {
                     Image(systemName: "arrow.up").font(.body.weight(.semibold))
-                        .frame(width: 40, height: 40).foregroundStyle(ODPalette.onSend)
+                        .frame(width: ODLayout.minimumHit, height: ODLayout.minimumHit).foregroundStyle(ODPalette.onSend)
                         .background(ODPalette.send, in: Circle())
                 }.disabled(controller.isBusy || controller.activeFile == nil)
                     .accessibilityLabel("Ask assistant about code").accessibilityIdentifier("coding.ask")

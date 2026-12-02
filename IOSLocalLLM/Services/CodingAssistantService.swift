@@ -224,10 +224,12 @@ enum GGUFPrefixCache {
     }
 
     /// How many leading tokens of `next` are already in the KV cache.
+    /// Always holds back at least the final prompt token so prefill computes
+    /// fresh logits for the next generated token even on exact/prefix matches.
     /// Compact / recreate runtimes always return 0 so they full-prefill.
     static func reuseOffset<T: Equatable>(cached: [T], next: [T], reuseContext: Bool) -> Int {
-        guard reuseContext, !cached.isEmpty, !next.isEmpty else { return 0 }
-        return commonPrefixLength(cached, next)
+        guard reuseContext, !cached.isEmpty, next.count > 1 else { return 0 }
+        return min(commonPrefixLength(cached, next), next.count - 1)
     }
 
     /// The first token sampled after a cached sequence is decoded at the
@@ -1565,6 +1567,16 @@ final class CodingAssistantService: ObservableObject {
             ToastCenter.shared.error(
                 "Can't load selected Edge0 model",
                 detail: reason.detail
+            )
+            return
+        }
+        if let remaining = MemoryAdvisor.pressureCooldownRemaining {
+            let secs = max(1, Int(remaining.rounded(.up)))
+            let detail = "iOS just reported a memory-pressure spike. Wait ~\(secs)s for it to recover memory, then retry."
+            state = .failed(detail)
+            ToastCenter.shared.error(
+                "Can't load selected Edge0 model",
+                detail: detail
             )
             return
         }
@@ -2990,7 +3002,8 @@ final class CodingAssistantService: ObservableObject {
                     named: ProcessInfo.thermalStateDidChangeNotification
                 ).map({ _ in () }) {
                     guard let self else { break }
-                    if DeviceSafetyMonitor.shared.shouldStopHeavyWork {
+                    if ProcessInfo.processInfo.thermalState == .critical
+                        || DeviceSafetyMonitor.shared.shouldStopHeavyWork {
                         Diagnostics.shared.breadcrumb(
                             "GGUF thermal critical mid-generation — stopping",
                             category: "assistant"
@@ -3172,7 +3185,6 @@ final class CodingAssistantService: ObservableObject {
                         "memory warning during generation — queueing GPU cache clear",
                         category: "assistant"
                     )
-                    await MLXGenerationGate.shared.clearCacheWhenIdle()
                     if DeviceSafetyMonitor.shared.shouldStopHeavyWork {
                         Diagnostics.shared.breadcrumb(
                             "sustained memory pressure mid-generation — stopping",
@@ -3183,8 +3195,12 @@ final class CodingAssistantService: ObservableObject {
                             "Stopped — memory pressure",
                             detail: "The reply was interrupted so iOS could reclaim memory. Try a shorter prompt or a smaller model."
                         )
+                        Task { await MLXGenerationGate.shared.clearCacheWhenIdle() }
                         break
                     }
+                    // Queue cache reclamation without blocking this loop on the
+                    // gate currently owned by our own generation.
+                    Task { await MLXGenerationGate.shared.clearCacheWhenIdle() }
                 }
             }
             defer { memoryWarningTask.cancel() }

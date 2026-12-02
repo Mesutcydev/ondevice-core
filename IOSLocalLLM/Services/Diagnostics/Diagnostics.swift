@@ -95,8 +95,9 @@ final class Diagnostics: @unchecked Sendable {
         guard level >= minimumLevel else { return }
         let entry = DiagEntry(timestamp: Date(), level: level, category: category, message: message)
 
-        // os.Logger (Console / Xcode).
-        logger(for: category).log(level: level.osType, "\(message, privacy: .public)")
+        // os.Logger (Console / Xcode). Keep dynamic diagnostic text private in
+        // unified system logs so paths/errors aren't stored unredacted.
+        logger(for: category).log(level: level.osType, "\(message, privacy: .private)")
 
         // In-memory ring.
         lock.lock()
@@ -139,6 +140,7 @@ final class Diagnostics: @unchecked Sendable {
         lock.lock(); ring.removeAll(); lock.unlock()
         diskQueue.async {
             try? FileManager.default.removeItem(at: Self.logFileURL)
+            try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent("diagnostics.1.log"))
         }
     }
 

@@ -1,6 +1,6 @@
 # Token: Local AI Studio
 
-Token AI **2.0 (71)** uses the working OnDeviceMax app with Token branding and bundle ID `com.token.TokenAI`. Open `TokenAI.xcworkspace` and select the `TokenAI` scheme. The original OnDeviceMax icon is retained. The sections below also document the upstream architecture and project history.
+Token AI **2.3.2 (121)** uses the working OnDeviceMax app with Token branding and bundle ID `com.token.TokenAI`. Open `TokenAI.xcworkspace` and select the `TokenAI` scheme. The original OnDeviceMax icon is retained. The sections below also document the upstream architecture and project history.
 
 **Run open-source LLMs on iPhone offline** — chat, vision, voice, RAG, and an
 authenticated local API. Built in SwiftUI with MLX, llama.cpp, whisper.cpp, and
@@ -10,7 +10,7 @@ Core ML. No account. No telemetry. No cloud inference by default.
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Mesutcydev/ios-local-llm/badge)](https://scorecard.dev/viewer/?uri=github.com/Mesutcydev/ios-local-llm)
 [![License: MIT](https://img.shields.io/badge/original%20code-MIT-2ea44f.svg)](LICENSE)
 [![Swift](https://img.shields.io/badge/Swift-5.10-F05138.svg)](https://www.swift.org/)
-[![Platform](https://img.shields.io/badge/platform-iOS%2018%2B%20%7C%20Mac%20Catalyst-blue.svg)](SETUP_INSTRUCTIONS.md)
+[![Platform](https://img.shields.io/badge/platform-iOS%2027%2B%20%7C%20Mac%20Catalyst-blue.svg)](SETUP_INSTRUCTIONS.md)
 [![Website](https://img.shields.io/badge/website-GitHub%20Pages-0A66C2.svg)](https://mesutcydev.github.io/ios-local-llm/)
 
 > Part of the **OnDevice** product line. Independent open-source project — not
@@ -176,13 +176,12 @@ Generate the Xcode project and install CocoaPods:
 ```bash
 xcodegen generate
 pod install
-open OnDeviceMax.xcworkspace
+open TokenAI.xcworkspace
 ```
 
-Select the `OnDeviceMax` scheme. For a physical device, select your own
-development team in Xcode; this fork already uses its own `com.mesutcydev.ondevicemax`
-identifiers, App Group and URL scheme, so it installs
-alongside OnDevice Core rather than replacing it.
+Select the `TokenAI` scheme. For a physical device, select your own
+development team in Xcode; forks should replace `com.token.TokenAI`
+identifiers, App Group, and URL scheme with their own.
 See [SETUP_INSTRUCTIONS.md](SETUP_INSTRUCTIONS.md) and
 [fork configuration](Docs/FORK_CONFIGURATION.md) for every identifier,
 capability, and optional model step.

@@ -32,25 +32,30 @@ final class BridgeAgentMode {
     /// Prefix tokens we recognise as "fetch Mac context first". `/mac`
     /// is the canonical form; `/m` is a power-user short. Whitespace-
     /// or end-of-string-terminated so we don't match `/macros`.
-    private static let commandPrefixes = ["/mac ", "/mac", "/m ", "/m"]
+    private static let commandTokens = ["/mac", "/m"]
 
     func isMacCommand(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Self.commandPrefixes.contains { trimmed == $0 || trimmed.hasPrefix($0 + " ") || trimmed.hasPrefix($0) }
+        return Self.commandTokens.contains { token in
+            guard trimmed.hasPrefix(token) else { return false }
+            let rest = trimmed.dropFirst(token.count)
+            return rest.isEmpty || rest.first?.isWhitespace == true
+        }
     }
 
     /// Strip the leading `/mac` prefix from a user message, returning
     /// the bare prompt the LLM should actually see. Trims leftover
     /// whitespace.
     func stripCommand(from text: String) -> String {
-        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in Self.commandPrefixes {
-            if t.hasPrefix(prefix) {
-                t = String(t.dropFirst(prefix.count))
-                break
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for token in Self.commandTokens {
+            guard trimmed.hasPrefix(token) else { continue }
+            let rest = trimmed.dropFirst(token.count)
+            if rest.isEmpty || rest.first?.isWhitespace == true {
+                return String(rest).trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
-        return t.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed
     }
 
     /// Build a "[Mac context: …]" preamble block by calling the

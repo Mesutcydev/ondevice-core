@@ -352,8 +352,16 @@ final class StoredConversationTests: XCTestCase {
 
     // MARK: - ConversationStore auto-title
 
+    private func makeIsolatedStore() -> ConversationStore {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StoredConversationTests-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return ConversationStore(fileURL: dir.appendingPathComponent("conversations.json"))
+    }
+
     func test_conversationStore_update_autoTitlesFromFirstUserMessage() {
-        let store = ConversationStore()
+        let store = makeIsolatedStore()
         let conv = store.create(title: "New Chat")
 
         store.update(id: conv.id, messages: [
@@ -373,7 +381,7 @@ final class StoredConversationTests: XCTestCase {
     }
 
     func test_conversationStore_update_preservesManualTitle() {
-        let store = ConversationStore()
+        let store = makeIsolatedStore()
         let conv = store.create(title: "Custom Title")
 
         store.update(id: conv.id, messages: [
@@ -386,7 +394,7 @@ final class StoredConversationTests: XCTestCase {
     }
 
     func test_conversationStore_savesConversationModel() {
-        let store = ConversationStore()
+        let store = makeIsolatedStore()
         let id = UUID()
 
         store.saveConversation(

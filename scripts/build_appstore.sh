@@ -34,6 +34,15 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+RUNTIME_COUNT=0
+[[ "$LFM3" == YES ]] && RUNTIME_COUNT=$((RUNTIME_COUNT + 1))
+[[ "$LFM3_OMNI" == YES ]] && RUNTIME_COUNT=$((RUNTIME_COUNT + 1))
+[[ "$BONSAI25" == YES ]] && RUNTIME_COUNT=$((RUNTIME_COUNT + 1))
+if [[ "$RUNTIME_COUNT" -gt 1 ]]; then
+  echo "error: --lfm3, --lfm3-omni, and --bonsai25 are mutually exclusive." >&2
+  exit 2
+fi
+
 python3 scripts/verify_appstore.py --source
 if [[ "$LFM3" == YES ]]; then
   python3 scripts/bootstrap_lfm3_runtime.py --check
