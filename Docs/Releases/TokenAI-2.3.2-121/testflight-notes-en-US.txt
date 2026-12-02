@@ -1,0 +1,9 @@
+• Stability & memory safety: fixed MLX mid-generation memory-warning deadlock, GGUF prefix-cache stale logits on Regenerate/retry, GGUF cancel race, Edge0 Metal serialization, LFM3-Omni unload/cancel draining, Whisper dictation safety gates, and audio-session cleanup on early exit.
+• Local API & privacy: fixed OpenAI streaming with tool calling (no longer cuts off after the first chunk), mid-stream API error reporting, multi-file import path sanitization, SSRF redirect & IPv6/NAT64 checks, full web-history & diagnostics wipe, and moved private chat transcripts out of shared Files storage (existing chats migrate automatically).
+• UI & iOS 27 polish: fixed Voice early-dismiss mic leak, voice-interruption confirmation on Continue/Regenerate/Quick Actions, leading keyboard-hide keys across Models/Voices/Image Studio/Code, matching Device & Models storage totals, 44 pt tap targets, and swipe-to-pin on Chats.
+
+Please test:
+1. Chat with a GGUF model: tap Regenerate, edit/resend an identical prompt, and tap Continue on a cut-off reply (including while a minimized Voice session is active).
+2. Existing chats migrate cleanly on launch and no longer appear as conversations.json in Files → On My iPhone → Token AI.
+3. Local API Server: test a streaming /v1/chat/completions request with tools enabled.
+4. Swipe left on any row in Chats to pin/unpin, and dismiss Voice immediately during "Preparing" to confirm the mic does not stay active.
