@@ -827,6 +827,7 @@ struct CodingAssistantView: View {
                 UserDefaults.standard.set(currentConversationID!.uuidString, forKey: "chat.lastConversationID")
             }
             if let id = currentConversationID { store.setGitHubWorkspace(draft, for: id) }
+            assistant.refreshGGUFSystemPrewarmIfIdle()
         }
         .onChange(of: gitHubConnection.revision) { _, _ in
             if pendingToolGitHub != nil || runningToolName.map(GitHubWorkspaceService.toolNames.contains) == true { stopGeneration() }
@@ -834,6 +835,12 @@ struct CodingAssistantView: View {
         }
         // Consume bridge code from camera capture
         .onAppear {
+            let gitHubService = gitHub
+            let assistantService = assistant
+            assistantService.ggufSystemPromptAddendumProvider = { [weak gitHubService, weak assistantService] in
+                guard let gitHubService, let assistantService else { return "" }
+                return gitHubService.promptAddendum(compact: assistantService.currentInputBudget <= 2_048)
+            }
             if !restoredInitialPresentation {
                 restoredInitialPresentation = true
                 if let raw = UserDefaults.standard.string(forKey: "chat.lastConversationID"),

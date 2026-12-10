@@ -96,16 +96,34 @@ final class LlamaCppVLM: @unchecked Sendable {
     // inline in describe).
     private var sampler: UnsafeMutablePointer<llama_sampler>?
     private let configuredThreads: Int32
+    private let configuredThreadsBatch: Int32
     private let configuredContextSize: UInt32
+    private let configuredPrefillBatchSize: Int
     private let usesMiniCPMInstructTemplate: Bool
     private let usesLFM3VisionTemplate: Bool
     private let usesQwen4VisionTemplate: Bool
+    /// Hybrid recurrent architectures (e.g. Qwen4's 30 Gated DeltaNet + 10 QSA
+    /// layers) refuse partial `llama_memory_seq_rm` rollbacks. Keeping up to two
+    /// bounded sequence-state checkpoints (system prefix + last turn boundary)
+    /// restores multi-turn and new-chat prefix caching without full re-prefill.
+    private let usesStateCheckpoints: Bool
     /// LFM3-Omni can also answer in speech; text answers must not switch to it.
     private let isOmni: Bool
     private let textGenerationActive = OSAllocatedUnfairLock(initialState: false)
+    private enum CheckpointSlot: String {
+        case baseSystem = "system-base"
+        case system = "system"
+        case turn = "turn"
+    }
+    private struct StateCheckpoint {
+        let tokens: [llama_token]
+        let data: [UInt8]
+        let slot: CheckpointSlot
+    }
     private struct TokenCacheState {
         var sequence: [llama_token] = []
         var usableForContinue = false
+        var checkpoints: [StateCheckpoint] = []
     }
     private let tokenCache = OSAllocatedUnfairLock(initialState: TokenCacheState())
 
@@ -130,13 +148,25 @@ final class LlamaCppVLM: @unchecked Sendable {
         }
     }
 
+    /// Drops serialized sequence-state checkpoints (called on memory warnings)
+    /// while leaving the active model resident.
+    func dropDiscardableCheckpoints() {
+        tokenCache.withLock {
+            $0.checkpoints.removeAll(keepingCapacity: false)
+        }
+    }
+
     // MARK: - Cancellation
 
     private let cancelFlag = OSAllocatedUnfairLock(initialState: false)
+    private let prewarmCancelFlag = OSAllocatedUnfairLock(initialState: false)
 
     /// Request the in-flight `describe` call to exit at the next
     /// token boundary. Safe from any thread.
     func cancelCurrent() { cancelFlag.withLock { $0 = true }; miniCPMText?.cancelCurrent() }
+
+    /// Request an idle system-prompt prewarm to exit cleanly before a real turn.
+    func cancelPrewarm() { prewarmCancelFlag.withLock { $0 = true } }
 
     // MARK: - Backend init (one-shot per process)
 
@@ -198,6 +228,10 @@ final class LlamaCppVLM: @unchecked Sendable {
     /// True when attention/dense layers run on Metal while routed MoE experts
     /// stay file-backed on CPU via `tensor_buft_overrides`.
     let usesHybridMoEOffload: Bool
+    /// Actual GPU MoE LRU expert cache size configured on the active context.
+    let configuredMoECacheBytes: Int
+    /// True when Q8_0 KV cache + Flash Attention is active on the context.
+    let usesQuantizedKV: Bool
 
     /// Lets a load widen its window past `contextSize`, up to `ceiling`,
     /// while the extra KV cache fits `kvBudgetBytes`.
@@ -299,8 +333,15 @@ final class LlamaCppVLM: @unchecked Sendable {
     }
 
     private static func loadModelAndContext(
-        llmPath: String, nThreads: Int32, contextSize: UInt32, gpuLayers: Int32,
+        llmPath: String,
+        nThreads: Int32,
+        nThreadsBatch: Int32,
+        contextSize: UInt32,
+        contextBatchSize: UInt32,
+        gpuLayers: Int32,
         moeExpertsOnCPU: Bool = false,
+        moeCacheBytes: Int = 0,
+        quantizedKV: Bool = false,
         growth: ContextGrowth? = nil
     ) throws -> (OpaquePointer, OpaquePointer, UInt32) {
         var modelParams = llama_model_default_params()
@@ -383,14 +424,26 @@ final class LlamaCppVLM: @unchecked Sendable {
                 ceiling: Int($0.ceiling)))
         } ?? contextSize
         // n_batch is the max tokens per llama_decode call; image embeddings
-        // can arrive in larger batches than typical text, so we bump above
-        // the 32-token default.
+        // and hybrid MoE prefill benefit from larger batches than the legacy
+        // 128-token slice, avoiding redundant routed-expert sweeps per prompt.
+        let resolvedBatch = max(512, contextBatchSize)
         var ctxParams = llama_context_default_params()
         ctxParams.n_ctx = contextSize
-        ctxParams.n_batch = 512
-        ctxParams.n_ubatch = 512
+        ctxParams.n_batch = resolvedBatch
+        ctxParams.n_ubatch = resolvedBatch
         ctxParams.n_threads = nThreads
-        ctxParams.n_threads_batch = nThreads
+        ctxParams.n_threads_batch = max(nThreads, nThreadsBatch)
+        #if QWEN4_RUNTIME
+        if !cpuOnly, moeExpertsOnCPU, moeCacheBytes > 0 {
+            ctxParams.moe_cache_size = moeCacheBytes
+        }
+        #endif
+        if !cpuOnly, quantizedKV {
+            // Quantized V cache requires Flash Attention (llama-context.cpp).
+            ctxParams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED
+            ctxParams.type_k = GGML_TYPE_Q8_0
+            ctxParams.type_v = GGML_TYPE_Q8_0
+        }
         if cpuOnly {
             ctxParams.offload_kqv = false
             ctxParams.op_offload = false
@@ -451,14 +504,19 @@ final class LlamaCppVLM: @unchecked Sendable {
         llmPath: String,
         mmprojPath: String? = nil,
         nThreads: Int32 = Int32(ProcessInfo.processInfo.activeProcessorCount),
+        nThreadsBatch: Int32? = nil,
         contextSize: UInt32 = 4096,
         contextGrowth: ContextGrowth? = nil,
+        prefillBatchSize: Int = 256,
         gpuLayers: Int32 = 999,
         moeExpertsOnCPU: Bool = false,
+        moeCacheBytes: Int = 0,
+        quantizedKV: Bool = false,
         allowMiniCPMStreamingText: Bool = false,
         miniCPMTextCacheSlots: UInt32 = 16
     ) throws {
         self.configuredThreads = nThreads
+        self.configuredThreadsBatch = max(nThreads, nThreadsBatch ?? nThreads)
         self.usesMiniCPMInstructTemplate = MiniCPMV47Catalog.usesInstructVisionPrompt(for: llmPath)
         self.usesLFM3VisionTemplate = LFM3Catalog.isVision(llmPath)
         self.isOmni = LFM3Catalog.isOmni(llmPath)
@@ -469,6 +527,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             || (primaryArch.map(MiniCPM5Catalog.isFamily) ?? false)
         let supportsHybridMoE = isQwen4Model || isMiniCPM5Model
         self.usesQwen4VisionTemplate = isQwen4Model
+        self.usesStateCheckpoints = isQwen4Model
         if MiniCPMV47Catalog.is35B(llmPath)
             || MiniCPMV47Catalog.embeddedRuntimeIdentity(modelPath: llmPath) == MiniCPMV47Catalog.thirtyFiveBRepoID {
             guard allowMiniCPMStreamingText else {
@@ -491,6 +550,9 @@ final class LlamaCppVLM: @unchecked Sendable {
             }
             usesGPU = true
             usesHybridMoEOffload = false
+            configuredMoECacheBytes = 0
+            usesQuantizedKV = false
+            configuredPrefillBatchSize = max(64, prefillBatchSize)
             configuredContextSize = contextSize
             return
         }
@@ -502,20 +564,31 @@ final class LlamaCppVLM: @unchecked Sendable {
         // Metal has its own residency cap (~6.8–7.7 GiB on a 12 GB iPhone,
         // below `recommendedMaxWorkingSetSize`), enforced at context init or
         // when a command buffer runs. Prove the placement with one decode; if
-        // Metal refuses (either during init or decode), give up a grown window
-        // first, step down to hybrid Metal + CPU MoE for Qwen4 when possible,
+        // Metal refuses (either during init or decode), shed optional speed
+        // accelerators first (MoE cache → Q8 KV → oversized ubatch → grown
+        // window), step down to hybrid Metal + CPU MoE for Qwen4 when possible,
         // then reload on CPU, which is slower but keeps the same small
         // footprint.
         var growth = contextGrowth
         var layers = gpuLayers
         var hybridMoE = moeExpertsOnCPU && layers > 0
+        var activeMoECacheBytes = (supportsHybridMoE && hybridMoE && layers > 0) ? max(0, moeCacheBytes) : 0
+        var activeQuantizedKV = quantizedKV && layers > 0
+        var activeContextBatch = max(512, UInt32(max(64, prefillBatchSize)))
         var loaded: (OpaquePointer, OpaquePointer, UInt32)?
         while true {
             do {
                 let candidate = try Self.loadModelAndContext(
-                    llmPath: llmPath, nThreads: nThreads,
-                    contextSize: contextSize, gpuLayers: layers,
-                    moeExpertsOnCPU: hybridMoE, growth: growth
+                    llmPath: llmPath,
+                    nThreads: nThreads,
+                    nThreadsBatch: configuredThreadsBatch,
+                    contextSize: contextSize,
+                    contextBatchSize: activeContextBatch,
+                    gpuLayers: layers,
+                    moeExpertsOnCPU: hybridMoE,
+                    moeCacheBytes: activeMoECacheBytes,
+                    quantizedKV: activeQuantizedKV,
+                    growth: growth
                 )
                 if layers == 0 || Self.decodesOneToken(ctx: candidate.1, model: candidate.0) {
                     loaded = candidate
@@ -523,31 +596,53 @@ final class LlamaCppVLM: @unchecked Sendable {
                 }
                 llama_free(candidate.1)
                 llama_model_free(candidate.0)
-                if candidate.2 > contextSize {
+                if activeMoECacheBytes > 0 {
+                    activeMoECacheBytes = 0
+                } else if activeQuantizedKV {
+                    activeQuantizedKV = false
+                } else if activeContextBatch > 512 {
+                    activeContextBatch = 512
+                } else if candidate.2 > contextSize {
                     growth = nil
                 } else if supportsHybridMoE && !hybridMoE {
                     hybridMoE = true
                 } else {
                     layers = 0
                     hybridMoE = false
+                    activeMoECacheBytes = 0
+                    activeQuantizedKV = false
+                    activeContextBatch = 512
                 }
             } catch LlamaCppError.contextInitFailed {
-                if growth != nil {
+                if activeMoECacheBytes > 0 {
+                    activeMoECacheBytes = 0
+                } else if activeQuantizedKV {
+                    activeQuantizedKV = false
+                } else if activeContextBatch > 512 {
+                    activeContextBatch = 512
+                } else if growth != nil {
                     growth = nil
                 } else if layers > 0 && supportsHybridMoE && !hybridMoE {
                     hybridMoE = true
                 } else if layers > 0 {
                     layers = 0
                     hybridMoE = false
+                    activeMoECacheBytes = 0
+                    activeQuantizedKV = false
+                    activeContextBatch = 512
                 } else {
                     throw LlamaCppError.contextInitFailed
                 }
             } catch LlamaCppError.modelLoadFailed(let reason) {
                 if layers > 0 && supportsHybridMoE && !hybridMoE {
                     hybridMoE = true
+                    activeMoECacheBytes = 0
                 } else if layers > 0 {
                     layers = 0
                     hybridMoE = false
+                    activeMoECacheBytes = 0
+                    activeQuantizedKV = false
+                    activeContextBatch = 512
                 } else {
                     throw LlamaCppError.modelLoadFailed(reason)
                 }
@@ -558,6 +653,9 @@ final class LlamaCppVLM: @unchecked Sendable {
         }
         self.usesGPU = layers > 0
         self.usesHybridMoEOffload = layers > 0 && hybridMoE
+        self.configuredMoECacheBytes = (layers > 0 && hybridMoE) ? activeMoECacheBytes : 0
+        self.usesQuantizedKV = layers > 0 && activeQuantizedKV
+        self.configuredPrefillBatchSize = min(max(64, prefillBatchSize), Int(activeContextBatch))
         self.configuredContextSize = context
         self.model = m
         self.ctx = c
@@ -680,6 +778,203 @@ final class LlamaCppVLM: @unchecked Sendable {
         let outputTokens: Int
     }
 
+    /// Idle background prefill of a static prompt prefix (typically the
+    /// formatted system prompt). Leaves the decoded KV/recurrent state live
+    /// in the context AND captures a reusable checkpoint on hybrid models so
+    /// the user's first send skips system-prompt prefill.
+    @discardableResult
+    func prewarmPrefix(systemBody: String, systemSuffix: String) -> Bool {
+        guard miniCPMText == nil, mtmdCtx == nil, let m = model, let c = ctx else {
+            return false
+        }
+        let acquired = textGenerationActive.withLock { active -> Bool in
+            guard !active else { return false }
+            active = true
+            return true
+        }
+        guard acquired else { return false }
+        defer { textGenerationActive.withLock { $0 = false } }
+        prewarmCancelFlag.withLock { $0 = false }
+
+        let vocab = llama_model_get_vocab(m)
+        let fullPrefix = systemBody + systemSuffix
+        guard let tokens = Self.tokenize(fullPrefix, vocab: vocab),
+              tokens.count >= 16,
+              tokens.count + 256 < Int(configuredContextSize) else {
+            return false
+        }
+        let alreadyWarm = tokenCache.withLock { state -> Bool in
+            state.sequence.count >= tokens.count && state.sequence.starts(with: tokens)
+        }
+        if alreadyWarm { return true }
+
+        // Compute the BPE-safe token boundary before `systemSuffix` where a
+        // per-turn addendum (`\n\n` + answer cards / JSON mode / repo tools)
+        // can diverge. Saving a `.baseSystem` checkpoint here ensures even
+        // turns that append per-turn instructions reuse the entire base system
+        // prompt instead of falling back to offset 0 on hybrid DeltaNet models.
+        let openSplit: Int? = {
+            guard usesStateCheckpoints, !systemSuffix.isEmpty,
+                  let extended = Self.tokenize(systemBody + "\n\nA", vocab: vocab) else {
+                return nil
+            }
+            let limit = min(tokens.count, extended.count)
+            var common = 0
+            while common < limit, tokens[common] == extended[common] {
+                common += 1
+            }
+            return (common >= 16 && common < tokens.count) ? common : nil
+        }()
+
+        let mem = llama_get_memory(c)
+        llama_memory_clear(mem, false)
+        invalidateTokenCache()
+
+        let batchSize = configuredPrefillBatchSize
+        var promptBatch = llama_batch_init(Int32(batchSize), 0, 1)
+        defer { llama_batch_free(promptBatch) }
+
+        func decodeRange(from start: Int, to end: Int) -> Bool {
+            var offset = start
+            while offset < end {
+                if prewarmCancelFlag.withLock({ $0 }) {
+                    return false
+                }
+                let count = min(batchSize, end - offset)
+                promptBatch.n_tokens = Int32(count)
+                for localIndex in 0..<count {
+                    let globalIndex = offset + localIndex
+                    promptBatch.token[localIndex] = tokens[globalIndex]
+                    promptBatch.pos[localIndex] = llama_pos(globalIndex)
+                    promptBatch.n_seq_id[localIndex] = 1
+                    promptBatch.seq_id[localIndex]?.pointee = 0
+                    promptBatch.logits[localIndex] = 0
+                }
+                guard llama_decode(c, promptBatch) == 0 else {
+                    return false
+                }
+                offset += count
+            }
+            return true
+        }
+
+        var cursor = 0
+        if let split = openSplit {
+            guard decodeRange(from: 0, to: split) else {
+                llama_memory_clear(mem, false)
+                invalidateTokenCache()
+                return false
+            }
+            saveCheckpoint(ctx: c, tokens: Array(tokens[0..<split]), slot: .baseSystem)
+            cursor = split
+        }
+        guard decodeRange(from: cursor, to: tokens.count) else {
+            llama_memory_clear(mem, false)
+            invalidateTokenCache()
+            return false
+        }
+
+        if prewarmCancelFlag.withLock({ $0 }) {
+            llama_memory_clear(mem, false)
+            invalidateTokenCache()
+            return false
+        }
+
+        tokenCache.withLock { state in
+            state.sequence = tokens
+            state.usableForContinue = false
+        }
+        if usesStateCheckpoints {
+            saveCheckpoint(ctx: c, tokens: tokens, slot: .system)
+        }
+        return true
+    }
+
+    private static func tokenize(_ text: String, vocab: OpaquePointer?) -> [llama_token]? {
+        let promptCString = text.utf8CString
+        let promptByteCount = Int32(promptCString.count - 1)
+        let required: Int32 = promptCString.withUnsafeBufferPointer { ptr in
+            llama_tokenize(vocab, ptr.baseAddress, promptByteCount, nil, 0, true, true)
+        }
+        guard required < 0 else { return nil }
+        var tokens = [llama_token](repeating: 0, count: Int(-required))
+        let written: Int32 = promptCString.withUnsafeBufferPointer { ptr in
+            tokens.withUnsafeMutableBufferPointer { buffer in
+                llama_tokenize(
+                    vocab, ptr.baseAddress, promptByteCount, buffer.baseAddress,
+                    Int32(buffer.count), true, true
+                )
+            }
+        }
+        guard written > 0 else { return nil }
+        tokens.removeSubrange(Int(written)..<tokens.count)
+        let vocabularySize = llama_vocab_n_tokens(vocab)
+        guard !tokens.contains(where: { $0 < 0 || $0 >= vocabularySize }) else { return nil }
+        return tokens
+    }
+
+    /// Saves a bounded sequence-0 state snapshot for hybrid recurrent models
+    /// (e.g. Qwen4) so multi-turn chats and new conversations reuse prefilled
+    /// prefixes even when `llama_memory_seq_rm` refuses partial rollbacks.
+    private func saveCheckpoint(ctx c: OpaquePointer, tokens: [llama_token], slot: CheckpointSlot) {
+        guard usesStateCheckpoints, !tokens.isEmpty else { return }
+        // Keep generous headroom; never allocate checkpoint buffers under pressure.
+        guard MemoryAdvisor.availableMemoryForModel >= 1_200_000_000 else { return }
+        let maxCheckpointBytes = 180_000_000
+        let stateSize = llama_state_seq_get_size_ext(c, 0, 0)
+        guard stateSize > 0, stateSize <= maxCheckpointBytes else { return }
+        var buffer = [UInt8](repeating: 0, count: stateSize)
+        let written = buffer.withUnsafeMutableBufferPointer { buf in
+            llama_state_seq_get_data_ext(c, buf.baseAddress, buf.count, 0, 0)
+        }
+        guard written == stateSize else { return }
+        let snapshot = StateCheckpoint(tokens: tokens, data: buffer, slot: slot)
+        tokenCache.withLock { state in
+            if let existing = state.checkpoints.firstIndex(where: { $0.slot == slot }) {
+                state.checkpoints[existing] = snapshot
+            } else {
+                state.checkpoints.append(snapshot)
+                if state.checkpoints.count > 3 {
+                    state.checkpoints.removeFirst()
+                }
+            }
+        }
+        Diagnostics.shared.breadcrumb(
+            "GGUF checkpoint saved · slot=\(slot.rawValue) · tokens=\(tokens.count) · bytes=\(stateSize)",
+            category: "assistant"
+        )
+    }
+
+    private func restoreBestCheckpoint(ctx c: OpaquePointer, next tokens: [llama_token]) -> Int {
+        guard usesStateCheckpoints else { return 0 }
+        let matched: StateCheckpoint? = tokenCache.withLock { state in
+            let prefixes = state.checkpoints.map(\.tokens)
+            guard let index = GGUFPrefixCache.bestCheckpointIndex(checkpoints: prefixes, next: tokens) else {
+                return nil
+            }
+            return state.checkpoints[index]
+        }
+        guard let checkpoint = matched else { return 0 }
+        let mem = llama_get_memory(c)
+        llama_memory_clear(mem, false)
+        let restored = checkpoint.data.withUnsafeBufferPointer { buf in
+            llama_state_seq_set_data_ext(c, buf.baseAddress, buf.count, 0, 0)
+        }
+        guard restored == checkpoint.data.count else {
+            llama_memory_clear(mem, false)
+            Diagnostics.shared.breadcrumb(
+                "GGUF checkpoint restore mismatch · expected=\(checkpoint.data.count) · got=\(restored)",
+                category: "assistant"
+            )
+            return 0
+        }
+        Diagnostics.shared.breadcrumb(
+            "GGUF checkpoint restored · slot=\(checkpoint.slot.rawValue) · reused=\(checkpoint.tokens.count) · next=\(tokens.count)",
+            category: "assistant"
+        )
+        return checkpoint.tokens.count
+    }
+
     /// Runs an already chat-formatted prompt through a standalone text GGUF.
     ///
     /// - parameter reuseContext: standard (non-recurrent) models clear and
@@ -691,6 +986,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         maxTokens: Int,
         sampler spec: GGUFSamplerSpec = .init(),
         reuseContext: Bool = false,
+        checkpointBeforeCue: Bool = false,
         miniCPMMaximumMicrobatch: UInt32 = 128,
         miniCPMAllowPrefixCache: Bool = false,
         onToken: @escaping (String) -> Void
@@ -797,17 +1093,16 @@ final class LlamaCppVLM: @unchecked Sendable {
         guard generationLimit > 0 else { throw LlamaCppError.promptTooLong(tokens.count) }
 
         // Context strategy per model family:
-        //  • Standard models reuse the load-time context — clear the
-        //    sequence/position metadata (same pattern as describe()) and
-        //    prefill in 128-token chunks, well under its n_batch of 512.
+        //  • Standard / hybrid MoE models reuse the load-time context and
+        //    prefill with their profile-tuned physical batch size (512 on
+        //    12 GB iPhones for Qwen4/MiniCPM5, 1024–2048 on high-RAM Macs)
+        //    so CPU-offloaded MoE experts are swept once per full batch
+        //    rather than 4x per 512 tokens.
         //  • Recurrent Gemma quants recreate the cheap context per request
         //    with n_batch/n_ubatch capped at 64: their per-layer input path
         //    aborts inside ggml_backend_blas_graph_compute on larger
         //    physical batches, before Swift can catch it.
-        // Keep text prefill below the larger 256-token burst introduced by
-        // the context-reuse path. It preserves the full logical output
-        // budget while reducing instantaneous CPU/GPU heat on phones.
-        let physicalBatchSize = reuseContext ? 128 : 64
+        let physicalBatchSize = reuseContext ? configuredPrefillBatchSize : 64
         if !reuseContext {
             invalidateTokenCache()
         }
@@ -829,9 +1124,15 @@ final class LlamaCppVLM: @unchecked Sendable {
                     category: "assistant"
                 )
             } else {
-                llama_memory_clear(mem, false)
-                c = existing
-                decodeFrom = 0
+                let restored = restoreBestCheckpoint(ctx: existing, next: tokens)
+                if restored > 0 {
+                    c = existing
+                    decodeFrom = restored
+                } else {
+                    llama_memory_clear(mem, false)
+                    c = existing
+                    decodeFrom = 0
+                }
             }
         } else {
             if let oldContext = ctx {
@@ -843,7 +1144,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             requestParams.n_batch = UInt32(physicalBatchSize)
             requestParams.n_ubatch = UInt32(physicalBatchSize)
             requestParams.n_threads = configuredThreads
-            requestParams.n_threads_batch = configuredThreads
+            requestParams.n_threads_batch = configuredThreadsBatch
             guard let fresh = llama_init_from_model(m, requestParams) else {
                 throw LlamaCppError.contextInitFailed
             }
@@ -855,41 +1156,97 @@ final class LlamaCppVLM: @unchecked Sendable {
         if decodeFrom < tokens.count {
             var promptBatch = llama_batch_init(Int32(physicalBatchSize), 0, 1)
             defer { llama_batch_free(promptBatch) }
+
+            // Optional checkpoint split points for hybrid recurrent models
+            // (system turn boundary on cold long prompts; user-turn boundary
+            // before an open thinking cue so turn N+1 restores prior turns
+            // even after reasoning blocks are stripped).
+            var checkpointSplits: [(offset: Int, slot: CheckpointSlot)] = []
+            if usesStateCheckpoints, reuseContext {
+                let isNewlineToken: (llama_token) -> Bool = { token in
+                    guard let bytes = Self.tokenPieceBytes(vocab: vocab, token: token, special: false) else {
+                        return false
+                    }
+                    return bytes == [0x0A]
+                }
+                let remainingTokens = tokens.count - decodeFrom
+                // Only insert a mid-prefill system-turn checkpoint split on cold
+                // starts or multi-chunk prefills — never split a single-batch
+                // incremental prefill into two flash MoE sweeps.
+                if (decodeFrom == 0 || remainingTokens > physicalBatchSize),
+                   tokens.count >= 256,
+                   let sysEnd = GGUFPrefixCache.systemTurnBoundary(
+                    in: tokens,
+                    isEndOfTurn: { llama_vocab_is_eog(vocab, $0) },
+                    isTrailingNewline: isNewlineToken
+                   ),
+                   sysEnd > decodeFrom {
+                    let sysPrefix = Array(tokens[0..<sysEnd])
+                    let hasSystemCheckpoint = tokenCache.withLock { state in
+                        state.checkpoints.contains { $0.slot == .system && $0.tokens == sysPrefix }
+                    }
+                    if !hasSystemCheckpoint {
+                        checkpointSplits.append((offset: sysEnd, slot: .system))
+                    }
+                }
+                if checkpointBeforeCue,
+                   let turnEnd = GGUFPrefixCache.turnEndBoundaryBeforeCue(
+                    in: tokens,
+                    isEndOfTurn: { llama_vocab_is_eog(vocab, $0) },
+                    isTrailingNewline: isNewlineToken
+                   ),
+                   turnEnd >= decodeFrom + 128,
+                   turnEnd < tokens.count,
+                   checkpointSplits.last?.offset != turnEnd {
+                    checkpointSplits.append((offset: turnEnd, slot: .turn))
+                }
+            }
+
             let remaining = tokens.count - decodeFrom
             let chunkCount = (remaining + physicalBatchSize - 1) / physicalBatchSize
             Diagnostics.shared.breadcrumb(
-                "GGUF prefill start · tokens=\(tokens.count) · from=\(decodeFrom) · batch=\(physicalBatchSize) · chunks=\(chunkCount)",
+                "GGUF prefill start · tokens=\(tokens.count) · from=\(decodeFrom) · batch=\(physicalBatchSize) · chunks=\(chunkCount) · checkpoints=\(checkpointSplits.count)",
                 category: "assistant"
             )
+
             var promptOffset = decodeFrom
             var chunkIndex = 0
-            while promptOffset < tokens.count {
-                if cancelFlag.withLock({ $0 }) {
-                    invalidateTokenCache()
-                    throw LlamaCppError.cancelled
+            func prefillRange(upTo endOffset: Int, computeFinalLogit: Bool) throws {
+                while promptOffset < endOffset {
+                    if cancelFlag.withLock({ $0 }) {
+                        invalidateTokenCache()
+                        throw LlamaCppError.cancelled
+                    }
+                    let count = min(physicalBatchSize, endOffset - promptOffset)
+                    promptBatch.n_tokens = Int32(count)
+                    for localIndex in 0..<count {
+                        let globalIndex = promptOffset + localIndex
+                        promptBatch.token[localIndex] = tokens[globalIndex]
+                        promptBatch.pos[localIndex] = llama_pos(globalIndex)
+                        promptBatch.n_seq_id[localIndex] = 1
+                        promptBatch.seq_id[localIndex]?.pointee = 0
+                        promptBatch.logits[localIndex] = (computeFinalLogit && globalIndex == tokens.count - 1) ? 1 : 0
+                    }
+                    chunkIndex += 1
+                    Diagnostics.shared.breadcrumb(
+                        "GGUF prefill chunk · index=\(chunkIndex)/\(chunkCount) · tokens=\(count) · offset=\(promptOffset)",
+                        category: "assistant"
+                    )
+                    let promptStatus = llama_decode(c, promptBatch)
+                    guard promptStatus == 0 else {
+                        invalidateTokenCache()
+                        throw LlamaCppError.decodeFailed(promptStatus)
+                    }
+                    promptOffset += count
                 }
-                let count = min(physicalBatchSize, tokens.count - promptOffset)
-                promptBatch.n_tokens = Int32(count)
-                for localIndex in 0..<count {
-                    let globalIndex = promptOffset + localIndex
-                    promptBatch.token[localIndex] = tokens[globalIndex]
-                    promptBatch.pos[localIndex] = llama_pos(globalIndex)
-                    promptBatch.n_seq_id[localIndex] = 1
-                    promptBatch.seq_id[localIndex]?.pointee = 0
-                    promptBatch.logits[localIndex] = globalIndex == tokens.count - 1 ? 1 : 0
-                }
-                chunkIndex += 1
-                Diagnostics.shared.breadcrumb(
-                    "GGUF prefill chunk · index=\(chunkIndex)/\(chunkCount) · tokens=\(count) · offset=\(promptOffset)",
-                    category: "assistant"
-                )
-                let promptStatus = llama_decode(c, promptBatch)
-                guard promptStatus == 0 else {
-                    invalidateTokenCache()
-                    throw LlamaCppError.decodeFailed(promptStatus)
-                }
-                promptOffset += count
             }
+
+            for split in checkpointSplits where split.offset > promptOffset && split.offset < tokens.count {
+                try prefillRange(upTo: split.offset, computeFinalLogit: false)
+                saveCheckpoint(ctx: c, tokens: Array(tokens[0..<split.offset]), slot: split.slot)
+            }
+            try prefillRange(upTo: tokens.count, computeFinalLogit: true)
+
             Diagnostics.shared.breadcrumb(
                 "GGUF prefill complete · tokens=\(tokens.count) · reused=\(decodeFrom) · chunks=\(chunkCount)",
                 category: "assistant"

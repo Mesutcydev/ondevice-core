@@ -1,0 +1,4 @@
+Further Qwen4 first-answer latency (TTFT) and throughput tuning from real iPhone diagnostics:
+- Fixed Turn-1 system-prompt prewarm alignment with active GitHub workspace tool addenda and added a BPE-safe base-system checkpoint so Turn 1 reuses the prewarmed prompt even when per-turn answer cards, JSON mode, or file/web addenda are injected.
+- Doubled the 12 GB+ iPhone Metal MoE LRU expert cache cap (1 GiB -> 2 GiB) using spare RAM headroom while keeping >3 GB free.
+- Raised 12 GB+ iPhone hybrid MoE prefill micro-batch (512 -> 1024) to collapse 513–1024 token prompts into a single flash MoE sweep.

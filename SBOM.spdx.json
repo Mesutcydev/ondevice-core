@@ -285,15 +285,15 @@
       "comment": "Bundled typeface (Regular/Medium/SemiBold/Bold TTF) for code blocks and technical labels. Full license text bundled at LICENSES/OpenMono-SIL-OFL-1.1.txt."
     },
     {
-      "name": "llama.cpp b13032 Qwen4 + PTQ1_0 + LFM3-Omni runtime",
-      "SPDXID": "SPDXRef-Package-llama-cpp-b13032-runtime",
-      "versionInfo": "b13032+ptq1_0",
-      "downloadLocation": "git+https://github.com/ggml-org/llama.cpp.git@845648f8a0a74c018feeb2209df046b16cb7522a",
+      "name": "llama.cpp b13145 Qwen4 + PTQ1_0 + LFM3-Omni runtime",
+      "SPDXID": "SPDXRef-Package-llama-cpp-b13145-runtime",
+      "versionInfo": "b13145+ptq1_0+apple-moe-prefill",
+      "downloadLocation": "git+https://github.com/ggml-org/llama.cpp.git@efa8709c5421c9c9303aeab8e3a30efa5534c118",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT",
       "licenseDeclared": "MIT",
       "copyrightText": "NOASSERTION",
-      "comment": "Pinned upstream b13032 source with tracked Patches/llama.cpp-b13032-ptq1_0.patch built by scripts/build_qwen4_runtime.sh. Generated XCFramework is excluded from Git."
+      "comment": "Pinned upstream b13145 source (includes PR #34038 iOS MoE cache direct I/O) with tracked Patches/llama.cpp-b13032-ptq1_0.patch and Patches/llama.cpp-b13145-apple-moe-prefill.patch (#34226, #34165, #34015) built by scripts/build_qwen4_runtime.sh. Generated XCFramework is excluded from Git."
     },
     {
       "name": "Qwen4-35B-A3B",
@@ -444,7 +444,7 @@
     {
       "spdxElementId": "SPDXRef-Package-ios-local-llm",
       "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-Package-llama-cpp-b13032-runtime"
+      "relatedSpdxElement": "SPDXRef-Package-llama-cpp-b13145-runtime"
     },
     {
       "spdxElementId": "SPDXRef-Package-qwen4-35b-a3b-model",

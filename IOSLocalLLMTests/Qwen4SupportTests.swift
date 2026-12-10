@@ -280,4 +280,106 @@ final class Qwen4SupportTests: XCTestCase {
         XCTAssertEqual(Array(trimmed.prefix(5)), [bos, 1, 2, 3, eot])
         XCTAssertLessThanOrEqual(trimmed.count, 10)
     }
+
+    // MARK: - First-answer latency (TTFT) tuning & hybrid checkpoints
+
+    func test_ggufPerformanceTuningPrefillBatchAndThreads() {
+        // Compact recurrent Gemma must stay capped at 64.
+        XCTAssertEqual(GGUFPerformanceTuning.prefillBatchSize(profile: .compact, physicalRAM: 36_000_000_000), 64)
+
+        // Qwen4 / MiniCPM5 scale up to avoid redundant CPU-offloaded MoE expert sweeps.
+        XCTAssertEqual(GGUFPerformanceTuning.prefillBatchSize(profile: .qwen4, physicalRAM: 8_000_000_000), 512)
+        XCTAssertEqual(GGUFPerformanceTuning.prefillBatchSize(profile: .qwen4, physicalRAM: 12_000_000_000), 1_024)
+        XCTAssertEqual(GGUFPerformanceTuning.prefillBatchSize(profile: .qwen4, physicalRAM: 16_000_000_000), 1_024)
+        XCTAssertEqual(GGUFPerformanceTuning.prefillBatchSize(profile: .qwen4, physicalRAM: 36_000_000_000), 2_048)
+        XCTAssertEqual(GGUFPerformanceTuning.contextBatchSize(forPrefillBatch: 256), 512)
+        XCTAssertEqual(GGUFPerformanceTuning.contextBatchSize(forPrefillBatch: 2_048), 2_048)
+
+        // Prefill batch threads use more cores than decode threads on multi-core chips.
+        XCTAssertEqual(GGUFPerformanceTuning.decodeThreads(processorCount: 6), 4)
+        XCTAssertEqual(GGUFPerformanceTuning.batchThreads(processorCount: 6), 6)
+        XCTAssertEqual(GGUFPerformanceTuning.decodeThreads(processorCount: 12), 8)
+        XCTAssertEqual(GGUFPerformanceTuning.batchThreads(processorCount: 12), 12)
+
+        // Q8_0 KV cache enabled only for Qwen4 on Metal.
+        XCTAssertTrue(GGUFPerformanceTuning.usesQuantizedKV(profile: .qwen4, gpuLayers: 999))
+        XCTAssertFalse(GGUFPerformanceTuning.usesQuantizedKV(profile: .qwen4, gpuLayers: 0))
+        XCTAssertFalse(GGUFPerformanceTuning.usesQuantizedKV(profile: .standard, gpuLayers: 999))
+    }
+
+    func test_ggufPerformanceTuningMoECacheBudgetRespectsHeadroomAndCaps() {
+        // Full Metal (no CPU MoE) or non-MoE -> 0.
+        XCTAssertEqual(
+            GGUFPerformanceTuning.moeCacheBytes(
+                isHybridMoE: true, moeExpertsOnCPU: false,
+                availableMemory: 8_000_000_000, minimumHeadroom: 2_200_000_000,
+                spareMetal: 5_000_000_000, physicalRAM: 12_000_000_000
+            ),
+            0
+        )
+
+        // 12 GB iPhone with comfortable headroom -> bounded <= 2 GiB, >= 256 MiB, 64 MiB aligned.
+        let iphoneBudget = GGUFPerformanceTuning.moeCacheBytes(
+            isHybridMoE: true, moeExpertsOnCPU: true,
+            availableMemory: 6_350_000_000, minimumHeadroom: 2_200_000_000,
+            spareMetal: 4_800_000_000, physicalRAM: 12_000_000_000
+        )
+        XCTAssertGreaterThanOrEqual(iphoneBudget, 1_536 * 1_024 * 1_024)
+        XCTAssertLessThanOrEqual(iphoneBudget, 2_048 * 1_024 * 1_024)
+        XCTAssertEqual(iphoneBudget % (64 * 1_024 * 1_024), 0)
+
+        // Tight headroom (< 256 MiB spare share) -> disabled cleanly.
+        XCTAssertEqual(
+            GGUFPerformanceTuning.moeCacheBytes(
+                isHybridMoE: true, moeExpertsOnCPU: true,
+                availableMemory: 2_500_000_000, minimumHeadroom: 2_200_000_000,
+                spareMetal: 4_800_000_000, physicalRAM: 12_000_000_000
+            ),
+            0
+        )
+    }
+
+    func test_prefixCacheCheckpointsSelectDeepestStrictPrefixAndBoundaries() {
+        let sys = [248044, 1, 2, 3, 248045, 198]
+        let turn1 = sys + [10, 11, 12, 248045, 198]
+        let next = turn1 + [20, 21, 22]
+
+        // Picks the deeper turn1 checkpoint over sys.
+        XCTAssertEqual(
+            GGUFPrefixCache.bestCheckpointIndex(checkpoints: [sys, turn1], next: next),
+            1
+        )
+        // Must reject exact-length match so at least one prompt token computes fresh logits.
+        XCTAssertEqual(
+            GGUFPrefixCache.bestCheckpointIndex(checkpoints: [sys, turn1], next: turn1),
+            0
+        )
+        // New chat with same system prompt falls back to sys checkpoint.
+        let newChat = sys + [99, 100, 101]
+        XCTAssertEqual(
+            GGUFPrefixCache.bestCheckpointIndex(checkpoints: [sys, turn1], next: newChat),
+            0
+        )
+
+        // System & turn boundaries skip BOS aliasing EOG (248044) and include trailing newline (198).
+        let bos: Int32 = 248044
+        let eot: Int32 = 248045
+        let nl: Int32 = 198
+        var longPrompt: [Int32] = [bos] + Array(1...40) + [eot, nl] + Array(100...120) + [eot, nl, 500, 501, 502]
+        let sysBoundary = GGUFPrefixCache.systemTurnBoundary(
+            in: longPrompt,
+            minimumTokens: 32,
+            isEndOfTurn: { $0 == bos || $0 == eot },
+            isTrailingNewline: { $0 == nl }
+        )
+        XCTAssertEqual(sysBoundary, 43) // [bos] + 40 tokens + [eot, nl]
+
+        let turnBoundary = GGUFPrefixCache.turnEndBoundaryBeforeCue(
+            in: longPrompt,
+            isEndOfTurn: { $0 == bos || $0 == eot },
+            isTrailingNewline: { $0 == nl }
+        )
+        XCTAssertEqual(turnBoundary, longPrompt.count - 3)
+        _ = longPrompt.removeLast()
+    }
 }

@@ -1,0 +1,41 @@
+{
+  "uploadId": "71e8cf8b-60ce-4c4a-adc5-4dc53d285662",
+  "buildId": "71e8cf8b-60ce-4c4a-adc5-4dc53d285662",
+  "fileId": "164f3eee-de24-4031-9779-0ac4922a33e8",
+  "fileName": "TokenAI.ipa",
+  "fileSize": 88711480,
+  "uploaded": true,
+  "version": "2.6",
+  "buildNumber": "131",
+  "processingState": "VALID",
+  "internalBuildState": "IN_BETA_TESTING",
+  "appID": 6774354746,
+  "testNotesLocales": [
+    "en-US",
+    "tr",
+    "de-DE",
+    "es-ES",
+    "fr-FR",
+    "it",
+    "pt-PT",
+    "ru",
+    "ar-SA",
+    "el",
+    "ro",
+    "hi",
+    "ja",
+    "ko",
+    "zh-Hans"
+  ],
+  "runtime": "build/Qwen4PrismNative (llama.cpp b13145 + PTQ1_0 patch + apple-moe-prefill patch)",
+  "swiftFlags": [
+    "LFM3_EXPERIMENTAL",
+    "LFM3_OMNI",
+    "BONSAI25_PTQ1",
+    "QWEN4_RUNTIME"
+  ],
+  "entitlements": "IOSLocalLLM/IOSLocalLLM-AppStore-PCC.entitlements",
+  "xcode": "27B52",
+  "ipaSHA256": "377c7a296ec4325026a20658e2ea013d53386d21023342f88ee64218b4a0f450",
+  "exportSigning": "cloud-managed distribution (Xcode automatic signing)"
+}

@@ -352,9 +352,10 @@ use restrictions remain release checks described in the App Store audit.
   (`UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf` and
   `UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf`), `LICENSE`, and
   `README.md`.
-- The runtime executes `qwen4exp` via upstream `llama.cpp` `b13032` with the
-  tracked `Patches/llama.cpp-b13032-ptq1_0.patch` (`scripts/build_qwen4_runtime.sh`);
-  no publisher Python code is shipped.
+- The runtime executes `qwen4exp` via upstream `llama.cpp` `b13145` with the
+  tracked `Patches/llama.cpp-b13032-ptq1_0.patch` and
+  `Patches/llama.cpp-b13145-apple-moe-prefill.patch`
+  (`scripts/build_qwen4_runtime.sh`); no publisher Python code is shipped.
 
 ### MiniCPM5-15B-A2.5B (optional download, GGUF)
 
@@ -365,5 +366,5 @@ use restrictions remain release checks described in the App Store audit.
 - Optional downloaded weights are not included in this source distribution. The
   downloader fetches only `MiniCPM5-15B-A2.5B-Q4_K_M.gguf` and `README.md`; the
   BF16 and Q8_0 files in the same repository are not downloaded.
-- The runtime executes `minicpm5_moe` via upstream `llama.cpp` `b13032`
+- The runtime executes `minicpm5_moe` via upstream `llama.cpp` `b13145`
   (`scripts/build_qwen4_runtime.sh`); no publisher Python code is shipped.

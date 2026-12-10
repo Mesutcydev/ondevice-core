@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 
-# Build the Qwen4 + LFM3-Omni + Ternary Bonsai 2.5 (PTQ1_0) llama.cpp b13032
+# Build the Qwen4 + LFM3-Omni + Ternary Bonsai 2.5 (PTQ1_0) llama.cpp b13145
 # runtime as an iOS + Simulator + Mac Catalyst XCFramework.
 #
-# Base commit: ggml-org/llama.cpp b13032 (845648f8a0a74c018feeb2209df046b16cb7522a),
-# which adds native qwen4exp (Qwen4-35B-A3B text/vision, lazy PLE SSD streaming,
-# per-context Metal mapping ranges) while retaining LFM3 / LFM3-Omni.
-# Patch: Patches/llama.cpp-b13032-ptq1_0.patch adds GGML_TYPE_PTQ1_0 (id 143)
-# and PrismML Metal kernels so Ternary Bonsai 2.5 27B continues working.
+# Base commit: ggml-org/llama.cpp b13145 (efa8709c5421c9c9303aeab8e3a30efa5534c118),
+# which includes native qwen4exp (Qwen4-35B-A3B text/vision, lazy PLE prefetch,
+# per-context Metal mapping ranges) + PR #34038 (iOS MoE cache F_NOCACHE direct
+# I/O) while retaining LFM3 / LFM3-Omni and MiniCPM5.
+# Patches:
+#   1. Patches/llama.cpp-b13032-ptq1_0.patch adds GGML_TYPE_PTQ1_0 (id 143)
+#      and PrismML Metal kernels so Ternary Bonsai 2.5 27B continues working.
+#   2. Patches/llama.cpp-b13145-apple-moe-prefill.patch cherry-picks upstream
+#      PRs #34226 (macOS/Apple MoE cache direct I/O), #34165 (zero-blit idle
+#      shared-memory Metal transfers), and #34015 (deferred PLE gather overlap).
 #
 # Output goes to build/Qwen4PrismNative; build/LFM3OmniPrismNative is never
 # modified so reverting the default runtime stays a one-line change.
@@ -15,7 +20,7 @@
 # usage:
 #   scripts/build_qwen4_runtime.sh --check        # verify inputs / built artifact
 #   scripts/build_qwen4_runtime.sh                # build from the patched tree
-#   scripts/build_qwen4_runtime.sh --from-scratch # download/extract b13032 and patch first
+#   scripts/build_qwen4_runtime.sh --from-scratch # download/extract b13145 and patch first
 #
 # env:
 #   QWEN4_TREE   patched llama.cpp tree   (default build/qwen4-port/llama.cpp)
@@ -25,9 +30,10 @@ set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 patch="${repository_root}/Patches/llama.cpp-b13032-ptq1_0.patch"
-commit="845648f8a0a74c018feeb2209df046b16cb7522a"
-release="b13032+ptq1_0"
-source_sha256="f127edff25fbb0b7b4de88f4fe841818aaeded1c4b342d7254fdaca3cc394f97"
+perf_patch="${repository_root}/Patches/llama.cpp-b13145-apple-moe-prefill.patch"
+commit="efa8709c5421c9c9303aeab8e3a30efa5534c118"
+release="b13145+ptq1_0+apple-moe-prefill"
+source_sha256="af90706edad17f268e2213bd59de7ac8de953df4fde6f8755ef217f13d36ced4"
 cache_dir="${repository_root}/build/qwen4-port/cache"
 tree="${QWEN4_TREE:-${repository_root}/build/qwen4-port/llama.cpp}"
 dest="${QWEN4_DEST:-${repository_root}/build/Qwen4PrismNative}"
@@ -40,7 +46,11 @@ usage() {
 check_tree() {
   [[ -d "$tree" ]] || { echo "error: patched tree is missing: $tree" >&2; exit 1; }
   git -C "$tree" apply --reverse --check "$patch" >/dev/null 2>&1 || {
-    echo "error: $tree does not carry the b13032 PTQ1_0 patch; run with --from-scratch" >&2
+    echo "error: $tree does not carry the PTQ1_0 patch; run with --from-scratch" >&2
+    exit 1
+  }
+  git -C "$tree" apply --reverse --check "$perf_patch" >/dev/null 2>&1 || {
+    echo "error: $tree does not carry the b13145 Apple MoE/prefill patch; run with --from-scratch" >&2
     exit 1
   }
   grep -q 'GGML_TYPE_PTQ1_0' "${tree}/ggml/include/ggml.h" || {
@@ -49,6 +59,14 @@ check_tree() {
   }
   grep -q 'LLAMA_LAZY_MODE_ON' "${tree}/include/llama.h" || {
     echo "error: llama.h has no LLAMA_LAZY_MODE_ON (expected b13032+)" >&2
+    exit 1
+  }
+  grep -q 'F_NOCACHE' "${tree}/src/llama-moe-cache.cpp" || {
+    echo "error: llama-moe-cache.cpp has no Apple F_NOCACHE direct I/O (expected b13145+)" >&2
+    exit 1
+  }
+  grep -q 'ggml_metal_is_idle' "${tree}/ggml/src/ggml-metal/ggml-metal-context.m" || {
+    echo "error: ggml-metal-context.m is missing PR #34165 zero-blit fast path" >&2
     exit 1
   }
   [[ -f "${tree}/src/models/qwen4exp.cpp" ]] || {
@@ -83,8 +101,9 @@ check_artifact() {
 }
 
 write_stamp() {
-  local sha
+  local sha perf_sha
   sha="$(shasum -a 256 "$patch" | cut -d' ' -f1)"
+  perf_sha="$(shasum -a 256 "$perf_patch" | cut -d' ' -f1)"
   mkdir -p "$dest"
   cat > "${dest}/runtime-version.json" <<EOF
 {
@@ -93,7 +112,9 @@ write_stamp() {
   "simulator": "arm64+x86_64",
   "format": 4,
   "patch": "Patches/llama.cpp-b13032-ptq1_0.patch",
-  "patch_sha256": "${sha}"
+  "patch_sha256": "${sha}",
+  "perf_patch": "Patches/llama.cpp-b13145-apple-moe-prefill.patch",
+  "perf_patch_sha256": "${perf_sha}"
 }
 EOF
 }
@@ -106,7 +127,7 @@ fresh_tree() {
   mkdir -p "$cache_dir"
   local archive="${cache_dir}/llama.cpp-${commit}.tar.gz"
   if [[ ! -f "$archive" ]]; then
-    echo "==> Downloading llama.cpp b13032 (${commit})"
+    echo "==> Downloading llama.cpp b13145 (${commit})"
     curl -fsSL "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/${commit}" -o "$archive"
   fi
   local actual_sha
@@ -115,7 +136,7 @@ fresh_tree() {
     echo "error: archive SHA-256 mismatch: expected ${source_sha256}, got ${actual_sha}" >&2
     exit 1
   }
-  echo "==> Extracting b13032 source to ${tree}"
+  echo "==> Extracting b13145 source to ${tree}"
   local tmp_extract="${cache_dir}/extract-$$"
   rm -rf "$tmp_extract"
   mkdir -p "$tmp_extract"
@@ -125,9 +146,11 @@ fresh_tree() {
   rm -rf "$tmp_extract"
   git -C "$tree" init -q
   git -C "$tree" add -A
-  git -C "$tree" -c user.name=build -c user.email=build@local commit -qm "b13032 base"
+  git -C "$tree" -c user.name=build -c user.email=build@local commit -qm "b13145 base"
   echo "==> Applying PTQ1_0 patch"
   git -C "$tree" apply "$patch"
+  echo "==> Applying b13145 Apple MoE/prefill patch (#34226, #34165, #34015)"
+  git -C "$tree" apply "$perf_patch"
 }
 
 case "${1:-}" in
@@ -146,6 +169,7 @@ esac
 
 check_tree
 [[ -f "$patch" ]] || { echo "error: patch is missing: $patch" >&2; exit 1; }
+[[ -f "$perf_patch" ]] || { echo "error: perf patch is missing: $perf_patch" >&2; exit 1; }
 
 echo "==> Building iOS device and simulator slices"
 (cd "$tree" && ./build-xcframework.sh ios-sim ios-device)

@@ -303,6 +303,158 @@ enum GGUFPrefixCache {
         guard contextSize > 0, requested > 0 else { return 0 }
         return min(requested, max(0, contextSize - cachedTokenCount - 1))
     }
+
+    /// Selects the longest saved state checkpoint whose token sequence is a
+    /// strict prefix of `next`. Strictly shorter than `next` so prefill still
+    /// evaluates at least the final prompt token and computes fresh logits,
+    /// and zero rollback (`llama_memory_seq_rm`) is needed after restore.
+    static func bestCheckpointIndex<T: Equatable>(
+        checkpoints: [[T]],
+        next: [T]
+    ) -> Int? {
+        guard next.count > 1 else { return nil }
+        var bestIndex: Int?
+        var bestCount = 0
+        for (index, prefix) in checkpoints.enumerated() {
+            let count = prefix.count
+            guard count > bestCount, count < next.count else { continue }
+            if next.starts(with: prefix) {
+                bestIndex = index
+                bestCount = count
+            }
+        }
+        return bestIndex
+    }
+
+    /// Index immediately after the leading system turn's end-of-turn marker
+    /// (plus an optional trailing newline token if `isTrailingNewline` marks it),
+    /// skipping index 0 so BOS tokens that alias EOG (e.g. Qwen4's 248044)
+    /// are never mistaken for turn boundaries.
+    static func systemTurnBoundary<T>(
+        in tokens: [T],
+        minimumTokens: Int = 32,
+        isEndOfTurn: (T) -> Bool,
+        isTrailingNewline: (T) -> Bool = { _ in false }
+    ) -> Int? {
+        guard tokens.count > minimumTokens + 4 else { return nil }
+        guard let eot = tokens.indices.dropFirst().first(where: { isEndOfTurn(tokens[$0]) }) else {
+            return nil
+        }
+        var end = eot + 1
+        if end < tokens.count - 1, isTrailingNewline(tokens[end]) {
+            end += 1
+        }
+        guard end >= minimumTokens, end < tokens.count - 1 else { return nil }
+        return end
+    }
+
+    /// Index immediately after the final end-of-turn marker before the
+    /// assistant generation cue (e.g. after the latest user turn's closing
+    /// marker). Restoring here on turn N+1 avoids re-prefilling earlier turns
+    /// even when reasoning blocks are stripped from prior assistant turns.
+    static func turnEndBoundaryBeforeCue<T>(
+        in tokens: [T],
+        isEndOfTurn: (T) -> Bool,
+        isTrailingNewline: (T) -> Bool = { _ in false }
+    ) -> Int? {
+        guard tokens.count > 8 else { return nil }
+        guard let lastEOT = tokens.indices.dropFirst().last(where: { isEndOfTurn(tokens[$0]) }) else {
+            return nil
+        }
+        var end = lastEOT + 1
+        if end < tokens.count - 1, isTrailingNewline(tokens[end]) {
+            end += 1
+        }
+        guard end > 1, end < tokens.count else { return nil }
+        return end
+    }
+}
+
+/// Device- and family-aware llama.cpp runtime tuning for first-answer latency
+/// (TTFT) and MoE prefill efficiency.
+enum GGUFPerformanceTuning {
+    /// Physical prompt-prefill chunk size (`n_ubatch` fed per `llama_decode`).
+    ///
+    /// With CPU-offloaded MoE experts (`moeExpertsOnCPU`), llama.cpp sweeps
+    /// routed experts across all layers once per micro-batch; feeding 512 on
+    /// 12 GB iPhones (already allocated by `ctxParams.n_ubatch`) avoids the 4x
+    /// redundant expert sweep penalty of the legacy 128-token chunk size.
+    static func prefillBatchSize(
+        profile: GGUFGenerationProfile,
+        physicalRAM: Int64 = MemoryAdvisor.deviceTotalRAM
+    ) -> Int {
+        switch profile {
+        case .compact:
+            return 64
+        case .qwen4, .minicpm5:
+            if physicalRAM >= 24_000_000_000 { return 2_048 }
+            if physicalRAM >= 11_000_000_000 { return 1_024 }
+            return 512
+        case .standard, .bonsai25:
+            return physicalRAM >= 16_000_000_000 ? 512 : 256
+        }
+    }
+
+    static func contextBatchSize(forPrefillBatch prefillBatch: Int) -> UInt32 {
+        UInt32(max(512, prefillBatch))
+    }
+
+    static func decodeThreads(
+        processorCount: Int = ProcessInfo.processInfo.activeProcessorCount
+    ) -> Int32 {
+        let cores = max(1, processorCount)
+        if cores >= 10 { return Int32(min(8, cores - 2)) }
+        return Int32(min(4, cores))
+    }
+
+    /// Prefill batch threads (`n_threads_batch`). CPU routed-expert matmuls
+    /// and lazy PLE gathers during prefill scale well with extra cores.
+    static func batchThreads(
+        processorCount: Int = ProcessInfo.processInfo.activeProcessorCount
+    ) -> Int32 {
+        let cores = max(1, processorCount)
+        if cores >= 10 { return Int32(min(12, cores)) }
+        return Int32(min(6, cores))
+    }
+
+    /// Metal LRU expert cache budget (`ctxParams.moe_cache_size`) for hybrid
+    /// Metal + CPU MoE loads. Conservatively leaves headroom so iOS Jetsam and
+    /// Metal residency limits are never crowded; the bridge also drops back to
+    /// 0 automatically if context init or warm-up decode refuses it.
+    static func moeCacheBytes(
+        isHybridMoE: Bool,
+        moeExpertsOnCPU: Bool,
+        availableMemory: Int64,
+        minimumHeadroom: Int64,
+        spareMetal: Int64,
+        physicalRAM: Int64 = MemoryAdvisor.deviceTotalRAM
+    ) -> Int {
+        guard isHybridMoE, moeExpertsOnCPU else { return 0 }
+        let spareRAM = availableMemory - minimumHeadroom
+        guard spareRAM > 0, spareMetal > 0 else { return 0 }
+        let rawBudget = min(spareRAM / 2, spareMetal / 2)
+        let minUseful: Int64 = 256 * 1_024 * 1_024
+        guard rawBudget >= minUseful else { return 0 }
+        let cap: Int64
+        if physicalRAM >= 16_000_000_000 {
+            cap = 4_096 * 1_024 * 1_024
+        } else if physicalRAM >= 11_000_000_000 {
+            cap = 2_048 * 1_024 * 1_024
+        } else {
+            cap = 1_024 * 1_024 * 1_024
+        }
+        let alignedMiB = (min(rawBudget, cap) / (64 * 1_024 * 1_024)) * (64 * 1_024 * 1_024)
+        return Int(max(minUseful, alignedMiB))
+    }
+
+    /// Q8_0 KV cache + explicit Flash Attention on Metal for Qwen4 halves KV
+    /// memory/bandwidth and frees headroom for the MoE expert cache.
+    static func usesQuantizedKV(
+        profile: GGUFGenerationProfile,
+        gpuLayers: Int32
+    ) -> Bool {
+        profile == .qwen4 && gpuLayers > 0
+    }
 }
 
 /// Adaptive per-model output budget. One resolver for every runtime so no
@@ -960,6 +1112,13 @@ final class CodingAssistantService: ObservableObject {
         container ?? LensInferenceLoop.shared.sharedContainer(for: activeModel.repoID)
     }
     private var ggufModel: LlamaCppVLM?
+    /// Background idle pre-prefill task for hybrid MoE system prompts (cancelled
+    /// and drained before any real generation or unload).
+    private var ggufPrewarmTask: Task<Void, Never>?
+    /// Optional chat-host hook supplying active workspace system prompt addenda
+    /// (for example the attached GitHub repository tool catalog) so idle
+    /// system-prompt prewarm matches Turn 1 verbatim.
+    var ggufSystemPromptAddendumProvider: (() -> String)?
     /// A cosmetic title must not queue another storage-heavy 35B inference.
     var usesMiniCPMStreamingText: Bool { ggufModel?.usesMiniCPMStreamingText == true }
     private var generateTask: Task<Void, Never>?
@@ -1028,12 +1187,13 @@ final class CodingAssistantService: ObservableObject {
         memoryWarningObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil, queue: .main
-        ) { _ in
+        ) { [weak self] _ in
             // Queue a GPU cache clear only — do NOT unload the model. Proactive
             // unloading on every memory warning is too aggressive: iOS fires
             // these warnings regularly during inference even when the process
             // has plenty of room left. Let Jetsam handle a true OOM; our job
             // is to free the easiest-to-reclaim GPU buffers and keep running.
+            Task { @MainActor in self?.ggufModel?.dropDiscardableCheckpoints() }
             Task { await MLXGenerationGate.shared.clearCacheWhenIdle() }
         }
         // The default changes in many places (first-launch tier pick, model
@@ -1059,6 +1219,7 @@ final class CodingAssistantService: ObservableObject {
             NotificationCenter.default.removeObserver(o)
         }
         if let defaultModelObserver { NotificationCenter.default.removeObserver(defaultModelObserver) }
+        ggufPrewarmTask?.cancel()
         generateTask?.cancel()
         pccGenerateTask?.cancel()
         coreAIGenerateTask?.cancel()
@@ -2198,31 +2359,52 @@ final class CodingAssistantService: ObservableObject {
                 let estimatedMetalWeightBytes: Int64 = moeExpertsOnCPU
                     ? (isMiniCPM5MoE ? Int64(1_500_000_000) : Int64(2_500_000_000))
                     : fileBytes
+                let spareMetal: Int64 = gpuLayers > 0
+                    ? max(0, GGUFLoadPolicy.metalBudget - estimatedMetalWeightBytes)
+                    : 0
+                let prefillBatchSize = GGUFPerformanceTuning.prefillBatchSize(profile: ggufProfile)
+                let decodeThreads = GGUFPerformanceTuning.decodeThreads()
+                let batchThreads = GGUFPerformanceTuning.batchThreads()
+                let moeCacheBytes = GGUFPerformanceTuning.moeCacheBytes(
+                    isHybridMoE: isQwen4MoE || isMiniCPM5MoE,
+                    moeExpertsOnCPU: moeExpertsOnCPU,
+                    availableMemory: available,
+                    minimumHeadroom: minimumNeeded,
+                    spareMetal: spareMetal
+                )
+                let quantizedKV = GGUFPerformanceTuning.usesQuantizedKV(
+                    profile: ggufProfile,
+                    gpuLayers: gpuLayers
+                )
                 let contextGrowth: LlamaCppVLM.ContextGrowth? = (ggufProfile == .standard || ggufProfile == .qwen4 || ggufProfile == .minicpm5)
                     ? .init(
                         ceiling: UInt32(DeviceTierAdvisor.contextCap),
                         kvBudgetBytes: GGUFGenerationProfile.kvGrowthBudget(
-                            spareMemory: available - minimumNeeded,
-                            spareMetal: gpuLayers > 0 ? GGUFLoadPolicy.metalBudget - estimatedMetalWeightBytes : nil))
+                            spareMemory: available - minimumNeeded - Int64(moeCacheBytes),
+                            spareMetal: gpuLayers > 0 ? spareMetal - Int64(moeCacheBytes) : nil))
                     : nil
                 Diagnostics.shared.breadcrumb(
-                    "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · lazy=\(lazyBytes) · available=\(available) · gpuLayers=\(gpuLayers) · hybridMoE=\(moeExpertsOnCPU) · storageBacked=\(loadPolicy.storageBacked) · kvGrowthBudget=\(contextGrowth?.kvBudgetBytes ?? 0)",
+                    "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · lazy=\(lazyBytes) · available=\(available) · gpuLayers=\(gpuLayers) · hybridMoE=\(moeExpertsOnCPU) · storageBacked=\(loadPolicy.storageBacked) · prefillBatch=\(prefillBatchSize) · threads=\(decodeThreads)/\(batchThreads) · moeCacheMB=\(moeCacheBytes / 1_048_576) · q8KV=\(quantizedKV) · kvGrowthBudget=\(contextGrowth?.kvBudgetBytes ?? 0)",
                     category: "assistant"
                 )
                 let loaded = try await Task.detached(priority: .userInitiated) {
                     try LlamaCppVLM(
                         llmPath: modelURL.path,
-                        nThreads: 4,
+                        nThreads: decodeThreads,
+                        nThreadsBatch: batchThreads,
                         contextSize: context,
                         contextGrowth: contextGrowth,
+                        prefillBatchSize: prefillBatchSize,
                         gpuLayers: gpuLayers,
                         moeExpertsOnCPU: moeExpertsOnCPU,
+                        moeCacheBytes: moeCacheBytes,
+                        quantizedKV: quantizedKV,
                         allowMiniCPMStreamingText: usesMiniCPM35B,
                         miniCPMTextCacheSlots: miniCPMTextProfile.cacheSlots
                     )
                 }.value
                 Diagnostics.shared.breadcrumb(
-                    "GGUF context · tokens=\(loaded.contextSize) · baseline=\(context) · gpu=\(loaded.usesGPU) · hybridMoE=\(loaded.usesHybridMoEOffload)",
+                    "GGUF context · tokens=\(loaded.contextSize) · baseline=\(context) · gpu=\(loaded.usesGPU) · hybridMoE=\(loaded.usesHybridMoEOffload) · moeCacheMB=\(loaded.configuredMoECacheBytes / 1_048_576) · q8KV=\(loaded.usesQuantizedKV)",
                     category: "assistant"
                 )
                 guard activeLoadID == loadID, activeModel.id == loadingModel.id else {
@@ -2253,6 +2435,7 @@ final class CodingAssistantService: ObservableObject {
                 refreshVisionChatCapability()
                 let elapsedMs = Date().timeIntervalSince(loadStart) * 1_000
                 ModelUsageTracker.shared.recordLoadTime(modelID: activeModel.id, ms: elapsedMs)
+                scheduleGGUFSystemPrewarm(for: loaded, model: loadingModel, profile: ggufProfile)
                 // Readiness is persistent state; the Assistant's inline
                 // status row reflects `.ready` without covering the chat.
             } catch {
@@ -3155,8 +3338,18 @@ final class CodingAssistantService: ObservableObject {
                     category: "assistant"
                 )
             }
+            let pendingPrewarm = ggufPrewarmTask
+            if pendingPrewarm != nil {
+                ggufModel.cancelPrewarm()
+                ggufPrewarmTask?.cancel()
+                ggufPrewarmTask = nil
+            }
+            let shouldCheckpointBeforeCue = replyStartsInsideThinking
             generateTask = Task.detached(priority: .userInitiated) {
                 defer { ggufThermalTask.cancel() }
+                if let pendingPrewarm {
+                    await pendingPrewarm.value
+                }
                 do {
                     let emitToken: (String) -> Void = { token in
                         let isFirst = loggedFirstToken.withLock { logged -> Bool in
@@ -3188,6 +3381,7 @@ final class CodingAssistantService: ObservableObject {
                             maxTokens: ggufMaxTokens,
                             sampler: ggufSampler,
                             reuseContext: reuseGGUFContext,
+                            checkpointBeforeCue: shouldCheckpointBeforeCue,
                             miniCPMMaximumMicrobatch: miniCPMMaximumMicrobatch,
                             miniCPMAllowPrefixCache: miniCPMAllowPrefixCache,
                             onToken: emitToken
@@ -4419,6 +4613,8 @@ final class CodingAssistantService: ObservableObject {
         if let engine = edge0Engine {
             Task { await engine.cancel() }
         }
+        ggufModel?.cancelPrewarm()
+        ggufPrewarmTask?.cancel()
         ggufModel?.cancelCurrent()
         ggufModel?.invalidateTokenCache()
         canResumeFromCache = false
@@ -4428,11 +4624,94 @@ final class CodingAssistantService: ObservableObject {
         // old context is still freeing is unsafe in llama.cpp.
     }
 
+    /// Pre-prefills the active persona's static system prompt in the background
+    /// right after a hybrid MoE GGUF finishes loading, so the user's first turn
+    /// skips system-prompt prefill and starts answering sooner.
+    /// Re-runs idle system-prompt prewarm when workspace tool addenda change
+    /// (e.g. a GitHub repository is attached) while a hybrid MoE GGUF is ready.
+    func refreshGGUFSystemPrewarmIfIdle() {
+        guard case .ready = state,
+              isLlamaCppExecution,
+              let loaded = ggufModel else { return }
+        scheduleGGUFSystemPrewarm(for: loaded, model: activeModel, profile: ggufProfile)
+    }
+
+    private func scheduleGGUFSystemPrewarm(
+        for loaded: LlamaCppVLM,
+        model: AssistantModel,
+        profile: GGUFGenerationProfile
+    ) {
+        ggufPrewarmTask?.cancel()
+        ggufPrewarmTask = nil
+        guard profile == .qwen4 || profile == .minicpm5 else { return }
+        guard loaded.usesGPU,
+              !loaded.usesMiniCPMStreamingText,
+              DeviceSafetyMonitor.shared.effectiveThermalState == .nominal,
+              !DeviceSafetyMonitor.shared.lowPowerMode,
+              UIApplication.shared.applicationState == .active else {
+            return
+        }
+        let template = model.chatTemplate
+        guard !template.systemPrefix.isEmpty else { return }
+        let persona = PersonaStore.shared.active
+        let budget = currentInputBudget
+        let offersTools = ToolRunner.toolsEnabled(
+            settingEnabled: AppSettings.shared.toolsEnabled,
+            runtime: model.runtime,
+            modelSupportsTools: model.supportsTools
+        )
+        let tools: PromptContext.Tools = offersTools ? (budget <= 2_048 ? .compact : .full) : .none
+        var systemContent = Self.composeSystemPrompt(.init(
+            persona: persona.systemPrompt,
+            memory: MemoryStore.shared.contextBlock(forPersonaID: persona.id),
+            tools: tools,
+            messages: [],
+            inputBudget: budget
+        ))
+        if offersTools, let addendum = ggufSystemPromptAddendumProvider?(), !addendum.isEmpty {
+            systemContent += "\n\n" + addendum
+        }
+        let systemBody = "\(template.systemPrefix)\(systemContent)"
+        let systemSuffix = template.systemSuffix
+        let modelID = model.id
+        ggufPrewarmTask = Task.detached(priority: .utility) { [weak self] in
+            // Short pause so the UI finishes settling after load and an
+            // immediate user Send takes priority without contention.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            let canRun = await MainActor.run { [weak self] () -> Bool in
+                guard let self,
+                      self.ggufModel === loaded,
+                      self.activeModel.id == modelID,
+                      case .ready = self.state,
+                      DeviceSafetyMonitor.shared.effectiveThermalState == .nominal,
+                      !DeviceSafetyMonitor.shared.lowPowerMode,
+                      UIApplication.shared.applicationState == .active else {
+                    return false
+                }
+                return true
+            }
+            guard canRun else { return }
+            let warmed = loaded.prewarmPrefix(systemBody: systemBody, systemSuffix: systemSuffix)
+            await MainActor.run { [weak self] in
+                guard let self, self.ggufModel === loaded else { return }
+                self.ggufPrewarmTask = nil
+                if warmed {
+                    Diagnostics.shared.breadcrumb(
+                        "GGUF system prefix prewarmed · model=\(modelID)",
+                        category: "assistant"
+                    )
+                }
+            }
+        }
+    }
+
     /// Called during background transition. Cooperatively cancels the active
     /// generation and waits briefly for it to unwind. Does NOT block
     /// indefinitely — the background task expiration handler cancels the
     /// waiting Task.
     func cancelAndDrainInference() async {
+        let inflightPrewarm = ggufPrewarmTask
         let inflight = generateTask
         let pccInflight = pccGenerateTask
         let coreAIInflight = coreAIGenerateTask
@@ -4446,6 +4725,9 @@ final class CodingAssistantService: ObservableObject {
         // boundary between decoding and teardown. Without it, background
         // cleanup could release an MLX/llama.cpp runtime while its final Metal
         // command buffer or native decode frame was still retiring.
+        if let inflightPrewarm {
+            await inflightPrewarm.value
+        }
         if let inflight {
             _ = await inflight.value
         }
@@ -4520,11 +4802,15 @@ final class CodingAssistantService: ObservableObject {
             "assistant unload begin · gguf=\(releasedGGUF) · footprint=\(footprintBefore) · headroom=\(headroomBefore)",
             category: "assistant"
         )
+        let inflightPrewarm = ggufPrewarmTask
         let inflight = generateTask
         let pccInflight = pccGenerateTask
         let coreAIInflight = coreAIGenerateTask
         let apiInflight = apiGenerateTask
         cancelBackendGeneration()
+        if let inflightPrewarm {
+            await inflightPrewarm.value
+        }
         if let inflight {
             _ = await inflight.value
         }
@@ -4535,6 +4821,7 @@ final class CodingAssistantService: ObservableObject {
             _ = await coreAIInflight.value
         }
         if let apiInflight { await apiInflight.value }
+        ggufPrewarmTask = nil
         generateTask = nil
         pccGenerateTask = nil
         coreAIGenerateTask = nil

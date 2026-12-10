@@ -1,0 +1,4 @@
+Faster Qwen4 first-answer latency (TTFT) and prefill throughput on iPhone and Apple Silicon:
+- Raised hybrid MoE prefill micro-batch (512 on 12 GB iPhones, up to 2048 on Macs), scaled prefill batch threads, enabled Metal MoE LRU expert caching, and switched Qwen4 Metal KV cache to Q8_0 with Flash Attention.
+- Added idle system-prompt prewarm after load and hybrid DeltaNet/QSA state checkpoints so Turn 1 and multi-turn chats skip redundant re-prefill.
+- Upgraded the bundled llama.cpp runtime to b13145 with iOS/macOS F_NOCACHE direct I/O for MoE expert streaming (#34038/#34226), zero-blit unified-memory Metal transfers (#34165), and overlapped PLE prefetch (#34015).
