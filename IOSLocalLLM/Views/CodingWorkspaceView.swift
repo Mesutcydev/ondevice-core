@@ -53,15 +53,40 @@ struct CodingWorkspaceView: View {
                 header(wide: wide)
                 Divider()
                 if workspace.draft == nil {
-                    ContentUnavailableView {
-                        Label("A workspace for your code", systemImage: "chevron.left.forwardslash.chevron.right")
-                    } description: {
-                        Text("Choose a GitHub repository to read source, edit files, and prepare changes with your assistant.")
-                    } actions: {
-                        Button("Choose repository") { sheet = .repository }.buttonStyle(.bordered)
-                            .accessibilityIdentifier("coding.connect")
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: ODLayout.groupGap) {
+                            ODGuidanceTipCard(
+                                tip: .code,
+                                symbol: "chevron.left.forwardslash.chevron.right",
+                                title: "Edit repositories safely",
+                                message: "Connect GitHub, pick a repository and branch, and stage edits in a local draft before reviewing and committing.",
+                                highlights: [
+                                    "Changes stay in a protected draft until you inspect the diff and approve a commit."
+                                ],
+                                guideTopic: "github"
+                            )
+                            ContentUnavailableView {
+                                Label("A workspace for your code", systemImage: "chevron.left.forwardslash.chevron.right")
+                            } description: {
+                                Text("Choose a GitHub repository to read source, edit files, and prepare changes with your assistant.")
+                            } actions: {
+                                Button("Choose repository") { sheet = .repository }.buttonStyle(.bordered)
+                                    .accessibilityIdentifier("coding.connect")
+                            }
+                        }
+                        .padding(ODLayout.pageInset)
                     }
                 } else {
+                    ODGuidanceTipCard(
+                        tip: .code,
+                        symbol: "chevron.left.forwardslash.chevron.right",
+                        title: "Edit repositories safely",
+                        message: "Pin files as context for the composer below. Every edit stays in your draft until you review and commit.",
+                        guideTopic: "github",
+                        compact: true
+                    )
+                    .padding(.horizontal, ODLayout.pageInset)
+                    .padding(.top, ODLayout.elementGap)
                     status
                     HStack(spacing: 0) {
                         if wide {
@@ -159,6 +184,8 @@ struct CodingWorkspaceView: View {
                     Image(systemName: "ellipsis").frame(minWidth: ODLayout.minimumHit, minHeight: ODLayout.minimumHit)
                 }.accessibilityLabel("Workspace actions").accessibilityIdentifier("coding.actions")
             }
+            ODWorkspaceHelpButton(topic: "github", workspaceTitle: "Code")
+                .frame(minWidth: ODLayout.minimumHit, minHeight: ODLayout.minimumHit)
         }.padding(.horizontal, ODLayout.pageInset).padding(.vertical, StudioSpacing.xs)
     }
 

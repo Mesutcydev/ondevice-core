@@ -1,8 +1,6 @@
 import UIKit
-import AppIntents
 import ImageIO
 import UniformTypeIdentifiers
-import SwiftUI
 
 // MARK: - ShareViewController
 // Entry point for the iOS share sheet. Accepts images, plain text, URLs, and
@@ -76,7 +74,8 @@ final class ShareViewController: UIViewController {
                         }
                         return
                     } catch {
-                        print("[ShareExtension] image load failed: \(error)")
+                        let ns = error as NSError
+                        print("[ShareExtension] image load failed: \(ns.domain) (\(ns.code))")
                     }
                 }
             }

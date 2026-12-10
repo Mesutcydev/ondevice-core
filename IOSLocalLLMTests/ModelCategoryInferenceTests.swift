@@ -145,8 +145,8 @@ final class ModelCategoryInferenceTests: XCTestCase {
     @MainActor
     func test_installedRegistryModelIsReconciledIntoModelsTabSource() throws {
         let repoID = "Jackrong/test-\(UUID().uuidString)"
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let directory = ModelStoragePaths.documents
+            .appendingPathComponent("HFModels/test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true
@@ -364,6 +364,7 @@ final class ModelCategoryInferenceTests: XCTestCase {
         // Qwen3-VL has no text-only loader in mlx-swift-lm: Lens only.
         try Data(#"{"model_type":"qwen3_vl","vision_config":{}}"#.utf8)
             .write(to: dir.appendingPathComponent("config.json"))
+        LocalModelRegistry.invalidateMemoryMetadataCache()
         XCTAssertFalse(LocalModelRegistry.isUnifiedTextVisionPack(in: dir))
     }
 
@@ -631,7 +632,7 @@ final class ModelCategoryInferenceTests: XCTestCase {
         XCTAssertEqual(ModelFamily.inferID(from: "prism-ml/Ternary-Bonsai-8B-mlx-2bit"), "bonsai")
         XCTAssertEqual(ModelFamily.displayName(forID: "bonsai"), "Bonsai")
         XCTAssertEqual(ChatTemplate.detect(for: "prism-ml/Bonsai-27B-mlx-1bit").format, "qwen35")
-        XCTAssertEqual(ChatTemplate.detect(for: "prism-ml/Bonsai-4B-mlx-1bit").format, "chatml")
+        XCTAssertEqual(ChatTemplate.detect(for: "prism-ml/Bonsai-4B-mlx-1bit").format, "qwen3")
     }
 
     func test_chatTemplateUsesModelContextWithoutExposingItAsDisplayText() {
@@ -919,7 +920,10 @@ final class ModelCategoryInferenceTests: XCTestCase {
         let binary27 = try XCTUnwrap(AssistantModelCatalog.model(forID: "bonsai-27b-1bit"))
         let ternary27 = try XCTUnwrap(AssistantModelCatalog.model(forID: "bonsai-27b-ternary"))
         let smaller = AssistantModelCatalog.presets.filter {
-            $0.id.hasPrefix("bonsai-") && !$0.id.hasPrefix("bonsai-27b") && $0.id != "bonsai-2-9b-ternary"
+            $0.id.hasPrefix("bonsai-")
+                && !$0.id.hasPrefix("bonsai-27b")
+                && $0.id != "bonsai-2-9b-ternary"
+                && $0.id != "bonsai-2.5-27b-ptq1"
         }
 
         let bonsai2 = try XCTUnwrap(AssistantModelCatalog.model(forID: "bonsai-2-9b-ternary"))
@@ -949,7 +953,10 @@ final class ModelCategoryInferenceTests: XCTestCase {
         let binary27 = try XCTUnwrap(AssistantModelCatalog.model(forID: "bonsai-27b-1bit"))
         let ternary27 = try XCTUnwrap(AssistantModelCatalog.model(forID: "bonsai-27b-ternary"))
         let smaller = AssistantModelCatalog.presets.filter {
-            $0.id.hasPrefix("bonsai-") && !$0.id.hasPrefix("bonsai-27b") && $0.id != "bonsai-2-9b-ternary"
+            $0.id.hasPrefix("bonsai-")
+                && !$0.id.hasPrefix("bonsai-27b")
+                && $0.id != "bonsai-2-9b-ternary"
+                && $0.id != "bonsai-2.5-27b-ptq1"
         }
 
         XCTAssertEqual(binary27.platformCompatibility, .highMemoryMobileAndMac)

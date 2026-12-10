@@ -85,9 +85,21 @@ struct ODLensView: View {
                             if store.capabilities.canViewLensHistory {
                                 Button(ODLocalizedString("Capture history"), systemImage: "clock") { store.send(.showLensHistory) }
                             }
+                            if store.capabilities.canOpenUserGuide {
+                                Section {
+                                    Button(ODLocalizedString("Lens guide"), systemImage: "book.closed") {
+                                        store.send(.openUserGuide(topic: "lens"))
+                                    }
+                                    .accessibilityIdentifier("guidance.help.lens")
+                                }
+                            }
                         }
                         .labelStyle(.iconOnly)
                         .disabled(!store.canPerformActions)
+                    }
+                } else if store.capabilities.canOpenUserGuide {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        ODWorkspaceHelpButton(topic: "lens", workspaceTitle: "Lens")
                     }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
@@ -170,8 +182,25 @@ struct ODLensView: View {
 
     private func capturePanel(availableWidth: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: ODLayout.elementGap) {
+            if !store.lensIsAnalyzing && (store.lensResultText?.isEmpty ?? true) {
+                ODGuidanceTipCard(
+                    tip: .lens,
+                    symbol: "camera",
+                    title: "How Lens works",
+                    message: "Select a vision model below, choose a mode, then capture a photo or import one from Photos.",
+                    guideTopic: "lens",
+                    compact: true
+                )
+            }
             modelSelector
-            modeSelector(availableWidth: availableWidth).disabled(store.lensIsAnalyzing)
+            VStack(alignment: .leading, spacing: ODLayout.smallGap) {
+                modeSelector(availableWidth: availableWidth).disabled(store.lensIsAnalyzing)
+                Text(odKey: store.cameraMode.instruction)
+                    .font(.caption)
+                    .foregroundStyle(ODPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("lens.mode.instruction")
+            }
 
             TextField(
                 store.cameraMode == .ask ? "Ask about this image…" : "Add instructions (optional)…",

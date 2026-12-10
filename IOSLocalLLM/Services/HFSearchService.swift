@@ -145,10 +145,12 @@ final class HFSearchService: ObservableObject {
                     let t = d["tree"] as? [[String: Any]]   { arr = t }
             else                                            { arr = [] }
 
-            let total = arr.reduce(Int64(0)) { sum, item in
+            let files: [HFModelDownloadManager.HFFileMeta] = arr.compactMap { item in
                 // HF uses "file" / "directory" (not Git's "blob" / "tree")
                 if let type_ = item["type"] as? String,
-                   type_ == "directory" || type_ == "tree" { return sum }
+                   type_ == "directory" || type_ == "tree" { return nil }
+                let path = (item["path"] as? String) ?? (item["rfilename"] as? String) ?? ""
+                if path.isEmpty || path.hasSuffix("/") { return nil }
                 // size can be Int, NSNumber, or nested in lfs
                 let s: Int64 = {
                     if let n = item["size"] as? NSNumber { return n.int64Value }
@@ -159,8 +161,11 @@ final class HFSearchService: ObservableObject {
                     }
                     return 0
                 }()
-                return sum + s
+                let name = URL(fileURLWithPath: path).lastPathComponent
+                return HFModelDownloadManager.HFFileMeta(path: path, name: name, size: s)
             }
+            let selected = HFModelDownloadManager.selectingOneGGUFVariant(from: files)
+            let total = selected.reduce(Int64(0)) { $0 + max(0, $1.size) }
 
             if total > 0 {
                 Self.sizeCache[repoID] = total

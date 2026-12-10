@@ -43,4 +43,13 @@ struct UserGuideFlowNode: Identifiable {
     let symbol: String
 }
 
-enum UserGuideContent {}
+enum UserGuideContent {
+    static func chapter(id: String) -> UserGuideChapter? {
+        for section in sections {
+            if let match = section.chapters.first(where: { $0.id == id }) {
+                return match
+            }
+        }
+        return nil
+    }
+}

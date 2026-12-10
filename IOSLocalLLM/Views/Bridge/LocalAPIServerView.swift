@@ -36,6 +36,18 @@ struct LocalAPIServerView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: StudioSpacing.m) {
                     operatorHeader
+                    ODGuidanceTipCard(
+                        tip: .apiServer,
+                        symbol: "network",
+                        title: "Serve local models on Wi-Fi",
+                        message: "Connect OpenAI, Anthropic, or Ollama-compatible apps on your trusted local network to a model running on this iPhone.",
+                        highlights: [
+                            "1. Select and load a downloaded local model below.",
+                            "2. Start the server and copy the URL and API key into your client.",
+                            "3. Keep Token AI in the foreground while requests run."
+                        ],
+                        guideTopic: "server"
+                    )
                     summary
                     modelCard
                     networkBanner
@@ -63,6 +75,9 @@ struct LocalAPIServerView: View {
                     ToolbarItem(placement: .topBarLeading) {
                         ODAppMenuButton(action: onOpenMenu).accessibilityIdentifier("navigation.menu")
                     }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    ODWorkspaceHelpButton(topic: "server", workspaceTitle: "API server")
                 }
             }
             .onAppear { manager.refreshAddresses() }

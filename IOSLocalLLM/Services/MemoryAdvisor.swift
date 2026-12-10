@@ -331,11 +331,19 @@ enum MemoryAdvisor {
             // mmap'd GGUF weights are not charged to the footprint: report
             // exactly what GGUFLoadPolicy admits, not file size × overhead.
             if let directory = localModelDirectory(forRepoID: repoID),
-               let gguf = LocalModelFileValidator.ggufLLM(in: directory),
-               let bytes = (try? gguf.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+               let gguf = LocalModelFileValidator.ggufLLM(in: directory) {
+                let summary = LocalModelFileValidator.ggufWeightSummary(for: gguf)
+                let isQwen4MoE = summary.isQwen4 || Qwen4Catalog.isFamily(repoID)
+                let isMiniCPM5MoE = summary.isMiniCPM5 || MiniCPM5Catalog.isFamily(repoID)
+                let lazyBytes = isQwen4MoE && summary.lazyStreamedBytes == 0
+                    ? LlamaCppVLM.lazyTensorBytes(forShards: LocalModelFileValidator.ggufShards(for: gguf).map(\.path))
+                    : summary.lazyStreamedBytes
+                let residentBytes = max(0, summary.totalBytes - lazyBytes)
                 return GGUFLoadPolicy.resolve(
-                    fileBytes: Int64(bytes),
-                    pagingEnabled: AppSettings.shared.largeModelLowMemoryEnabled
+                    fileBytes: residentBytes,
+                    pagingEnabled: AppSettings.shared.largeModelLowMemoryEnabled,
+                    isQwen4MoE: isQwen4MoE,
+                    isMiniCPM5MoE: isMiniCPM5MoE
                 ).minimumAvailableBytes
             }
             if let onDisk = onDiskWeightsSize(forRepoID: repoID), onDisk > 0 {

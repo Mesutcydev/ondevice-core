@@ -41,6 +41,7 @@ final class ODBridge: ObservableObject {
     /// competes with the app's existing sheet/cover state.
     struct Routes {
         var openSettings: () -> Void = {}
+        var openUserGuide: (String?) -> Void = { _ in }
         var openModelPicker: () -> Void = {}
         var openDiscovery: () -> Void = {}
         var importModel: () -> Void = {}
@@ -159,6 +160,7 @@ final class ODBridge: ObservableObject {
             VoiceConversationService.shared.objectWillChange,
             VoiceAudioSessionManager.shared.objectWillChange,
             AppSettings.shared.objectWillChange,
+            AssistantModelSettingsStore.shared.objectWillChange,
             ImageGenerationService.shared.objectWillChange,
             ParentalControlManager.shared.objectWillChange,
             PersonaStore.shared.objectWillChange,
@@ -568,6 +570,7 @@ final class ODBridge: ObservableObject {
         caps.canConfigureLens = routesInstalled
         caps.canViewLensHistory = routesInstalled
         caps.canShowHistory = routesInstalled && !ConversationStore.shared.conversations.isEmpty
+        caps.canOpenUserGuide = routesInstalled
         caps.canPinConversations = routesInstalled
         caps.canOpenMacBridge = false
         caps.canOpenAPIServer = routesInstalled
@@ -665,6 +668,9 @@ final class ODBridge: ObservableObject {
         case .openSettings:
             routes.openSettings()
 
+        case .openUserGuide(let topic):
+            routes.openUserGuide(topic)
+
         case .openModelPicker:
             routes.openModelPicker()
 
@@ -693,13 +699,24 @@ final class ODBridge: ObservableObject {
 
         case .setThinking(let enabled):
             // Same persistence as the model settings sheet: a saved per-model
-            // profile wins, otherwise the app-wide preference.
+            // profile or publisher-default model stores an override; otherwise
+            // update the app-wide preference.
             let assistant = CodingAssistantService.shared
             let repoID = assistant.activeModel.repoID
+            let supportsThinking = assistant.activeThinkingSwitch
             if var profile = AssistantModelSettingsStore.shared.settings(for: repoID) {
                 profile.thinkingEnabled = enabled
                 AssistantModelSettingsStore.shared.save(
-                    profile, for: repoID, supportsThinking: assistant.activeThinkingSwitch
+                    profile, for: repoID, supportsThinking: supportsThinking
+                )
+            } else if var publisher = AssistantModelGenerationSettings.publisherDefaults(
+                for: repoID,
+                from: AppSettings.shared,
+                supportsThinking: supportsThinking
+            ) {
+                publisher.thinkingEnabled = enabled
+                AssistantModelSettingsStore.shared.save(
+                    publisher, for: repoID, supportsThinking: supportsThinking
                 )
             } else {
                 AppSettings.shared.assistantThinking = enabled

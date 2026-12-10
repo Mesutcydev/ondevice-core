@@ -6,19 +6,21 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 usage() {
-  echo "Usage: $0 [--preflight] [--enable-pcc] [--lfm3|--lfm3-omni|--bonsai25] TEAM_ID"
+  echo "Usage: $0 [--preflight] [--enable-pcc] [--lfm3|--lfm3-omni|--bonsai25|--qwen4] TEAM_ID"
   echo "Select shipping Xcode with DEVELOPER_DIR; set ONDEVICE_DERIVED_DATA to reuse a cache."
   echo "Set ONDEVICE_SOURCE_PACKAGES to reuse the reviewed package checkout cache."
   echo "Optional API signing: ONDEVICE_ASC_KEY_PATH, ONDEVICE_ASC_KEY_ID, ONDEVICE_ASC_ISSUER_ID."
   echo "--lfm3 selects the separately bootstrapped experimental LFM3 runtime (b11938)."
   echo "--lfm3-omni selects the b11960 LFM3-Omni runtime (Omni features)."
   echo "--bonsai25 selects the PTQ1_0 port of b11960 (Omni features + Bonsai 2.5)."
+  echo "--qwen4 selects the PTQ1_0 port of b13032 (Qwen4 + Omni features + Bonsai 2.5)."
 }
 PREFLIGHT=NO
 PCC=NO
 LFM3=NO
 LFM3_OMNI=NO
 BONSAI25=NO
+QWEN4=NO
 TEAM=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -27,6 +29,7 @@ while [[ $# -gt 0 ]]; do
     --lfm3) LFM3=YES ;;
     --lfm3-omni) LFM3_OMNI=YES ;;
     --bonsai25) BONSAI25=YES ;;
+    --qwen4) QWEN4=YES ;;
     --help|-h) usage; exit 0 ;;
     --*) usage; exit 2 ;;
     *) [[ -z "$TEAM" ]] || { usage; exit 2; }; TEAM="$1" ;;
@@ -38,8 +41,9 @@ RUNTIME_COUNT=0
 [[ "$LFM3" == YES ]] && RUNTIME_COUNT=$((RUNTIME_COUNT + 1))
 [[ "$LFM3_OMNI" == YES ]] && RUNTIME_COUNT=$((RUNTIME_COUNT + 1))
 [[ "$BONSAI25" == YES ]] && RUNTIME_COUNT=$((RUNTIME_COUNT + 1))
+[[ "$QWEN4" == YES ]] && RUNTIME_COUNT=$((RUNTIME_COUNT + 1))
 if [[ "$RUNTIME_COUNT" -gt 1 ]]; then
-  echo "error: --lfm3, --lfm3-omni, and --bonsai25 are mutually exclusive." >&2
+  echo "error: --lfm3, --lfm3-omni, --bonsai25, and --qwen4 are mutually exclusive." >&2
   exit 2
 fi
 
@@ -52,6 +56,9 @@ if [[ "$LFM3_OMNI" == YES ]]; then
 fi
 if [[ "$BONSAI25" == YES ]]; then
   ./scripts/build_bonsai25_runtime.sh --check
+fi
+if [[ "$QWEN4" == YES ]]; then
+  ./scripts/build_qwen4_runtime.sh --check
 fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 # Verified against Apple's release page on 2026-10-09. Override only with a
@@ -97,15 +104,23 @@ DERIVED="${ONDEVICE_DERIVED_DATA:-$ROOT/build/appstore/DerivedData}"
 SOURCE_PACKAGES="${ONDEVICE_SOURCE_PACKAGES:-$DERIVED/SourcePackages}"
 MIN_FREE_KB=15728640
 WARM_APP="$DERIVED/Build/Products/Release-iphoneos/TokenAI.app"
-if [[ -f "$WARM_APP/Info.plist" ]]; then
-  WARM_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :DTXcodeBuild' "$WARM_APP/Info.plist" 2>/dev/null || true)"
-  WARM_SDK="$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$WARM_APP/Info.plist" 2>/dev/null || true)"
+WARM_PLIST="$WARM_APP/Info.plist"
+if [[ ! -f "$WARM_PLIST" ]]; then
+  WARM_PLIST="$DERIVED/Build/Intermediates.noindex/ArchiveIntermediates/TokenAI/IntermediateBuildFilesPath/UninstalledProducts/iphoneos/TokenAIDownloads.appex/Info.plist"
+fi
+if [[ -f "$WARM_PLIST" ]]; then
+  WARM_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :DTXcodeBuild' "$WARM_PLIST" 2>/dev/null || true)"
+  WARM_SDK="$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$WARM_PLIST" 2>/dev/null || true)"
   if [[ "$WARM_BUILD" == "$SELECTED_BUILD" && "$WARM_SDK" == iphoneos* ]]; then
     # Preserve the verified shipping compiler cache. Budget two copies of the
     # existing build tree, three app copies (archive/export/verification), and
     # 1 GiB overhead, with a 6 GiB minimum; fresh builds still require 15 GiB.
     BUILD_KB="$(du -sk "$DERIVED/Build" | awk '{print $1}')"
-    APP_KB="$(du -sk "$WARM_APP" | awk '{print $1}')"
+    if [[ -d "$WARM_APP" ]]; then
+      APP_KB="$(du -sk "$WARM_APP" | awk '{print $1}')"
+    else
+      APP_KB=307200
+    fi
     MIN_FREE_KB=$((2 * BUILD_KB + 3 * APP_KB + 1048576))
     [[ "$MIN_FREE_KB" -ge 6291456 ]] || MIN_FREE_KB=6291456
     echo "Reusing shipping SDK build cache; archive working-space budget: $MIN_FREE_KB KiB."
@@ -149,22 +164,36 @@ xcodebuild archive -workspace TokenAI.xcworkspace -scheme TokenAI \
   > "$OUT/archive.log" 2>&1 \
   || { tail -60 "$OUT/archive.log"; exit 1; }
 }
-if [[ "$BONSAI25" == YES ]]; then
+if [[ "$QWEN4" == YES ]]; then
   archive_with_runtime -jobs 4 SWIFT_COMPILATION_MODE=singlefile \
     ONDEVICE_LFM3_SWIFT_FLAG=LFM3_EXPERIMENTAL \
     ONDEVICE_LFM3_OMNI_SWIFT_FLAG=LFM3_OMNI \
     ONDEVICE_BONSAI25_SWIFT_FLAG=BONSAI25_PTQ1 \
+    ONDEVICE_QWEN4_SWIFT_FLAG=QWEN4_RUNTIME \
+    "ONDEVICE_LLAMA_FRAMEWORK_DIR=$ROOT/build/Qwen4PrismNative" \
+    "ONDEVICE_LLAMA_SOURCE=$ROOT/build/qwen4-port/llama.cpp"
+elif [[ "$BONSAI25" == YES ]]; then
+  archive_with_runtime -jobs 4 SWIFT_COMPILATION_MODE=singlefile \
+    ONDEVICE_LFM3_SWIFT_FLAG=LFM3_EXPERIMENTAL \
+    ONDEVICE_LFM3_OMNI_SWIFT_FLAG=LFM3_OMNI \
+    ONDEVICE_BONSAI25_SWIFT_FLAG=BONSAI25_PTQ1 \
+    ONDEVICE_QWEN4_SWIFT_FLAG="" \
     "ONDEVICE_LLAMA_FRAMEWORK_DIR=$ROOT/build/LFM3OmniPrismNative" \
     "ONDEVICE_LLAMA_SOURCE=$ROOT/build/bonsai25-port/llama.cpp"
 elif [[ "$LFM3_OMNI" == YES ]]; then
   archive_with_runtime -jobs 4 SWIFT_COMPILATION_MODE=singlefile \
     ONDEVICE_LFM3_SWIFT_FLAG=LFM3_EXPERIMENTAL \
     ONDEVICE_LFM3_OMNI_SWIFT_FLAG=LFM3_OMNI \
+    ONDEVICE_BONSAI25_SWIFT_FLAG="" \
+    ONDEVICE_QWEN4_SWIFT_FLAG="" \
     "ONDEVICE_LLAMA_FRAMEWORK_DIR=$ROOT/build/LFM3OmniNative" \
     "ONDEVICE_LLAMA_SOURCE=$ROOT/build/LFM3OmniNative/cache/llama.cpp-8642541b255bfb5dc39cd351a178be09013a55d6"
 elif [[ "$LFM3" == YES ]]; then
   archive_with_runtime -jobs 4 SWIFT_COMPILATION_MODE=singlefile \
     ONDEVICE_LFM3_SWIFT_FLAG=LFM3_EXPERIMENTAL \
+    ONDEVICE_LFM3_OMNI_SWIFT_FLAG="" \
+    ONDEVICE_BONSAI25_SWIFT_FLAG="" \
+    ONDEVICE_QWEN4_SWIFT_FLAG="" \
     "ONDEVICE_LLAMA_FRAMEWORK_DIR=$ROOT/build/LFM3Native" \
     "ONDEVICE_LLAMA_SOURCE=$ROOT/build/LFM3Native/cache/llama.cpp-19cce6919992fdffd92e0ac152caaf1e2b8f254e"
 else

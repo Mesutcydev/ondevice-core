@@ -99,6 +99,7 @@ final class LlamaCppVLM: @unchecked Sendable {
     private let configuredContextSize: UInt32
     private let usesMiniCPMInstructTemplate: Bool
     private let usesLFM3VisionTemplate: Bool
+    private let usesQwen4VisionTemplate: Bool
     /// LFM3-Omni can also answer in speech; text answers must not switch to it.
     private let isOmni: Bool
     private let textGenerationActive = OSAllocatedUnfairLock(initialState: false)
@@ -141,14 +142,49 @@ final class LlamaCppVLM: @unchecked Sendable {
 
     private static var backendInitDone = false
     private static let backendInitLock = NSLock()
+    private struct NativeErrorCapture {
+        var active = false
+        var messages: [String] = []
+    }
+    private static let nativeLoadErrorCapture = OSAllocatedUnfairLock(initialState: NativeErrorCapture())
+
+    private static func beginLoadErrorCapture() {
+        nativeLoadErrorCapture.withLock {
+            $0.active = true
+            $0.messages.removeAll(keepingCapacity: true)
+        }
+    }
+
+    private static func endLoadErrorCapture() -> String? {
+        let captured = nativeLoadErrorCapture.withLock { state -> [String] in
+            state.active = false
+            let out = state.messages
+            state.messages.removeAll(keepingCapacity: false)
+            return out
+        }
+        let joined = captured
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " | ")
+        return joined.isEmpty ? nil : String(joined.prefix(400))
+    }
 
     private static func ensureBackendInit() {
         backendInitLock.lock(); defer { backendInitLock.unlock() }
         if !backendInitDone {
             // Native mtmd debug output can contain the full image prompt.
-            // Keep both native loggers silent; app diagnostics report only
-            // bounded operational state and errors without user content.
-            llama_log_set({ _, _, _ in }, nil)
+            // Keep mtmd silent and only capture GGML_LOG_LEVEL_ERROR lines
+            // during model/context load (never during prompt tokenization or
+            // generation) so diagnostics show exact load failures without
+            // ever recording user content.
+            llama_log_set({ level, text, _ in
+                guard level == GGML_LOG_LEVEL_ERROR, let text else { return }
+                let line = String(cString: text)
+                LlamaCppVLM.nativeLoadErrorCapture.withLock { state in
+                    guard state.active, state.messages.count < 8 else { return }
+                    state.messages.append(line)
+                }
+            }, nil)
             mtmd_log_set({ _, _, _ in }, nil)
             llama_backend_init()
             backendInitDone = true
@@ -159,12 +195,34 @@ final class LlamaCppVLM: @unchecked Sendable {
 
     /// False when the model runs on CPU, including after a Metal fallback.
     let usesGPU: Bool
+    /// True when attention/dense layers run on Metal while routed MoE experts
+    /// stay file-backed on CPU via `tensor_buft_overrides`.
+    let usesHybridMoEOffload: Bool
 
     /// Lets a load widen its window past `contextSize`, up to `ceiling`,
     /// while the extra KV cache fits `kvBudgetBytes`.
     struct ContextGrowth: Sendable {
         let ceiling: UInt32
         let kvBudgetBytes: Int64
+    }
+
+    /// Exact byte size of `per_layer_token_embd.weight` across all shards of a
+    /// GGUF model (read from GGUF headers only with `no_alloc: true`), or 0 if
+    /// absent. On llama.cpp b13032+, this tensor is lazy-streamed from SSD and
+    /// never pinned into RAM or Metal VRAM.
+    static func lazyTensorBytes(forShards paths: [String]) -> Int64 {
+        var total: Int64 = 0
+        for path in paths {
+            guard let gguf = gguf_init_from_file(path, gguf_init_params(no_alloc: true, ctx: nil)) else {
+                continue
+            }
+            defer { gguf_free(gguf) }
+            let tid = gguf_find_tensor(gguf, "per_layer_token_embd.weight")
+            if tid >= 0 {
+                total += Int64(gguf_get_tensor_size(gguf, tid))
+            }
+        }
+        return total
     }
 
     /// KV bytes per context token from the GGUF's own header; 0 if a key is
@@ -218,6 +276,21 @@ final class LlamaCppVLM: @unchecked Sendable {
         var kvHeads = numbers("attention.head_count_kv")
         if kvHeads.isEmpty { kvHeads = [heads] }
         if kvHeads.count == 1 { kvHeads = Array(repeating: kvHeads[0], count: layers) }
+        // Hybrid recurrent architectures (such as qwen4exp with 30 Gated
+        // DeltaNet + 10 Qwen Sparse Attention layers) declare a scalar
+        // `attention.head_count_kv` alongside a boolean `attention.recurrent_layers`
+        // array. Recurrent layers do not allocate attention KV cache.
+        let recurrentID = gguf_find_key(gguf, "\(arch).attention.recurrent_layers")
+        if recurrentID >= 0,
+           gguf_get_kv_type(gguf, recurrentID) == GGUF_TYPE_ARRAY,
+           gguf_get_arr_type(gguf, recurrentID) == GGUF_TYPE_BOOL,
+           let raw = gguf_get_arr_data(gguf, recurrentID) {
+            let count = min(kvHeads.count, Int(gguf_get_arr_n(gguf, recurrentID)))
+            let flags = UnsafeBufferPointer(start: raw.assumingMemoryBound(to: Bool.self), count: count)
+            for i in 0..<count where flags[i] {
+                kvHeads[i] = 0
+            }
+        }
         let headLength = embedding / heads
         return GGUFGenerationProfile.kvBytesPerToken(
             kvHeadsPerLayer: kvHeads,
@@ -227,27 +300,79 @@ final class LlamaCppVLM: @unchecked Sendable {
 
     private static func loadModelAndContext(
         llmPath: String, nThreads: Int32, contextSize: UInt32, gpuLayers: Int32,
+        moeExpertsOnCPU: Bool = false,
         growth: ContextGrowth? = nil
     ) throws -> (OpaquePointer, OpaquePointer, UInt32) {
         var modelParams = llama_model_default_params()
         modelParams.load_mode = LLAMA_LOAD_MODE_MMAP
+        // Keep CPU tensors zero-copy mmap-backed on iOS: extra CPU repack
+        // buffer types otherwise heap-allocate and repack Q4_K/Q4_0/IQ4_XS
+        // tensors into dirty RAM (critical for hybrid MoE models like Qwen4).
+        modelParams.use_extra_bufts = false
+        modelParams.no_host = moeExpertsOnCPU || gpuLayers == 0
+        #if QWEN4_RUNTIME
+        // Stream architecture-marked lazy tensors (Qwen4's per-layer n-gram
+        // embedding table) directly from SSD via mmap instead of pinning them.
+        modelParams.lazy_mode = LLAMA_LAZY_MODE_ON
+        #endif
         modelParams.n_gpu_layers = gpuLayers
-        let cpuOnlyLFM3 = gpuLayers == 0 && LFM3Catalog.isFamily(llmPath)
+        let cpuOnly = gpuLayers == 0
+        beginLoadErrorCapture()
         let loaded: OpaquePointer?
-        if cpuOnlyLFM3 {
-            // b11938 otherwise still initializes every available GPU even
-            // with zero offloaded layers. An empty device list makes the
-            // existing storage-backed and Metal-fallback paths truly CPU-only.
+        if cpuOnly {
+            // Newer llama.cpp still initializes available GPUs even with zero
+            // offloaded layers unless an empty device list is passed.
             var devices: [ggml_backend_dev_t?] = [nil]
             loaded = devices.withUnsafeMutableBufferPointer { list in
                 modelParams.devices = list.baseAddress
                 return llama_model_load_from_file(llmPath, modelParams)
             }
+        } else if gpuLayers > 0 && moeExpertsOnCPU {
+            // Keep routed MoE experts file-backed on CPU while attention,
+            // Gated DeltaNet, shared experts, and embeddings run on Metal.
+            // b13032 maps each context's mmap ranges separately so CPU-bound
+            // experts stay out of Metal's working-set budget.
+            let expertPattern = #"\.ffn_.*_exps\."#
+            let cpuBuft = ggml_backend_cpu_buffer_type()
+            loaded = expertPattern.withCString { cPattern in
+                let overrides: [llama_model_tensor_buft_override] = [
+                    llama_model_tensor_buft_override(pattern: cPattern, buft: cpuBuft),
+                    llama_model_tensor_buft_override(pattern: nil, buft: nil),
+                ]
+                return overrides.withUnsafeBufferPointer { buf in
+                    modelParams.tensor_buft_overrides = buf.baseAddress
+                    return llama_model_load_from_file(llmPath, modelParams)
+                }
+            }
         } else {
             loaded = llama_model_load_from_file(llmPath, modelParams)
         }
+        let nativeLoadError = endLoadErrorCapture()
         guard let m = loaded else {
+            if let nativeLoadError {
+                Diagnostics.shared.error(
+                    "llama_model_load_from_file failed · gpuLayers=\(gpuLayers) · hybridMoE=\(moeExpertsOnCPU) · \(nativeLoadError)",
+                    category: "assistant"
+                )
+                throw LlamaCppError.modelLoadFailed("\(llmPath) (\(nativeLoadError))")
+            }
             throw LlamaCppError.modelLoadFailed(llmPath)
+        }
+        if let arch = metaString(m, "general.architecture"),
+           GGUFFileClassifier.isNonStandaloneArchitecture(arch) {
+            llama_model_free(m)
+            let name = URL(fileURLWithPath: llmPath).lastPathComponent
+            throw LlamaCppError.unsupportedModel(
+                "\(name) (\(arch) companion draft or projector, not a standalone LLM)"
+            )
+        }
+        if let type = metaString(m, "general.type"),
+           GGUFFileClassifier.isNonStandaloneType(type) {
+            llama_model_free(m)
+            let name = URL(fileURLWithPath: llmPath).lastPathComponent
+            throw LlamaCppError.unsupportedModel(
+                "\(name) (\(type) companion file, not a standalone LLM)"
+            )
         }
         let contextSize = growth.map {
             UInt32(GGUFGenerationProfile.adaptiveContextTokens(
@@ -266,15 +391,40 @@ final class LlamaCppVLM: @unchecked Sendable {
         ctxParams.n_ubatch = 512
         ctxParams.n_threads = nThreads
         ctxParams.n_threads_batch = nThreads
-        if cpuOnlyLFM3 {
+        if cpuOnly {
             ctxParams.offload_kqv = false
             ctxParams.op_offload = false
         }
-        guard let c = llama_init_from_model(m, ctxParams) else {
+        beginLoadErrorCapture()
+        let maybeContext = llama_init_from_model(m, ctxParams)
+        let nativeContextError = endLoadErrorCapture()
+        guard let c = maybeContext else {
+            if let nativeContextError {
+                Diagnostics.shared.error(
+                    "llama_init_from_model failed · ctx=\(contextSize) · gpuLayers=\(gpuLayers) · \(nativeContextError)",
+                    category: "assistant"
+                )
+            }
             llama_model_free(m)
             throw LlamaCppError.contextInitFailed
         }
         return (m, c, contextSize)
+    }
+
+    private static func metaString(_ model: OpaquePointer, _ key: String) -> String? {
+        var buffer = [CChar](repeating: 0, count: 256)
+        let written = buffer.withUnsafeMutableBufferPointer { buf in
+            llama_model_meta_val_str(model, key, buf.baseAddress, buf.count)
+        }
+        guard written > 0 else { return nil }
+        if Int(written) >= buffer.count {
+            buffer = [CChar](repeating: 0, count: Int(written) + 1)
+            let retry = buffer.withUnsafeMutableBufferPointer { buf in
+                llama_model_meta_val_str(model, key, buf.baseAddress, buf.count)
+            }
+            guard retry > 0 else { return nil }
+        }
+        return String(cString: buffer)
     }
 
     /// Runs one token through every weight, KV, and compute buffer, which is
@@ -304,6 +454,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         contextSize: UInt32 = 4096,
         contextGrowth: ContextGrowth? = nil,
         gpuLayers: Int32 = 999,
+        moeExpertsOnCPU: Bool = false,
         allowMiniCPMStreamingText: Bool = false,
         miniCPMTextCacheSlots: UInt32 = 16
     ) throws {
@@ -311,6 +462,13 @@ final class LlamaCppVLM: @unchecked Sendable {
         self.usesMiniCPMInstructTemplate = MiniCPMV47Catalog.usesInstructVisionPrompt(for: llmPath)
         self.usesLFM3VisionTemplate = LFM3Catalog.isVision(llmPath)
         self.isOmni = LFM3Catalog.isOmni(llmPath)
+        let primaryArch = GGUFFileClassifier.headerMetadata(at: URL(fileURLWithPath: llmPath))?.architecture
+        let isQwen4Model = Qwen4Catalog.isFamily(llmPath)
+            || (primaryArch.map(Qwen4Catalog.isFamily) ?? false)
+        let isMiniCPM5Model = MiniCPM5Catalog.isFamily(llmPath)
+            || (primaryArch.map(MiniCPM5Catalog.isFamily) ?? false)
+        let supportsHybridMoE = isQwen4Model || isMiniCPM5Model
+        self.usesQwen4VisionTemplate = isQwen4Model
         if MiniCPMV47Catalog.is35B(llmPath)
             || MiniCPMV47Catalog.embeddedRuntimeIdentity(modelPath: llmPath) == MiniCPMV47Catalog.thirtyFiveBRepoID {
             guard allowMiniCPMStreamingText else {
@@ -332,6 +490,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                 }
             }
             usesGPU = true
+            usesHybridMoEOffload = false
             configuredContextSize = contextSize
             return
         }
@@ -344,16 +503,19 @@ final class LlamaCppVLM: @unchecked Sendable {
         // below `recommendedMaxWorkingSetSize`), enforced at context init or
         // when a command buffer runs. Prove the placement with one decode; if
         // Metal refuses (either during init or decode), give up a grown window
-        // first, then reload on CPU, which is slower but keeps the same small
+        // first, step down to hybrid Metal + CPU MoE for Qwen4 when possible,
+        // then reload on CPU, which is slower but keeps the same small
         // footprint.
         var growth = contextGrowth
         var layers = gpuLayers
+        var hybridMoE = moeExpertsOnCPU && layers > 0
         var loaded: (OpaquePointer, OpaquePointer, UInt32)?
         while true {
             do {
                 let candidate = try Self.loadModelAndContext(
                     llmPath: llmPath, nThreads: nThreads,
-                    contextSize: contextSize, gpuLayers: layers, growth: growth
+                    contextSize: contextSize, gpuLayers: layers,
+                    moeExpertsOnCPU: hybridMoE, growth: growth
                 )
                 if layers == 0 || Self.decodesOneToken(ctx: candidate.1, model: candidate.0) {
                     loaded = candidate
@@ -363,16 +525,31 @@ final class LlamaCppVLM: @unchecked Sendable {
                 llama_model_free(candidate.0)
                 if candidate.2 > contextSize {
                     growth = nil
+                } else if supportsHybridMoE && !hybridMoE {
+                    hybridMoE = true
                 } else {
                     layers = 0
+                    hybridMoE = false
                 }
             } catch LlamaCppError.contextInitFailed {
                 if growth != nil {
                     growth = nil
+                } else if layers > 0 && supportsHybridMoE && !hybridMoE {
+                    hybridMoE = true
                 } else if layers > 0 {
                     layers = 0
+                    hybridMoE = false
                 } else {
                     throw LlamaCppError.contextInitFailed
+                }
+            } catch LlamaCppError.modelLoadFailed(let reason) {
+                if layers > 0 && supportsHybridMoE && !hybridMoE {
+                    hybridMoE = true
+                } else if layers > 0 {
+                    layers = 0
+                    hybridMoE = false
+                } else {
+                    throw LlamaCppError.modelLoadFailed(reason)
                 }
             }
         }
@@ -380,6 +557,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             throw LlamaCppError.contextInitFailed
         }
         self.usesGPU = layers > 0
+        self.usesHybridMoEOffload = layers > 0 && hybridMoE
         self.configuredContextSize = context
         self.model = m
         self.ctx = c
@@ -408,7 +586,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         //    binds it to the LLM and returns a context that
         //    handles tokenization + image-to-embedding as one unit.
         var mtmdParams = mtmd_context_params_default()
-        mtmdParams.use_gpu = usesLFM3VisionTemplate ? usesGPU : true
+        mtmdParams.use_gpu = usesGPU
         mtmdParams.print_timings = false
         mtmdParams.n_threads = nThreads
         mtmdParams.image_marker = nil           // deprecated; use media_marker
@@ -960,6 +1138,8 @@ final class LlamaCppVLM: @unchecked Sendable {
         let fullPrompt: String
         if usesLFM3VisionTemplate {
             fullPrompt = LFM3Catalog.visionPrompt(prompt, marker: marker)
+        } else if usesQwen4VisionTemplate {
+            fullPrompt = Qwen4Catalog.visionPrompt(prompt, marker: marker)
         } else if usesMiniCPMInstructTemplate {
             fullPrompt = MiniCPMV47Catalog.instructVisionPrompt(prompt, marker: marker)
         } else {

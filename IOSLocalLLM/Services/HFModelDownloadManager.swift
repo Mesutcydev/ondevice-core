@@ -276,6 +276,13 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
             if FileManager.default.fileExists(atPath: pending.path) { try FileManager.default.removeItem(at: pending) }
         } else if fileAllowlist != nil {
             try removeTrackedFiles()
+            try? HFDownloadScope(destination: destination, fileAllowlist: fileAllowlist).discardReceipt(repoID: repoID)
+            let hasOtherVariant = ModelDownloadCenter.shared.models.compactMap(\.downloader).contains {
+                $0 !== self && $0.destination.standardizedFileURL == destination.standardizedFileURL
+            }
+            if !hasOtherVariant, FileManager.default.fileExists(atPath: destination.path) {
+                try? FileManager.default.removeItem(at: destination)
+            }
         } else if FileManager.default.fileExists(atPath: destination.path) {
             try FileManager.default.removeItem(at: destination)
         }
@@ -497,6 +504,12 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
     /// partially-downloaded repo from flipping to a false "ready".
     static func looksReady(in dir: URL) -> Bool {
         let fm = FileManager.default
+        // Check standalone GGUF readiness BEFORE `model.safetensors.index.json`
+        // shard checks so hybrid repos that downloaded a standalone GGUF
+        // (dropping unused safetensors weights) are recognized as ready.
+        if hasGGUFPair(in: dir) || LocalModelFileValidator.hasValidGGUFTextModel(in: dir) {
+            return true
+        }
         // Sharded safetensors: when the index file is present, require EVERY
         // shard it references. config.json lands long before the multi-GB
         // shards finish, so the bare config.json check below marked partial
@@ -511,21 +524,15 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
                 isNonEmptyFile(dir.appendingPathComponent(shard))
             }
         }
-        // Text GGUF files embed their tokenizer and metadata, so a single
-        // valid non-mmproj file is a complete model. The old pair-only check
-        // incorrectly rejected every normal chat GGUF imported from Files.
-        if hasGGUFPair(in: dir) || LocalModelFileValidator.hasValidGGUFTextModel(in: dir) {
-            return true
-        }
         guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return false }
         let hasWeights = names.contains { name in
+            guard !name.hasPrefix(".") else { return false }
             let lower = name.lowercased()
-            guard lower.hasSuffix(".safetensors") || lower.hasSuffix(".gguf")
+            // Standalone GGUFs were already checked above; do not accept
+            // arbitrary companion/drafter/projector `.gguf` files as generic weights.
+            guard lower.hasSuffix(".safetensors")
                     || lower.hasSuffix(".bin") || lower.hasSuffix(".npz")
             else { return false }
-            if lower.hasSuffix(".gguf") {
-                return LocalModelFileValidator.isValidGGUFFile(dir.appendingPathComponent(name))
-            }
             return isNonEmptyFile(dir.appendingPathComponent(name))
         }
         let hasCompanion = names.contains { n in
@@ -632,16 +639,16 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
             let allFiles = try await withRetries { try await self.fetchFileList() }
             let files: [HFFileMeta]
             if let allowlist = fileAllowlist {
-                files = allFiles.filter { f in
-                    allowlist.contains { rule in
-                        // Prefix match for directory rules ending in '/'
-                        if rule.hasSuffix("/") { return f.path.hasPrefix(rule) }
-                        // Equality match for plain file names
-                        return f.path == rule || f.name == rule
-                    }
-                }
+                files = allFiles.filter { Self.matchesAllowlist($0.path, rules: allowlist) }
             } else {
-                files = allFiles
+                files = Self.selectingOneGGUFVariant(from: allFiles)
+                if Self.containsOnlyCompanionGGUFs(allFiles: allFiles, selectedFiles: files) {
+                    let message = "Repo \(repoID) contains only companion GGUF files (drafter, projector, or adapter) and no standalone LLM."
+                    lastFailureKind = .generic
+                    state = .failed(message)
+                    DownloadLiveActivityManager.shared.fail(repoID: backgroundDownloadID, reason: message)
+                    return
+                }
             }
 
             guard !files.isEmpty else {
@@ -952,7 +959,7 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
 
     // MARK: - HF file-tree API
 
-    private struct HFFileMeta {
+    struct HFFileMeta: Equatable, Sendable {
         let path: String    // e.g. "model.safetensors" or "subfolder/file.bin"
         let name: String    // last path component
         let size: Int64
@@ -967,6 +974,114 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
             self.size = size
             self.sha256 = sha256
         }
+    }
+
+    /// Matches a repo-relative `path` against `fileAllowlist` rules using the
+    /// same contract as `HFDownloadScope.contains`: trailing `/` is a directory
+    /// prefix; all other rules match exact repo-relative paths (never matching
+    /// a same-named file inside a subdirectory such as `engram/README.md`).
+    nonisolated static func matchesAllowlist(_ path: String, rules: [String]) -> Bool {
+        rules.contains { rule in
+            rule.hasSuffix("/") ? path.hasPrefix(rule) : path == rule
+        }
+    }
+
+    /// Selects a single standalone LLM GGUF variant (plus at most one matching
+    /// vision projector) from a Hugging Face file listing when no explicit
+    /// allowlist was provided.
+    ///
+    /// - Excludes companion/auxiliary GGUFs (projectors, speculative drafters
+    ///   such as DSpark/DFlash/EAGLE-3/LiliCorr, `imatrix.gguf`).
+    /// - Soft-deprioritizes `draft`/`drafter`/`lora`/`adapter` names unless no
+    ///   primary standalone GGUF exists.
+    /// - Prefers mobile-friendly quantizations (`Q4_K_M` → `Q4_0` → … → `Q8_0`),
+    ///   breaking ties by smallest byte total then path.
+    /// - In hybrid repos that ship both PyTorch/safetensors weights and GGUFs,
+    ///   drops duplicate non-GGUF weights once a standalone GGUF is selected.
+    nonisolated static func selectingOneGGUFVariant(from files: [HFFileMeta]) -> [HFFileMeta] {
+        let ggufFiles = files.filter { $0.name.lowercased().hasSuffix(".gguf") }
+        guard !ggufFiles.isEmpty else { return files }
+
+        let nonAuxiliary = ggufFiles.filter { !GGUFFileClassifier.isAuxiliaryName($0.name) }
+        let primary = nonAuxiliary.filter { !GGUFFileClassifier.isDeprioritizedName($0.name) }
+        let llmCandidates = primary.isEmpty ? nonAuxiliary : primary
+
+        // Group split/sharded GGUFs (`*-00001-of-00002.gguf`) so all shards of
+        // the chosen quantization are downloaded together and compared by total bytes.
+        var grouped: [String: [HFFileMeta]] = [:]
+        for file in llmCandidates {
+            let key = ggufVariantKey(for: file.path)
+            grouped[key, default: []].append(file)
+        }
+
+        let sortedVariants = grouped.values.map { group -> (files: [HFFileMeta], rank: Int, bytes: Int64, path: String) in
+            let ordered = group.sorted { $0.path.lowercased() < $1.path.lowercased() }
+            let rep = ordered[0]
+            let totalBytes = ordered.reduce(Int64(0)) { $0 + max(0, $1.size) }
+            return (
+                files: ordered,
+                rank: GGUFFileClassifier.quantRank(for: rep.name),
+                bytes: totalBytes > 0 ? totalBytes : Int64.max,
+                path: rep.path.lowercased()
+            )
+        }.sorted { lhs, rhs in
+            (lhs.rank, lhs.bytes, lhs.path) < (rhs.rank, rhs.bytes, rhs.path)
+        }
+
+        let selectedLLM = sortedVariants.first?.files
+
+        var keptPaths = Set<String>()
+        if let selectedLLM {
+            for file in selectedLLM {
+                keptPaths.insert(file.path)
+            }
+            // Only pair a vision projector when a standalone LLM was selected.
+            let projectors = ggufFiles
+                .filter { GGUFFileClassifier.isProjectorName($0.name) }
+                .sorted { lhs, rhs in
+                    let lBytes = lhs.size > 0 ? lhs.size : Int64.max
+                    let rBytes = rhs.size > 0 ? rhs.size : Int64.max
+                    let lKey = (GGUFFileClassifier.projectorRank(for: lhs.name), lBytes, lhs.path.lowercased())
+                    let rKey = (GGUFFileClassifier.projectorRank(for: rhs.name), rBytes, rhs.path.lowercased())
+                    return lKey < rKey
+                }
+            if let projector = projectors.first {
+                keptPaths.insert(projector.path)
+            }
+        }
+
+        return files.filter { file in
+            if file.name.lowercased().hasSuffix(".gguf") {
+                return keptPaths.contains(file.path)
+            }
+            if selectedLLM != nil && GGUFFileClassifier.isNonGGUFWeightFile(file.name) {
+                return false
+            }
+            return true
+        }
+    }
+
+    /// True when the repo shipped `.gguf` files, yet variant selection found
+    /// neither a standalone GGUF nor any non-GGUF model weights to download.
+    nonisolated static func containsOnlyCompanionGGUFs(
+        allFiles: [HFFileMeta],
+        selectedFiles: [HFFileMeta]
+    ) -> Bool {
+        let hadGGUF = allFiles.contains { $0.name.lowercased().hasSuffix(".gguf") }
+        guard hadGGUF else { return false }
+        let keptGGUF = selectedFiles.contains { $0.name.lowercased().hasSuffix(".gguf") }
+        let keptOtherWeights = selectedFiles.contains { GGUFFileClassifier.isNonGGUFWeightFile($0.name) }
+        return !keptGGUF && !keptOtherWeights
+    }
+
+    private nonisolated static func ggufVariantKey(for path: String) -> String {
+        let lower = path.lowercased()
+        guard lower.hasSuffix(".gguf") else { return lower }
+        let stem = String(lower.dropLast(5))
+        if let range = stem.range(of: #"-\d{4,6}-of-\d{4,6}$"#, options: .regularExpression) {
+            return String(stem[..<range.lowerBound])
+        }
+        return lower
     }
 
     private func fetchFileList() async throws -> [HFFileMeta] {
@@ -1336,6 +1451,9 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
                     }
                 }
                 guard attempt < maxAttempts, Self.isRetryable(error) else { throw error }
+                if Self.requiresFreshRestart(error) {
+                    BackgroundDownloadCoordinator.clearResumeData(for: url)
+                }
                 Diagnostics.shared.warning(
                     "\(meta.name): attempt \(attempt) failed (\(error.localizedDescription)) — retrying",
                     category: "hf-download"
@@ -1348,10 +1466,11 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
         }
     }
 
-    /// Whether a download error is worth retrying. Network-layer hiccups and
-    /// server-side throttling/5xx are transient; client errors (404/401/403)
-    /// are not.
-    private static func isRetryable(_ error: Error) -> Bool {
+    /// Whether a download error is worth retrying. Network-layer hiccups,
+    /// server-side throttling/5xx, and stale/corrupt URLSession resume/temp
+    /// format errors (`NSCocoaErrorDomain` 259 / 3840) are retryable; client
+    /// errors (404/401/403) are not.
+    static func isRetryable(_ error: Error) -> Bool {
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
@@ -1361,11 +1480,19 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
                  NSURLErrorCannotConnectToHost,
                  NSURLErrorDNSLookupFailed,
                  NSURLErrorResourceUnavailable,
-                 NSURLErrorCannotFindHost:
+                 NSURLErrorCannotFindHost,
+                 NSURLErrorCannotDecodeRawData,
+                 NSURLErrorCannotDecodeContentData,
+                 NSURLErrorDownloadDecodingFailedMidStream,
+                 NSURLErrorDownloadDecodingFailedToComplete:
                 return true
             default:
                 return false
             }
+        }
+        if ns.domain == NSCocoaErrorDomain {
+            return ns.code == NSFileReadCorruptFileError
+                || ns.code == NSPropertyListReadCorruptError
         }
         // BackgroundDownloadCoordinator surfaces HTTP failures as
         // domain "HFDownload" with the status code as `code`. A checksum
@@ -1375,6 +1502,21 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
                 || ns.code == checksumMismatchCode
         }
         return false
+    }
+
+    private static func requiresFreshRestart(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain {
+            return ns.code == NSFileReadCorruptFileError
+                || ns.code == NSPropertyListReadCorruptError
+        }
+        if ns.domain == NSURLErrorDomain {
+            return ns.code == NSURLErrorDownloadDecodingFailedMidStream
+                || ns.code == NSURLErrorDownloadDecodingFailedToComplete
+                || ns.code == NSURLErrorCannotDecodeRawData
+                || ns.code == NSURLErrorCannotDecodeContentData
+        }
+        return ns.domain == "HFDownload" && ns.code == checksumMismatchCode
     }
 
     /// Synthetic "HFDownload"-domain code for a post-download sha256
@@ -1484,7 +1626,7 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
     private var alreadyDownloadedBytesSnapshot: Int64 = 0
 
     /// Returns the device's free disk space in bytes, or nil on failure.
-    static func freeDiskBytes() -> Int64? {
+    nonisolated static func freeDiskBytes() -> Int64? {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         guard let values = try? docs.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
               let capacity = values.volumeAvailableCapacityForImportantUsage else { return nil }

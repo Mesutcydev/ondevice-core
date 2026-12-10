@@ -62,6 +62,8 @@ struct CodingAssistantView: View {
     @ObservedObject private var legal = LegalAcceptanceManager.shared
     @ObservedObject private var loc = LocalizationService.shared
     @ObservedObject private var imageGen = ImageGenerationService.shared
+    @ObservedObject private var appSettings = AppSettings.shared
+    @ObservedObject private var modelSettingsStore = AssistantModelSettingsStore.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.odSidebarPinned) private var sidebarPinned
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -295,7 +297,12 @@ struct CodingAssistantView: View {
                                         },
                                         onTryAnyway: hasPermanentModelCapacityFailure
                                             ? { showUnsafeModelLoadConfirmation = true }
-                                            : nil
+                                            : nil,
+                                        compact: inputFocused,
+                                        onSelectPrompt: { prompt in
+                                            inputText = prompt
+                                            inputFocused = true
+                                        }
                                     )
                                 }
                                 ForEach(AssistantActivity.transcriptRows(filteredMessages)) { row in
@@ -456,6 +463,19 @@ struct CodingAssistantView: View {
                             .padding(.horizontal, ODLayout.pageInset)
                             .frame(minHeight: ODLayout.minimumHit)
                         }
+                    }
+                    .background {
+                        LinearGradient(
+                            stops: [
+                                .init(color: T.studio.paper.opacity(0), location: 0.0),
+                                .init(color: T.studio.paper.opacity(0.92), location: 0.22),
+                                .init(color: T.studio.paper, location: 0.42),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .ignoresSafeArea(edges: .bottom)
+                        .allowsHitTesting(false)
                     }
                 }
             }
@@ -1995,13 +2015,24 @@ struct CodingAssistantView: View {
     /// moved to the Add sheet.
     private func transcriptRow(_ msg: ChatMessage) -> some View {
                                 VStack(spacing: 0) {
-                                    MessageBubble(message: msg, onAnalyzeImage: { imgData in
-                                        analyzeImageWithVLM(imageData: imgData)
-                                    }, onContinue: continueAction(for: msg))
+                                    MessageBubble(
+                                        message: msg,
+                                        onAnalyzeImage: { imgData in
+                                            analyzeImageWithVLM(imageData: imgData)
+                                        },
+                                        onContinue: continueAction(for: msg),
+                                        onSendFromUser: (assistant.canGenerateSelectedTarget && !isGenerating)
+                                            ? { sendCardResponse($0) }
+                                            : nil
+                                    )
                                         .equatable()
                                         .contextMenu {
                                             Button {
-                                                UIPasteboard.general.string = msg.content
+                                                // Cards copy as Markdown so the
+                                                // transcript stays lossless.
+                                                UIPasteboard.general.string = msg.role == .assistant
+                                                    ? AnswerComponents.markdown(msg.content)
+                                                    : msg.content
                                                 HapticManager.impact(.light)
                                                 ToastCenter.shared.info(loc.t("Copied"))
                                             } label: {
@@ -2036,16 +2067,16 @@ struct CodingAssistantView: View {
                                             footnote: answerFootnote(for: msg),
                                             canRegenerate: assistant.canGenerateSelectedTarget,
                                             onCopy: {
-                                                UIPasteboard.general.string = msg.content
+                                                UIPasteboard.general.string = AnswerComponents.markdown(msg.content)
                                                 ToastCenter.shared.info(loc.t("Copied"))
                                             },
                                             onRegenerate: { regenerateLastResponse() },
                                             onShare: {
-                                                sharePayload = AssistantSharePayload(text: msg.content)
+                                                sharePayload = AssistantSharePayload(text: AnswerComponents.markdown(msg.content))
                                             },
                                             onSpeak: {
                                                 ODBridge.shared.store.requestExclusiveOperation("Reading this reply aloud") {
-                                                    VoiceService.shared.speak(msg.content)
+                                                    VoiceService.shared.speak(AnswerComponents.markdown(msg.content))
                                                 }
                                             },
                                             onQuickAction: assistant.canGenerateSelectedTarget
@@ -2149,6 +2180,12 @@ struct CodingAssistantView: View {
                     Label(loc.t("Tools"), systemImage: "wrench.and.screwdriver")
                     Text(loc.t("Benchmark, compare, macros"))
                 }
+                Button(loc.t("Chat guide"), systemImage: "book.closed") {
+                    inputFocused = false
+                    ODBridge.shared.store.send(.openUserGuide(topic: "chat"))
+                    HapticManager.impact(.light)
+                }
+                .accessibilityIdentifier("guidance.help.chat")
                 Button(loc.t("Settings"), systemImage: "gearshape") {
                     showSettings = true
                     HapticManager.impact(.light)
@@ -2194,6 +2231,8 @@ struct CodingAssistantView: View {
                     ui.send(.beginVoiceSession)
                 }
             } : nil,
+            thinking: assistant.activeThinkingSwitch ? thinkingEnabledBinding.wrappedValue : nil,
+            onThinking: assistant.activeThinkingSwitch ? { thinkingEnabledBinding.wrappedValue = $0 } : nil,
             onAdd: { showAddSheet = true },
             onRemove: removeDraftAttachment,
             onSend: { text, ids in
@@ -2314,12 +2353,138 @@ struct CodingAssistantView: View {
         .accessibilityIdentifier("chat.modelPicker")
     }
 
+    // MARK: - Slash command popup
+
+    struct SlashAction: Identifiable {
+        let command: String
+        /// nil for commands that are not card triggers (/mac).
+        let kind: String?
+        let glyph: String
+        let detail: String
+        var id: String { command }
+    }
+
+    /// Mirrors `cardSlashCommand(in:)` — keep the two lists in sync. `/mac` is
+    /// included too so every slash command is discoverable from one place.
+    static let slashActionsCatalog: [SlashAction] = [
+        .init(command: "/diagram", kind: "diagram", glyph: "arrow.triangle.branch", detail: "Node-and-edge flow diagram"),
+        .init(command: "/flowchart", kind: "diagram", glyph: "arrow.triangle.branch", detail: "Flowchart of a process"),
+        .init(command: "/mindmap", kind: "diagram", glyph: "brain", detail: "Mindmap branching from a topic"),
+        .init(command: "/graph", kind: "chart", glyph: "chart.bar.fill", detail: "Bar or line chart of figures"),
+        .init(command: "/chart", kind: "chart", glyph: "chart.line.uptrend.xyaxis", detail: "Chart of figures over labels"),
+        .init(command: "/table", kind: "table", glyph: "tablecells", detail: "Table with columns and rows"),
+        .init(command: "/timeline", kind: "timeline", glyph: "clock", detail: "Events ordered in time"),
+        .init(command: "/checklist", kind: "checklist", glyph: "list.checkmark", detail: "Tickable checklist"),
+        .init(command: "/compare", kind: "compare", glyph: "square.split.1x2", detail: "Two-sided comparison"),
+        .init(command: "/steps", kind: "steps", glyph: "list.number", detail: "Numbered how-to steps"),
+        .init(command: "/mac", kind: nil, glyph: "desktopcomputer", detail: "Run on a paired Mac"),
+    ]
+
+    /// Suggested commands while the user is typing a slash prefix: shown from
+    /// "/" until the command word is finished (a space means the prompt is
+    /// being typed and the popup steps aside).
+    private var slashSuggestions: [SlashAction]? {
+        guard !isGenerating, inputText.hasPrefix("/"), !inputText.dropFirst().contains(" ") else { return nil }
+        let query = inputText.lowercased()
+        let actions = query == "/"
+            ? Self.slashActionsCatalog
+            : Self.slashActionsCatalog.filter { $0.command.hasPrefix(query) }
+        return actions.isEmpty ? nil : actions
+    }
+
+    private func slashCommandPopup(_ actions: [SlashAction]) -> some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+            Text("COMMANDS")
+                .font(T.sans(11, .semibold))
+                .tracking(0.6)
+                .foregroundColor(T.ink3)
+                .padding(.horizontal, ODLayout.labelGap)
+                .padding(.top, StudioSpacing.s)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
+                        Button {
+                            HapticManager.impact(.light)
+                            inputText = action.command + " "
+                            inputFocused = true
+                        } label: {
+                            HStack(spacing: StudioSpacing.s) {
+                                Image(systemName: action.glyph)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(T.accent)
+                                    .frame(width: 20, alignment: .center)
+                                Text(verbatim: action.command)
+                                    .font(T.mono(13, .medium))
+                                    .foregroundColor(T.ink)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                Text(action.detail)
+                                    .font(T.sans(12))
+                                    .foregroundColor(T.ink3)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, ODLayout.labelGap)
+                            .frame(minHeight: ODLayout.minimumHit)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(StudioPressStyle())
+                        .accessibilityLabel("\(action.command), \(action.detail)")
+                        if index < actions.count - 1 {
+                            Rectangle()
+                                .fill(T.rule.opacity(0.6))
+                                .frame(height: 0.5)
+                                .padding(.leading, ODLayout.labelGap + 28)
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 224)
+            .padding(.bottom, StudioSpacing.xs)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            reduceTransparency
+                ? AnyShapeStyle(T.studio.surfaceRaised)
+                : AnyShapeStyle(.regularMaterial),
+            in: RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous)
+                .stroke(T.rule, lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.slashPopup")
+    }
+
     private var composerNotice: AnyView? {
+        let slash = slashSuggestions
         let state = composerStateNotice
-        guard let memory = conversationContextMemory else { return state }
+        let memory = conversationContextMemory
+        guard slash != nil || state != nil || memory != nil else { return nil }
         return AnyView(VStack(alignment: .leading, spacing: ODLayout.elementGap) {
-            if let state { state }
-            ODContextCompactionBanner(message: memory.compactionNotice)
+            if let slash {
+                slashCommandPopup(slash)
+            }
+            if let state {
+                state
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, ODLayout.labelGap)
+                    .padding(.vertical, 4)
+                    .background(
+                        reduceTransparency
+                            ? AnyShapeStyle(T.studio.surfaceRaised)
+                            : AnyShapeStyle(.regularMaterial),
+                        in: RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous)
+                            .stroke(T.rule, lineWidth: 0.5)
+                    )
+            }
+            if let memory {
+                ODContextCompactionBanner(message: memory.compactionNotice)
+            }
         })
     }
 
@@ -2349,41 +2514,57 @@ struct CodingAssistantView: View {
             }.font(.footnote).buttonStyle(.glass).frame(minHeight: ODLayout.minimumHit))
         }
         if !assistant.canGenerateSelectedTarget && !isGenerating && !isModelPreparing {
-            return AnyView(HStack(spacing: ODLayout.elementGap) {
+            return AnyView(HStack(alignment: .center, spacing: ODLayout.labelGap) {
                 Text(isMissingModelFailure ? (modelLoadFailure ?? "")
                      : modelLoadFailure != nil ? "The model couldn’t load. Try again or choose another model."
                      : "Choose or load a model to send your message.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
+                    .font(.footnote)
+                    .foregroundStyle(ODPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button(canLoadSelectedModel && !cannotRetryModelLoad
                        ? (modelLoadFailure == nil ? "Load model" : "Retry loading") : "Choose model") {
                     if canLoadSelectedModel && !cannotRetryModelLoad { Task { await assistant.load() } }
                     else { showModelPicker = true }
                 }
-                .font(.footnote.weight(.medium)).frame(minHeight: ODLayout.minimumHit)
+                .font(.footnote.weight(.semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+                .frame(minHeight: ODLayout.minimumHit)
             })
         }
         return nil
     }
 
-    /// Reasoning toggle — honours a per-model profile when one exists, so the
-    /// readout and the model's saved settings never disagree.
+    /// Reasoning toggle — honours per-model overrides, publisher defaults
+    /// (such as Qwen4's default thinking mode), and the app-wide preference.
     private var thinkingEnabledBinding: Binding<Bool> {
         Binding(
             get: {
-                AssistantModelSettingsStore.shared
-                    .settings(for: assistant.activeModel.repoID)?.thinkingEnabled
-                    ?? AppSettings.shared.assistantThinking
+                _ = appSettings.assistantThinking
+                _ = modelSettingsStore.overrides
+                return assistant.effectiveGenerationSettings.thinkingEnabled
             },
             set: { newValue in
-                let model = assistant.activeModel
-                if var override = AssistantModelSettingsStore.shared.settings(for: model.repoID) {
+                let repoID = assistant.activeModel.repoID
+                let supportsThinking = assistant.activeThinkingSwitch
+                if var override = modelSettingsStore.settings(for: repoID) {
                     override.thinkingEnabled = newValue
-                    AssistantModelSettingsStore.shared.save(
-                        override, for: model.repoID, supportsThinking: model.supportsThinking
+                    modelSettingsStore.save(
+                        override, for: repoID, supportsThinking: supportsThinking
+                    )
+                } else if var publisher = AssistantModelGenerationSettings.publisherDefaults(
+                    for: repoID,
+                    from: appSettings,
+                    supportsThinking: supportsThinking
+                ) {
+                    publisher.thinkingEnabled = newValue
+                    modelSettingsStore.save(
+                        publisher, for: repoID, supportsThinking: supportsThinking
                     )
                 } else {
-                    AppSettings.shared.assistantThinking = newValue
+                    appSettings.assistantThinking = newValue
                 }
             }
         )
@@ -3285,6 +3466,29 @@ struct CodingAssistantView: View {
         }
     }
 
+    /// Card slash commands: `/diagram /flowchart /mindmap /graph /chart
+    /// /table /timeline /checklist /compare /steps` force a card reply for
+    /// the request that follows. A deterministic trigger beats keyword-level
+    /// instruction gating for small on-device models that still waver.
+    /// Deliberately excludes every other slash command (`/mac` …).
+    static func cardSlashCommand(in text: String) -> (command: String, kind: String)? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let token = trimmed.dropFirst().prefix(while: { !$0.isWhitespace && $0 != "/" }).lowercased()
+        let kind: String
+        switch token {
+        case "diagram", "flowchart", "mindmap": kind = "diagram"
+        case "graph", "chart", "bar", "line":   kind = "chart"
+        case "table":      kind = "table"
+        case "timeline":   kind = "timeline"
+        case "checklist":  kind = "checklist"
+        case "compare":    kind = "compare"
+        case "steps":      kind = "steps"
+        default: return nil
+        }
+        return (String(token), kind)
+    }
+
     private func sendMessage() {
         if ODBridge.shared.store.voiceSessionActive {
             ODBridge.shared.store.requestExclusiveOperation("Sending a chat message") { sendMessage() }
@@ -3357,7 +3561,7 @@ struct CodingAssistantView: View {
             break   // fall through to offline path
         }
 
-        sendOffline(text: text)
+        sendOffline(text: text, cardCommand: Self.cardSlashCommand(in: text))
     }
 
     private func cancelDocumentSearch() {
@@ -3371,20 +3575,29 @@ struct CodingAssistantView: View {
     }
 
     /// Resolve local document context without blocking typing or scrolling.
-    private func sendOffline(text: String, visualContext: String? = nil) {
+    /// `cardCommand` is set when the user invoked a card slash command — it
+    /// rides as a hard directive on the model-visible turn while the displayed
+    /// text stays untouched.
+    private func sendOffline(
+        text: String,
+        visualContext: String? = nil,
+        cardCommand: (command: String, kind: String)? = nil
+    ) {
         guard let submission = acceptedSubmission, accepts(submission) else { return }
         guard documentSearchID == nil else { return }
+        let resolvedCardCommand = cardCommand ?? Self.cardSlashCommand(in: text)
         if visualContext == nil,
+           resolvedCardCommand == nil,
            submission.draft.files.isEmpty,
            submission.draft.images.isEmpty,
            submission.draft.legacyImage == nil,
            LocalDateAnswer.isDateOnlyQuestion(text) {
-            sendOfflinePrepared(text: text, visualContext: nil, kb: nil)
+            sendOfflinePrepared(text: text, visualContext: nil, kb: nil, cardCommand: nil)
             return
         }
         let kb = KnowledgeBaseService.shared
         guard kb.isEnabled, kb.totalChunks > 0 else {
-            sendOfflinePrepared(text: text, visualContext: visualContext, kb: nil)
+            sendOfflinePrepared(text: text, visualContext: visualContext, kb: nil, cardCommand: resolvedCardCommand)
             return
         }
         let requestID = UUID()
@@ -3404,12 +3617,17 @@ struct CodingAssistantView: View {
             documentSearchID = nil
             documentSearchPrompt = nil
             documentSearchTask = nil
-            sendOfflinePrepared(text: text, visualContext: visualContext, kb: context)
+            sendOfflinePrepared(text: text, visualContext: visualContext, kb: context, cardCommand: resolvedCardCommand)
         }
     }
 
     /// Pure offline send (no web context).
-    private func sendOfflinePrepared(text: String, visualContext: String?, kb: (block: String, sources: [ChatMessage.DocumentSource])?) {
+    private func sendOfflinePrepared(
+        text: String,
+        visualContext: String?,
+        kb: (block: String, sources: [ChatMessage.DocumentSource])?,
+        cardCommand: (command: String, kind: String)? = nil
+    ) {
         guard let submission = acceptedSubmission, accepts(submission) else { return }
         userAbortedToolTurn = false
         let attachments = submission.draft.files
@@ -3493,6 +3711,38 @@ struct CodingAssistantView: View {
         // bubble text while `modelContent` survives follow-ups and persistence.
         if let lastUserIdx = messages.lastIndex(where: { $0.role == .user }) {
             var prefix = ""
+            if let cardCommand {
+                // A worked example rides ON the turn: small models copy a
+                // pattern placed next to their generation point far more
+                // reliably than they follow rules summarized in the system
+                // prompt.
+                let example: String
+                switch cardCommand.kind {
+                case "diagram":
+                    example = "{\"type\":\"diagram\",\"kind\":\"flow\",\"title\":\"…\",\"nodes\":[{\"id\":\"a\",\"label\":\"First step\"},{\"id\":\"b\",\"label\":\"Second step\"},{\"id\":\"c\",\"label\":\"Decision\",\"shape\":\"decision\"},{\"id\":\"d\",\"label\":\"Done\",\"shape\":\"terminal\"}],\"edges\":[[\"a\",\"b\"],[\"b\",\"c\"],[\"c\",\"d\",\"yes\"]]}"
+                case "chart":
+                    example = "{\"type\":\"chart\",\"kind\":\"bar\",\"title\":\"…\",\"unit\":\"units\",\"points\":[[\"Step 1\",4],[\"Step 2\",7],[\"Step 3\",5],[\"Step 4\",9]]}"
+                case "table":
+                    example = "{\"type\":\"table\",\"title\":\"…\",\"columns\":[\"Name\",\"Detail\"],\"rows\":[[\"First\",\"…\"],[\"Second\",\"…\"],[\"Third\",\"…\"]]}"
+                case "checklist":
+                    example = "{\"type\":\"checklist\",\"title\":\"…\",\"items\":[\"First\",\"Second\",\"Third\"]}"
+                case "compare":
+                    example = "{\"type\":\"compare\",\"title\":\"…\",\"left\":{\"label\":\"Option A\",\"points\":[\"…\",\"…\"]},\"right\":{\"label\":\"Option B\",\"points\":[\"…\",\"…\"]}}"
+                case "timeline":
+                    example = "{\"type\":\"timeline\",\"title\":\"…\",\"items\":[[\"When\",\"What\"],[\"When\",\"What\"]]}"
+                case "steps":
+                    example = "{\"type\":\"steps\",\"title\":\"…\",\"items\":[\"First\",\"Second\",\"Third\"]}"
+                default:
+                    example = ""
+                }
+                let exampleLine = example.isEmpty
+                    ? ""
+                    : " Fill it in for this exact request, with 4-5 items (a diagram: 4-5 nodes connected by edges). The shape, to copy:\n\n```cards\n\(example)\n```\n\n"
+                prefix += """
+                [CARDS DIRECTIVE] /\(cardCommand.command): the user explicitly requested a \(cardCommand.kind) card. Answer ONLY with a fenced code block tagged cards containing that component's JSON.\(exampleLine)At most one short sentence before the block. Never say you cannot draw and never describe the structure in words instead of writing the block.
+
+                """
+            }
             if let kb { prefix += kb.block + "\n\n" }
             if !attachmentBlock.isEmpty { prefix += attachmentBlock + "\n" }
             if let visualContext, !visualContext.isEmpty {
@@ -4185,6 +4435,30 @@ struct CodingAssistantView: View {
             draft: ConversationPresentation(text: prompt), attachmentIDs: [])
         submissionPreparing = true
         sendOffline(text: prompt)
+    }
+
+    /// Sends a user-chosen reply from an interactive answer card (choices,
+    /// option button, or submitted form) through the same request-scoping
+    /// contract as quick actions.
+    private func sendCardResponse(_ text: String) {
+        if ODBridge.shared.store.voiceSessionActive {
+            ODBridge.shared.store.requestExclusiveOperation("Sending a chat message") { sendCardResponse(text) }
+            return
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isGenerating, assistant.canGenerateSelectedTarget else { return }
+        operationID = UUID()
+        let scope = captureRequest()
+        acceptedSubmission = ChatPresentationRequest(
+            id: scope.id,
+            conversationID: scope.conversationID,
+            draftRevision: scope.draftRevision,
+            modelID: scope.modelID,
+            draft: ConversationPresentation(text: trimmed),
+            attachmentIDs: []
+        )
+        submissionPreparing = true
+        sendOffline(text: trimmed)
     }
 
     /// Resume the last truncated assistant turn in the same bubble.
@@ -5155,6 +5429,9 @@ struct MessageBubble: View, Equatable {
     var onAnalyzeImage: ((Data) -> Void)? = nil
     /// Set when this reply stopped at its token budget and can be resumed.
     var onContinue: (() -> Void)? = nil
+    /// A tapped card choice / option action / sent form arrives as the
+    /// user's next message — this is the send channel from interactive cards.
+    var onSendFromUser: ((String) -> Void)? = nil
     @Environment(\.displayScale) private var displayScale
     @Environment(\.koduTheme) private var T
 
@@ -5166,6 +5443,7 @@ struct MessageBubble: View, Equatable {
         lhs.message.content == rhs.message.content &&
         lhs.message.isStreaming == rhs.message.isStreaming &&
         lhs.message.wasInterrupted == rhs.message.wasInterrupted &&
+        lhs.message.isJSONMode == rhs.message.isJSONMode &&
         lhs.message.imageThumbnailData == rhs.message.imageThumbnailData &&
         lhs.message.imageThumbnails == rhs.message.imageThumbnails &&
         lhs.message.generationTokensPerSecond == rhs.message.generationTokensPerSecond &&
@@ -5177,7 +5455,8 @@ struct MessageBubble: View, Equatable {
         lhs.message.generationModelID == rhs.message.generationModelID &&
         lhs.message.generationExecutionLocation == rhs.message.generationExecutionLocation &&
         lhs.message.hitTokenLimit == rhs.message.hitTokenLimit &&
-        (lhs.onContinue == nil) == (rhs.onContinue == nil)
+        (lhs.onContinue == nil) == (rhs.onContinue == nil) &&
+        (lhs.onSendFromUser == nil) == (rhs.onSendFromUser == nil)
     }
 
     var body: some View {
@@ -5268,10 +5547,16 @@ struct MessageBubble: View, Equatable {
                 // .equatable() wires AssistantMarkdownView's `==` into
                 // SwiftUI diffing so parseBlocks only re-runs when this
                 // bubble's own content / streaming state changes.
-                AssistantMarkdownView(content: message.content, isStreaming: message.isStreaming,
+                AssistantMarkdownView(
+                    content: message.content,
+                    isStreaming: message.isStreaming,
                     reasoningStartedAt: message.reasoningStartedAt,
                     reasoningDuration: message.reasoningDuration,
-                    waitingStartedAt: message.timestamp)
+                    waitingStartedAt: message.timestamp,
+                    onSendFromUser: onSendFromUser,
+                    messageID: message.id.uuidString,
+                    isJSONMode: message.isJSONMode
+                )
                     .equatable()
             }
             // Stream updates and completion never animate transcript layout.
@@ -5402,6 +5687,17 @@ struct AssistantMarkdownView: View, Equatable {
     var reasoningStartedAt: Date? = nil
     var reasoningDuration: TimeInterval? = nil
     var waitingStartedAt: Date? = nil
+    /// Delivers a tapped choice, an option's action, or a sent form as the
+    /// user's next message, word for word. nil in surfaces without a send
+    /// channel — interactive cards then render read-only.
+    var onSendFromUser: ((String) -> Void)? = nil
+    /// Backing message id, for checklist tick persistence (nil = ephemeral).
+    var messageID: String? = nil
+    /// True when the reply was produced in JSON Mode — its ```json block is
+    /// the payload, not a card. Card-tagged fences render either way; a
+    /// ```json fence renders as a card only when this is false, because
+    /// small models habitually tag card JSON as json even outside JSON Mode.
+    var isJSONMode: Bool = false
     @Environment(\.koduTheme) private var T
 
     static func == (lhs: AssistantMarkdownView, rhs: AssistantMarkdownView) -> Bool {
@@ -5409,6 +5705,9 @@ struct AssistantMarkdownView: View, Equatable {
             && lhs.reasoningStartedAt == rhs.reasoningStartedAt
             && lhs.reasoningDuration == rhs.reasoningDuration
             && lhs.waitingStartedAt == rhs.waitingStartedAt
+            && lhs.messageID == rhs.messageID
+            && lhs.isJSONMode == rhs.isJSONMode
+            && (lhs.onSendFromUser == nil) == (rhs.onSendFromUser == nil)
     }
 
     var body: some View {
@@ -5421,7 +5720,14 @@ struct AssistantMarkdownView: View, Equatable {
             seconds: reasoningDuration.map { max(0, Int($0.rounded())) },
             startedAt: reasoningStartedAt ?? waitingStartedAt
         ) {
-            AssistantStructuredAnswer(content: presentation.answer, allowsHTMLPreview: !isStreaming)
+            AssistantStructuredAnswer(
+                content: presentation.answer,
+                allowsHTMLPreview: !isStreaming,
+                isStreaming: isStreaming,
+                onSendFromUser: onSendFromUser,
+                messageID: messageID,
+                isJSONMode: isJSONMode
+            )
             if isStreaming && (!presentation.answer.isEmpty || (!presentation.isReasoningOpen && !presentation.isWaiting)) {
                 StreamingCaret()
                     .accessibilityLabel("Generating response")

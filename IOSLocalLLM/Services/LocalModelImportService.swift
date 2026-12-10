@@ -74,10 +74,12 @@ final class LocalModelImportService: ObservableObject {
         }
         for root in roots {
             for entry in entries(of: root) where !managedDocumentsFolders.contains(entry.lastPathComponent)
-                && entry.lastPathComponent != "Inbox" {
+                && entry.lastPathComponent != "Inbox"
+                && !isIgnoredImportEntry(entry.lastPathComponent) {
                 if isDirectory(entry) {
                     consider(entry, depth: 1)
-                } else if entry.pathExtension.lowercased() == "gguf" {
+                } else if entry.pathExtension.lowercased() == "gguf",
+                          GGUFFileClassifier.isValidStandaloneLLM(entry) {
                     results.append(entry)
                 }
             }
@@ -111,126 +113,136 @@ final class LocalModelImportService: ObservableObject {
     /// MLX/Edge0 folders can be rebuilt without an open-in-place folder grant.
     /// Returns a local id, a curated Edge0 preset id, or a Core AI selection id.
     func importModel(from urls: [URL]) async throws -> String {
-        guard let first = urls.first else {
+        guard !urls.isEmpty else {
             throw Self.importError("Choose at least one model file.", code: -5)
         }
-        // The document picker hands us a security-scoped URL — must call
-        // startAccessingSecurityScopedResource before reading.
+        // The document picker hands us security-scoped URLs — must call
+        // startAccessingSecurityScopedResource before reading and keep the
+        // scope open until all background copies complete.
         let scoped = urls.map { $0.startAccessingSecurityScopedResource() }
         defer {
             for (url, didStart) in zip(urls, scoped) where didStart {
                 url.stopAccessingSecurityScopedResource()
             }
         }
-        let multipleFiles = urls.count > 1
-        let ownsSource = !multipleFiles && Self.ownsSource(first)
-        if multipleFiles {
+
+        // When a user taps "Select All" inside a folder on an external drive or
+        // iCloud Drive, macOS metadata files (.DS_Store, ._*, .gitattributes,
+        // __MACOSX) are often included alongside the model files. Strip those
+        // transfer artifacts instead of rejecting the import, and surface a
+        // clear error if any selected file is still an undownloaded iCloud stub.
+        let usableURLs: [URL]
+        if urls.count > 1 {
+            if urls.contains(where: { Self.isICloudPlaceholder($0.lastPathComponent) }) {
+                throw Self.importError(
+                    "Some selected files are still stored in iCloud. Open the folder in Files and tap the download icon before importing.",
+                    code: -10
+                )
+            }
+            let filtered = urls.filter { !Self.isIgnoredImportEntry($0.lastPathComponent) }
+            guard !filtered.isEmpty else {
+                throw Self.importError("Choose at least one model file.", code: -5)
+            }
             var names = Set<String>()
-            for url in urls {
+            for url in filtered {
                 var isDirectory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
                       !isDirectory.boolValue else {
                     throw Self.importError("Select files from inside one model folder, then tap Open.", code: -5)
                 }
                 let name = url.lastPathComponent
-                guard !name.hasPrefix("."), names.insert(name.lowercased()).inserted else {
-                    throw Self.importError("The selection contains duplicate or hidden file names. Select files from one model folder.", code: -5)
+                guard names.insert(name.lowercased()).inserted else {
+                    throw Self.importError("The selection contains duplicate file names. Select files from one model folder.", code: -5)
                 }
             }
+            usableURLs = filtered
+        } else {
+            if Self.isICloudPlaceholder(urls[0].lastPathComponent) {
+                throw Self.importError(
+                    "This file is still stored in iCloud. Open it in Files and tap the download icon before importing.",
+                    code: -10
+                )
+            }
+            usableURLs = urls
         }
 
-        // Destination under Documents/HFModels/local_<name>
-        var sourceIsDirectory: ObjCBool = false
-        FileManager.default.fileExists(atPath: first.path, isDirectory: &sourceIsDirectory)
+        let first = usableURLs[0]
+        let multipleFiles = usableURLs.count > 1
+        let ownsSource = !multipleFiles && Self.ownsSource(first)
+
+        // Destination under Documents/HFModels/local_<name>. Detect directories
+        // without truncating dotted folder names (e.g. "Qwen3.5-9B",
+        // "Bonsai-2.5") even before a File Provider materializes the folder.
+        let sourceIsDirectory = !multipleFiles && Self.isLikelyDirectory(first)
         let rawName = multipleFiles
-            ? (Self.metadataName(forFiles: urls) ?? "Imported-model")
-            : sourceIsDirectory.boolValue
+            ? (Self.metadataName(forFiles: usableURLs) ?? "Imported-model")
+            : sourceIsDirectory
             ? first.lastPathComponent
             : first.deletingPathExtension().lastPathComponent
         let cleaned = Self.sanitizeImportFolderName(rawName)
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+
+        // Fail before touching HFModels if someone passes a legacy .zip URL.
+        if !multipleFiles && !sourceIsDirectory && first.pathExtension.lowercased() == "zip" {
+            try await unzip(first, to: Self.documentsDirectory)
+        }
+
+        let docs = Self.documentsDirectory
         let hfModelsRoot = docs.appendingPathComponent("HFModels", isDirectory: true)
+        let (folderName, dest) = try Self.resolveUniqueDestination(
+            cleanedName: cleaned,
+            under: hfModelsRoot
+        )
 
-        // Don't silently clobber an existing import that happens to share
-        // the folder name — append a numeric suffix instead
-        // (local_foo, local_foo-2, local_foo-3, …).
-        var folderName = "local_\(cleaned)"
-        var dest = hfModelsRoot.appendingPathComponent(folderName)
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: dest.path) {
-            folderName = "local_\(cleaned)-\(suffix)"
-            dest = hfModelsRoot.appendingPathComponent(folderName)
-            suffix += 1
-        }
-        let canonicalRoot = hfModelsRoot.standardizedFileURL.resolvingSymlinksInPath().path
-        let canonicalDest = dest.standardizedFileURL.resolvingSymlinksInPath().path
-        guard canonicalDest.hasPrefix(canonicalRoot + "/") else {
-            throw Self.importError("The model name contains invalid path characters.", code: -4)
-        }
-
-        // Free-space gate before copying: importing a multi-GB folder with
-        // no room used to fail halfway with an opaque copy error. App-owned
-        // sources are cloned on the same volume and need no extra room.
-        let importBytes: Int64 = urls.reduce(0) { total, url in
-            var srcIsDir: ObjCBool = false
-            FileManager.default.fileExists(atPath: url.path, isDirectory: &srcIsDir)
-            let bytes = srcIsDir.boolValue
-                ? (try? FileManager.default.allocatedSizeOfDirectory(at: url)) ?? 0
-                : ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int64) ?? 0
-            return total + (Self.ownsSource(url) ? 0 : bytes)
-        }
-        if importBytes > 0, let free = HFModelDownloadManager.freeDiskBytes(),
-           free < importBytes + 200_000_000 {
-            throw Self.importError(
-                "Not enough disk space to import “\(cleaned)”. Need ~\((importBytes + 200_000_000).formattedBytes) free, only \(free.formattedBytes) available.",
-                code: -3
-            )
-        }
-
-        try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(),
-                                                 withIntermediateDirectories: true)
-
-        // Branch on input type
-        if !multipleFiles && first.pathExtension.lowercased() == "zip" {
-            // Unzip into dest
-            try await unzip(first, to: dest)
-        } else if multipleFiles {
-            try await copySelectedFiles(urls, to: dest)
+        // Branch on input type. Run size estimation, free-space checks, and
+        // multi-GB copies off @MainActor and inside NSFileCoordinator so
+        // external USB-C drives and File Providers materialize cleanly without
+        // blocking the UI.
+        if multipleFiles {
+            try await copySelectedFiles(usableURLs, cleanedName: cleaned, to: dest)
         } else {
-            // A multi-GB GGUF copy can take minutes. FileManager.copyItem is
-            // synchronous; running it on this @MainActor service froze the UI
-            // and made the app appear dead throughout the import.
             let source = first
             let destination = dest
-            do { try await Task.detached(priority: .userInitiated) {
-                let fm = FileManager.default
-                let coordinator = NSFileCoordinator()
-                var coordinationError: NSError?
-                var copyError: Error?
-                coordinator.coordinate(readingItemAt: source, options: [], error: &coordinationError) { readableURL in
-                    do {
-                        var isDirectory: ObjCBool = false
-                        guard fm.fileExists(atPath: readableURL.path, isDirectory: &isDirectory) else {
-                            throw CocoaError(.fileNoSuchFile)
+            let isAppOwned = ownsSource
+            let displayLabel = cleaned
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    let fm = FileManager.default
+                    let coordinator = NSFileCoordinator()
+                    var coordinationError: NSError?
+                    var copyError: Error?
+                    coordinator.coordinate(readingItemAt: source, options: [], error: &coordinationError) { readableURL in
+                        do {
+                            var isDirectory: ObjCBool = false
+                            guard fm.fileExists(atPath: readableURL.path, isDirectory: &isDirectory) else {
+                                throw CocoaError(.fileNoSuchFile)
+                            }
+                            if !isAppOwned {
+                                let importBytes = try Self.importByteSize(at: readableURL, isDirectory: isDirectory.boolValue)
+                                try Self.ensureFreeDiskSpace(requiredBytes: importBytes, displayName: displayLabel)
+                            }
+                            if isDirectory.boolValue {
+                                try Self.copyDirectoryFilteringJunk(
+                                    from: readableURL,
+                                    to: destination,
+                                    displayName: displayLabel
+                                )
+                            } else {
+                                try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+                                try fm.copyItem(
+                                    at: readableURL,
+                                    to: destination.appendingPathComponent(source.lastPathComponent)
+                                )
+                            }
+                        } catch {
+                            copyError = error
                         }
-                        if isDirectory.boolValue {
-                            try fm.copyItem(at: readableURL, to: destination)
-                        } else {
-                            try fm.createDirectory(at: destination, withIntermediateDirectories: true)
-                            try fm.copyItem(
-                                at: readableURL,
-                                to: destination.appendingPathComponent(source.lastPathComponent)
-                            )
-                        }
-                    } catch {
-                        copyError = error
                     }
-                }
-                if let error = copyError ?? coordinationError {
-                    try? fm.removeItem(at: destination)
-                    throw error
-                }
-            }.value } catch let error as CocoaError where error.code == .fileReadNoPermission {
+                    if let error = copyError ?? coordinationError {
+                        try? fm.removeItem(at: destination)
+                        throw error
+                    }
+                }.value
+            } catch let error as CocoaError where error.code == .fileReadNoPermission {
                 throw NSError(domain: "LocalImport", code: -4, userInfo: [
                     NSLocalizedDescriptionKey:
                         "Files didn't give Token AI access to “\(cleaned)”, which is common on sideloaded installs. Copy it to On My iPhone › Token AI in Files, then pick it from the Import model list."
@@ -254,15 +266,16 @@ final class LocalModelImportService: ObservableObject {
         // a wrapper may hold other models the user still wants.
         let consumesSource = ownsSource && Self.isModelRoot(dest)
 
-        // Imported weights are user-restorable from their original source —
-        // keep them out of iCloud backups like every downloaded model.
-        FileManager.excludeFromBackup(dest)
-
         // Users often share a model as a folder that contains the actual
         // model directory one level down (e.g. AirDrop / zip re-wrapping adds
         // an enclosing folder). Hoist the real model root up so config.json /
         // the GGUF pair sit where the loader and the readiness check expect.
         normalizeModelLayout(at: dest)
+
+        // Imported weights are user-restorable from their original source —
+        // keep them out of iCloud backups like every downloaded model. Apply
+        // AFTER `normalizeModelLayout` because hoisting replaces `dest`'s inode.
+        FileManager.excludeFromBackup(dest)
 
         do {
             try ModelCheckpointCompatibility.validateMLXDirectory(dest)
@@ -324,7 +337,16 @@ final class LocalModelImportService: ObservableObject {
         // `isReady`). Roll back the copied bytes so a half-recognized folder
         // doesn't linger as dead weight.
         guard downloader.state == .ready else {
+            let missingShards = LocalModelFileValidator.missingGGUFShards(in: dest)
             try? FileManager.default.removeItem(at: dest)
+            if !missingShards.isEmpty {
+                let list = missingShards.prefix(3).joined(separator: ", ")
+                    + (missingShards.count > 3 ? " and \(missingShards.count - 3) more" : "")
+                throw NSError(domain: "LocalImport", code: -2, userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "“\(cleaned)” is a split GGUF model missing \(list). Select all split .gguf files together or import the folder containing every shard."
+                ])
+            }
             throw NSError(domain: "LocalImport", code: -2, userInfo: [
                 NSLocalizedDescriptionKey:
                     "Couldn't find a usable model in “\(cleaned)”. Import an MLX folder containing config.json plus .safetensors weights, a Core AI pack with metadata.json and .aimodel, a standalone text .gguf, or a vision GGUF paired with its mmproj-*.gguf file."
@@ -350,6 +372,11 @@ final class LocalModelImportService: ObservableObject {
             downloader: downloader,
             runtime: runtime
         )
+        LocalModelRegistry.invalidateMemoryMetadataCache()
+        if let record = InstalledModelRegistry.validateDirectory(dest, repoID: repoID),
+           record.validationState.isActivatable {
+            InstalledModelRegistry.shared.register(record)
+        }
         if consumesSource { try? FileManager.default.removeItem(at: first) }
 
         ToastCenter.shared.success("Imported \(cleaned)",
@@ -359,22 +386,193 @@ final class LocalModelImportService: ObservableObject {
 
     // MARK: - Helpers
 
-    private static func importError(_ message: String, code: Int) -> NSError {
+    nonisolated static func importError(_ message: String, code: Int) -> NSError {
         NSError(domain: "LocalImport", code: code,
                 userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
+    /// True for undownloaded iCloud Drive placeholder stubs (`.name.icloud`).
+    nonisolated static func isICloudPlaceholder(_ name: String) -> Bool {
+        name.hasPrefix(".") && name.lowercased().hasSuffix(".icloud")
+    }
+
+    /// macOS / Windows / external-drive transfer artifacts that should never
+    /// be copied into `HFModels/` or block a "Select All" import.
+    nonisolated static func isIgnoredImportEntry(_ name: String) -> Bool {
+        if name.hasPrefix(".") { return true }
+        switch name {
+        case "__MACOSX", "Thumbs.db", "desktop.ini":
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Detects directories (and directory packages like `.aimodel` / `.mlpackage`)
+    /// without truncating dotted folder names such as `Qwen3.5-9B`.
+    nonisolated static func isLikelyDirectory(_ url: URL) -> Bool {
+        if url.hasDirectoryPath { return true }
+        if let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
+           values.isDirectory == true || values.isPackage == true {
+            return true
+        }
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    /// Creates `hfModelsRoot` if needed and resolves a unique, symlink-safe
+    /// destination inside it (`local_<cleaned>`, `local_<cleaned>-2`, …).
+    /// Creating `hfModelsRoot` first ensures `/var` → `/private/var` canonical
+    /// prefix checks succeed consistently on iOS.
+    nonisolated static func resolveUniqueDestination(
+        cleanedName: String,
+        under hfModelsRoot: URL
+    ) throws -> (folderName: String, url: URL) {
+        let fm = FileManager.default
+        try fm.createDirectory(at: hfModelsRoot, withIntermediateDirectories: true)
+
+        var folderName = "local_\(cleanedName)"
+        var dest = hfModelsRoot.appendingPathComponent(folderName)
+        var suffix = 2
+        while fm.fileExists(atPath: dest.path) {
+            folderName = "local_\(cleanedName)-\(suffix)"
+            dest = hfModelsRoot.appendingPathComponent(folderName)
+            suffix += 1
+        }
+
+        let canonicalRootURL = hfModelsRoot.resolvingSymlinksInPath().standardizedFileURL
+        let canonicalRoot = canonicalRootURL.path
+        let canonicalDest = canonicalRootURL
+            .appendingPathComponent(folderName)
+            .standardizedFileURL.path
+        guard !folderName.contains("/"),
+              !folderName.contains(".."),
+              canonicalDest.hasPrefix(canonicalRoot + "/") else {
+            throw Self.importError("The model name contains invalid path characters.", code: -4)
+        }
+        return (folderName, dest)
+    }
+
+    nonisolated private static func ensureFreeDiskSpace(
+        requiredBytes: Int64,
+        displayName: String
+    ) throws {
+        guard requiredBytes > 0, let free = HFModelDownloadManager.freeDiskBytes(),
+              free < requiredBytes + 200_000_000 else { return }
+        throw Self.importError(
+            "Not enough disk space to import “\(displayName)”. Need ~\((requiredBytes + 200_000_000).formattedBytes) free, only \(free.formattedBytes) available.",
+            code: -3
+        )
+    }
+
+    nonisolated private static func importByteSize(at url: URL, isDirectory: Bool) throws -> Int64 {
+        let fm = FileManager.default
+        guard isDirectory else {
+            return ((try? fm.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        }
+        var total: Int64 = 0
+        func walk(_ dir: URL) throws {
+            let children = try fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
+                options: []
+            )
+            for child in children {
+                let name = child.lastPathComponent
+                if isICloudPlaceholder(name) || isIgnoredImportEntry(name) { continue }
+                let vals = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
+                if vals?.isSymbolicLink == true {
+                    let target = child.resolvingSymlinksInPath()
+                    total += ((try? fm.attributesOfItem(atPath: target.path))?[.size] as? NSNumber)?.int64Value ?? 0
+                } else if vals?.isDirectory == true {
+                    try walk(child)
+                } else {
+                    total += Int64(vals?.fileSize ?? 0)
+                }
+            }
+        }
+        try walk(url)
+        return total
+    }
+
+    /// Recursively copies `sourceRoot` into `destinationRoot`, skipping macOS /
+    /// external-drive metadata (`.DS_Store`, `._*`, `__MACOSX`, `.Spotlight-V100`,
+    /// `.Trashes`, etc.), dereferencing internal file symlinks safely, skipping
+    /// escaping/dangling symlinks, and failing clearly on undownloaded `.icloud`
+    /// placeholder stubs.
+    nonisolated static func copyDirectoryFilteringJunk(
+        from sourceRoot: URL,
+        to destinationRoot: URL,
+        displayName: String = "model"
+    ) throws {
+        let fm = FileManager.default
+        let canonicalRoot = sourceRoot.resolvingSymlinksInPath().standardizedFileURL.path
+        try fm.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
+
+        func copyLevel(from srcDir: URL, to dstDir: URL) throws {
+            let children = try fm.contentsOfDirectory(
+                at: srcDir,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey],
+                options: []
+            )
+            for child in children {
+                let name = child.lastPathComponent
+                if isICloudPlaceholder(name) {
+                    throw Self.importError(
+                        "Some files in “\(displayName)” are still stored in iCloud. Open the folder in Files and tap the download icon before importing.",
+                        code: -10
+                    )
+                }
+                if isIgnoredImportEntry(name) { continue }
+
+                let target = dstDir.appendingPathComponent(name)
+                let vals = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey])
+                if vals?.isSymbolicLink == true {
+                    let resolved = child.resolvingSymlinksInPath().standardizedFileURL
+                    let resolvedPath = resolved.path
+                    guard resolvedPath.hasPrefix(canonicalRoot + "/") else {
+                        // Never follow or copy symlinks that escape the user-granted folder.
+                        continue
+                    }
+                    var targetIsDir: ObjCBool = false
+                    guard fm.fileExists(atPath: resolvedPath, isDirectory: &targetIsDir),
+                          !targetIsDir.boolValue else {
+                        continue
+                    }
+                    try fm.copyItem(at: resolved, to: target)
+                } else if vals?.isDirectory == true {
+                    try fm.createDirectory(at: target, withIntermediateDirectories: true)
+                    try copyLevel(from: child, to: target)
+                } else {
+                    try fm.copyItem(at: child, to: target)
+                }
+            }
+        }
+
+        try copyLevel(from: sourceRoot, to: destinationRoot)
     }
 
     /// The picker has already copied selected files into its temporary area.
     /// Move those copies into one model directory; coordinate only URLs that
     /// are still owned by an external provider.
-    private func copySelectedFiles(_ sources: [URL], to destination: URL) async throws {
+    private func copySelectedFiles(
+        _ sources: [URL],
+        cleanedName: String,
+        to destination: URL
+    ) async throws {
         let temporaryRoot = FileManager.default.temporaryDirectory
             .resolvingSymlinksInPath().standardizedFileURL.path
         let temporaryCopies = sources.map {
             $0.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(temporaryRoot + "/")
         }
+        let ownedFlags = sources.map { Self.ownsSource($0) }
         try await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
+            var requiredBytes: Int64 = 0
+            for (source, isOwned) in zip(sources, ownedFlags) where !isOwned {
+                requiredBytes += ((try? fm.attributesOfItem(atPath: source.path))?[.size] as? NSNumber)?.int64Value ?? 0
+            }
+            try Self.ensureFreeDiskSpace(requiredBytes: requiredBytes, displayName: cleanedName)
             do {
                 try fm.createDirectory(at: destination, withIntermediateDirectories: true)
                 for (source, temporaryCopy) in zip(sources, temporaryCopies) {
@@ -461,9 +659,13 @@ final class LocalModelImportService: ObservableObject {
                 }
             }
         }
-        if let gguf = files.first(where: {
-            $0.pathExtension.lowercased() == "gguf" && !$0.lastPathComponent.lowercased().hasPrefix("mmproj")
-        }) {
+        let ggufCandidates = files.filter {
+            $0.pathExtension.lowercased() == "gguf"
+                && !GGUFFileClassifier.isAuxiliaryName($0.lastPathComponent)
+        }
+        if let gguf = ggufCandidates.first(where: {
+            !GGUFFileClassifier.isDeprioritizedName($0.lastPathComponent)
+        }) ?? ggufCandidates.first {
             return gguf.deletingPathExtension().lastPathComponent
         }
         if let config = named("config.json"),
@@ -533,6 +735,7 @@ final class LocalModelImportService: ObservableObject {
                 settings.voiceConversationModelID = preset.id
             }
         }
+        LocalModelRegistry.invalidateMemoryMetadataCache()
         if let record = InstalledModelRegistry.validateDirectory(destination, repoID: family.repoID),
            record.validationState.isActivatable {
             InstalledModelRegistry.shared.register(record)
@@ -567,16 +770,19 @@ final class LocalModelImportService: ObservableObject {
     }
 
     /// A directory is a model root if it holds an MLX `config.json`, a
-    /// standalone text GGUF, or a complete GGUF VLM pair. Mirrors
-    /// HFModelDownloadManager's readiness check.
-    private static func isModelRoot(_ dir: URL) -> Bool {
+    /// Diffusers `model_index.json`, a standalone text GGUF, or a complete
+    /// GGUF VLM pair. Mirrors HFModelDownloadManager's readiness check.
+    static func isModelRoot(_ dir: URL) -> Bool {
         let fm = FileManager.default
-        if fm.fileExists(atPath: dir.appendingPathComponent("config.json").path) { return true }
+        if fm.fileExists(atPath: dir.appendingPathComponent("config.json").path)
+            || fm.fileExists(atPath: dir.appendingPathComponent("model_index.json").path) {
+            return true
+        }
         return Self.hasGGUFPair(in: dir)
             || LocalModelFileValidator.hasValidGGUFTextModel(in: dir)
     }
 
-    private static func findModelRoot(under root: URL, maxDepth: Int) -> URL? {
+    static func findModelRoot(under root: URL, maxDepth: Int) -> URL? {
         if isModelRoot(root) { return root }
         guard maxDepth > 0 else { return nil }
         let fm = FileManager.default
@@ -585,7 +791,10 @@ final class LocalModelImportService: ObservableObject {
             includingPropertiesForKeys: [.isDirectoryKey],
             options: .skipsHiddenFiles
         ) else { return nil }
-        for entry in entries {
+        let sorted = entries.sorted {
+            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        }
+        for entry in sorted where !isIgnoredImportEntry(entry.lastPathComponent) {
             var isDir: ObjCBool = false
             if fm.fileExists(atPath: entry.path, isDirectory: &isDir), isDir.boolValue {
                 if let found = findModelRoot(under: entry, maxDepth: maxDepth - 1) {

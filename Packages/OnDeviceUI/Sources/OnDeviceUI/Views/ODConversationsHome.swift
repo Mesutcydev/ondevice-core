@@ -11,9 +11,15 @@ struct ODConversationsHome: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                ODConversationListing(query: search, sidebar: false)
-                    .padding(.horizontal, ODLayout.pageInset)
-                    .padding(.bottom, ODLayout.groupGap)
+                VStack(alignment: .leading, spacing: ODLayout.groupGap) {
+                    if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        ODGettingStartedCard()
+                            .padding(.top, ODLayout.elementGap)
+                    }
+                    ODConversationListing(query: search, sidebar: false)
+                }
+                .padding(.horizontal, ODLayout.pageInset)
+                .padding(.bottom, ODLayout.groupGap)
             }
             .swipeActionsContainer()
             .scrollDismissesKeyboard(.interactively)
@@ -43,6 +49,12 @@ struct ODConversationsHome: View {
                             .disabled(!store.capabilities.canShowHistory)
                         }
                         Section {
+                            if store.capabilities.canOpenUserGuide {
+                                Button(ODLocalizedString("User guide"), systemImage: "book.closed") {
+                                    store.send(.openUserGuide(topic: "navigation"))
+                                }
+                                .accessibilityIdentifier("home.userGuide")
+                            }
                             Button(ODLocalizedString("Settings"), systemImage: "gearshape") { store.secondaryRoute = .settings }
                         }
                     } label: { Image(systemName: "ellipsis") }

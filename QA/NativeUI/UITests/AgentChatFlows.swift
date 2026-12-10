@@ -47,7 +47,8 @@ final class AgentChatFlows: XCTestCase {
         app.buttons["chat.fixture.advance"].tap()
         XCTAssertTrue(reasoning.label.contains("Reasoning"))
         let liveFrame = reasoning.frame
-        XCTAssertEqual(reasoning.value as? String, "Collapsed")
+        XCTAssertEqual(reasoning.value as? String, "Expanded")
+        XCTAssertTrue(streaming.label.contains("Checking the project structure"))
         capture("agent-chat-reasoning")
         app.buttons["chat.fixture.advance"].tap()
         XCTAssertTrue(streaming.label.contains("The answer is streaming"))
@@ -89,6 +90,11 @@ final class AgentChatFlows: XCTestCase {
     @MainActor func testLiveDisclosureStaysExpandedAcrossAnswerAndCompletion() {
         let app = launch(["-dark"])
         let reasoning = app.buttons["chat.reasoning"]
+        // Live reasoning starts expanded; tapping collapses then explicitly re-expanding pins it open.
+        if (reasoning.value as? String) == "Expanded" {
+            reasoning.tap()
+            XCTAssertEqual(reasoning.value as? String, "Collapsed")
+        }
         reasoning.tap()
         XCTAssertEqual(reasoning.value as? String, "Expanded")
         app.buttons["chat.fixture.advance"].tap()

@@ -14,7 +14,7 @@ struct AttributionsView: View {
     private var grouped: [(category: String, items: [Attribution])] {
         let dict = Dictionary(grouping: LegalDocuments.attributions, by: { $0.category })
         let order = ["Language Model", "Vision–Language", "Object Detection", "Image Generation",
-                     "Text-to-Speech", "Framework", "Service"]
+                     "Text-to-Speech", "Framework", "Typeface", "Service"]
         return order.compactMap { cat in
             guard let items = dict[cat] else { return nil }
             return (cat, items)

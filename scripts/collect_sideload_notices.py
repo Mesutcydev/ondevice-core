@@ -14,7 +14,7 @@ root = Path(__file__).resolve().parent.parent
 app = args.app
 paths = [root / 'LICENSE', root / 'THIRD_PARTY_NOTICES.md']
 paths.extend(sorted((root / 'LICENSES').glob('*')))
-for pattern in ['LICENSE*', 'NOTICE*', 'COPYING*']:
+for pattern in ['*LICENSE*', '*NOTICE*', '*COPYING*']:
     paths.extend(sorted((root / 'LICENSES' / 'Models').rglob(pattern)))
 paths.append(root / 'Docs/audits/appstore-model-license-inventory-2026-10-01.json')
 for folder in ['LICENSES', 'Packages/VoiceAgentOrb', 'Packages/coreai-models',

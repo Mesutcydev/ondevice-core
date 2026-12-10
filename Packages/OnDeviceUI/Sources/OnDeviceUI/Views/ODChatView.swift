@@ -7,6 +7,7 @@ struct ODChatView: View {
     @EnvironmentObject private var store: ODStore
     @Environment(\.odSidebarPinned) private var sidebarPinned
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var composerFocused: Bool
     @State private var followsLatestMessage = true
     @State private var detailModel: ODModel?
@@ -193,12 +194,7 @@ struct ODChatView: View {
             canAdd: store.canPerformActions && store.capabilities.canAddAttachments && !store.isResponding,
             canRemove: store.canPerformActions && store.capabilities.canRemoveAttachments && !store.isResponding,
             microphone: nil,
-            notice: AnyView(VStack(alignment: .leading, spacing: ODLayout.elementGap) {
-                stateNotice
-                if let reason = draftAvailabilityReason {
-                    Text(odKey: reason).font(.caption).foregroundStyle(.secondary)
-                }
-            }),
+            notice: composerNotice,
             onVoice: {
                 composerFocused = false
                 if store.voiceSessionActive {
@@ -219,6 +215,41 @@ struct ODChatView: View {
             },
             onStop: { store.send(.stopGeneration) }
         )
+    }
+
+    private var hasStateNotice: Bool {
+        switch phase {
+        case .preparing, .failed: return true
+        case .unloaded, .ready: return false
+        }
+    }
+
+    private var composerNotice: AnyView? {
+        let reason = draftAvailabilityReason
+        guard hasStateNotice || reason != nil else { return nil }
+        return AnyView(VStack(alignment: .leading, spacing: ODLayout.elementGap) {
+            stateNotice
+            if let reason {
+                Text(odKey: reason).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, ODLayout.labelGap)
+        .padding(.vertical, 8)
+        .background {
+            if reduceTransparency {
+                RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
+            } else {
+                RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous)
+                    .fill(.regularMaterial)
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous)
+                .stroke(ODPalette.text.opacity(0.08), lineWidth: 0.5)
+        ))
     }
 
     /// Explain an unavailable Send only after the user has written a draft.

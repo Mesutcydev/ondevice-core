@@ -65,7 +65,12 @@ struct KoduTheme {
                   rule: ODPalette.line, rule2: ODPalette.line,
                   accent: ODPalette.text, accentSoft: ODPalette.selected,
                   accentSofter: ODPalette.input,
-                  good: ODPalette.text, warn: .orange, bad: ODPalette.red,
+                  // Burnt orange (#C2410C, 5.18:1 on white) in light mode and
+                  // system orange (8.28:1 on #1C1C1E) in dark mode so warnings
+                  // stay crisp orange with AA contrast and never read as brown.
+                  good: ODPalette.text,
+                  warn: isDark ? .orange : Color(red: 0.761, green: 0.255, blue: 0.047),
+                  bad: ODPalette.red,
                   pad: ODLayout.pageInset, gap: ODLayout.elementGap,
                   isDark: isDark, isOLED: isOLED, roseHi: ODPalette.text,
                   roseDeep: ODPalette.text, accentStrong: ODPalette.send)
@@ -314,8 +319,24 @@ struct KoduTheme {
     func serif(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
         .system(semantic(size)).weight(weight)
     }
+    /// Technical/mono text uses OpenMono (SIL OFL 1.1; see LICENSES/OpenMono-SIL-OFL-1.1.txt
+    /// and Settings → Legal → Open-source & Attributions). Maps explicit PostScript
+    /// face names so CoreText renders Medium/SemiBold/Bold weights cleanly, and
+    /// preserves the prior `.footnote` (13 pt) floor for small technical badges.
     func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .system(semantic(size)).weight(weight)
+        let name: String
+        switch weight {
+        case .bold, .heavy, .black:
+            name = "OpenMono-Bold"
+        case .semibold:
+            name = "OpenMono-SemiBold"
+        case .medium:
+            name = "OpenMono-Medium"
+        default:
+            name = "OpenMono-Regular"
+        }
+        let flooredSize = size < 14 ? max(size, 13) : size
+        return Font.custom(name, size: flooredSize, relativeTo: semantic(size))
     }
 
 }

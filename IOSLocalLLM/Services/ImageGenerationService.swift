@@ -590,7 +590,8 @@ final class ImageGenerationService: ObservableObject {
         //     "crash while downloading image models" report). The weights are
         //     on disk now; leave the model ready and let the user tap Generate
         //     again once the app is foreground.
-        guard UIApplication.shared.applicationState == .active else {
+        guard UIApplication.shared.applicationState == .active
+                || BackgroundContinuedProcessingCoordinator.shared.hasGrantedGPULease else {
             state = isInstalled(model) ? .ready : .idle
             statusMessage = isInstalled(model)
                 ? "Downloaded — tap Generate to create your image."
@@ -633,6 +634,24 @@ final class ImageGenerationService: ObservableObject {
         }
 
         // 4. Load + generate, serialized against all other MLX work.
+        // Request the continued-processing GPU lease only once validation and
+        // multi-GB weight downloads have completed and actual GPU work starts.
+        let continuedLeaseID = BackgroundContinuedProcessingCoordinator.shared.begin(
+            kind: .gpu,
+            title: String(localized: "Generating Image"),
+            subtitle: model.displayName,
+            totalUnitCount: Int64(max(1, steps)),
+            onExpire: { [weak self] in
+                self?.cancel()
+            }
+        )
+        var leaseSucceeded = false
+        defer {
+            BackgroundContinuedProcessingCoordinator.shared.finish(
+                leaseID: continuedLeaseID,
+                success: leaseSucceeded
+            )
+        }
         state = .loading
         statusMessage = "Loading \(model.displayName)…"
         do {
@@ -736,10 +755,16 @@ final class ImageGenerationService: ObservableObject {
                             eval(xt)
                             lastXt = xt
                             i += 1
-                            let frac = Double(i) / Double(max(totalSteps, 1))
+                            let completedStep = i
+                            let frac = Double(completedStep) / Double(max(totalSteps, 1))
                             Task { @MainActor [weak self] in
                                 guard let self, self.generationLifetime.accepts(requestID) else { return }
                                 self.state = .generating(frac)
+                                BackgroundContinuedProcessingCoordinator.shared.updateProgress(
+                                    leaseID: continuedLeaseID,
+                                    completedUnitCount: Int64(completedStep),
+                                    totalUnitCount: Int64(max(totalSteps, 1))
+                                )
                             }
                         }
                         guard let lastXt else { throw MLXGenerationGate.Cancelled() }
@@ -781,6 +806,7 @@ final class ImageGenerationService: ObservableObject {
             image = artifact.image
             state = .ready
             statusMessage = ""
+            leaseSucceeded = true
             Diagnostics.shared.breadcrumb("imagegen done · \(model.id)", category: "imagegen")
             HapticManager.impact(.medium)
             ToastCenter.shared.success("Image generated")
@@ -817,7 +843,7 @@ final class ImageGenerationService: ObservableObject {
               ] as CFDictionary) else {
             throw NSError(domain: "ImageGen", code: -2, userInfo: [NSLocalizedDescriptionKey: "Could not decode the generated image."])
         }
-        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
         return (url, UIImage(cgImage: cgImage))
     }
 

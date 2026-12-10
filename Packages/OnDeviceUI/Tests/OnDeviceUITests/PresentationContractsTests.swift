@@ -203,4 +203,55 @@ struct PresentationContractsTests {
         #expect(transcript.recent.map(\.id) == ["c"])
     }
 
+    @Test func guidanceTipsPersistDismissalAndResetCleanly() throws {
+        let suite = "ondevice-ui-tips-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = ODStore(appearanceDefaults: nil, tipsDefaults: defaults)
+        for tip in ODTipID.allCases {
+            #expect(store.isTipVisible(tip))
+            #expect(!store.isTipDismissed(tip))
+        }
+
+        store.dismissTip(.models)
+        store.dismissTip(.gettingStarted)
+        #expect(store.isTipDismissed(.models))
+        #expect(store.isTipDismissed(.gettingStarted))
+        #expect(store.isTipVisible(.lens))
+
+        let reloaded = ODStore(appearanceDefaults: nil, tipsDefaults: defaults)
+        #expect(reloaded.isTipDismissed(.models))
+        #expect(reloaded.isTipDismissed(.gettingStarted))
+        #expect(reloaded.isTipVisible(.lens))
+
+        reloaded.resetAllTips()
+        for tip in ODTipID.allCases {
+            #expect(reloaded.isTipVisible(tip))
+        }
+        #expect(ODStore(appearanceDefaults: nil, tipsDefaults: defaults).isTipVisible(.models))
+    }
+
+    @Test func openingUserGuideNeverInterruptsLiveVoiceSession() {
+        var openedTopic: String?? = nil
+        let store = ODStore(appearanceDefaults: nil, tipsDefaults: nil) { action in
+            if case let .openUserGuide(topic) = action {
+                openedTopic = .some(topic)
+            }
+        }
+        store.voiceSessionActive = true
+        store.send(.openUserGuide(topic: "lens"))
+        #expect(!store.interruptionConfirmationPresented)
+        #expect(openedTopic == .some("lens"))
+    }
+
+    @Test func everyWorkspaceAndModelKindProvidesGuidanceCopy() {
+        for tab in ODTab.allCases {
+            #expect(!tab.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        for kind in ODModelKind.allCases {
+            #expect(!kind.usageHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
 }

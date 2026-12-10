@@ -170,6 +170,29 @@ struct AssistantModelGenerationSettings: Codable, Equatable, Sendable {
             defaults.maxTokens = Bonsai25Catalog.ptq1DefaultOutputTokens
             return defaults
         }
+        if Qwen4Catalog.isFamily(repositoryID) {
+            // Official Qwen/Qwen4-35B-A3B generation_config.json + chat_template.jinja defaults:
+            // temp=1.0, top_p=0.95, top_k=20, min_p=0.0, enable_thinking=True.
+            var defaults = appDefaults(from: settings, supportsThinking: supportsThinking)
+            defaults.temperature = 1.0
+            defaults.topP = 0.95
+            defaults.topK = 20
+            defaults.minP = 0.0
+            defaults.maxTokens = Qwen4Catalog.defaultOutputTokens
+            defaults.thinkingEnabled = supportsThinking
+            return defaults
+        }
+        if MiniCPM5Catalog.isFamily(repositoryID) {
+            // Official openbmb/MiniCPM5-15B-A2.5B generation_config.json + llama-server defaults:
+            // temp=1.0, top_p=0.95, min_p=0.0, enable_thinking=True.
+            var defaults = appDefaults(from: settings, supportsThinking: supportsThinking)
+            defaults.temperature = 1.0
+            defaults.topP = 0.95
+            defaults.minP = 0.0
+            defaults.maxTokens = MiniCPM5Catalog.defaultOutputTokens
+            defaults.thinkingEnabled = supportsThinking
+            return defaults
+        }
         // Liquid's LFM3 card: --temp 0.1 --top-k 50 --repeat-penalty 1.1.
         guard LFM3Catalog.isFamily(repositoryID) else { return nil }
         var defaults = appDefaults(from: settings, supportsThinking: supportsThinking)

@@ -1,0 +1,283 @@
+import XCTest
+@testable import IOSLocalLLM
+
+final class Qwen4SupportTests: XCTestCase {
+
+    // MARK: - Family identification & catalog
+
+    func test_qwen4FamilyDetectionAndFalsePositiveSafety() {
+        XCTAssertTrue(Qwen4Catalog.isFamily("unsloth/Qwen4-35B-A3B-GGUF"))
+        XCTAssertTrue(Qwen4Catalog.isFamily("ggml-org/Qwen4-35B-A3B-GGUF"))
+        XCTAssertTrue(Qwen4Catalog.isFamily("Qwen/Qwen4-35B-A3B"))
+        XCTAssertTrue(Qwen4Catalog.isFamily("qwen4exp"))
+        XCTAssertTrue(Qwen4Catalog.isFamily("local_Qwen-4-35B-A3B-UD-IQ1_S"))
+
+        // Must NOT false-positive on 4B models from earlier Qwen generations.
+        XCTAssertFalse(Qwen4Catalog.isFamily("mlx-community/Qwen3-4B-Instruct-2507-4bit"))
+        XCTAssertFalse(Qwen4Catalog.isFamily("mlx-community/Qwen3.5-4B-4bit"))
+        XCTAssertFalse(Qwen4Catalog.isFamily("Qwen2.5-4B-Instruct"))
+        XCTAssertFalse(Qwen4Catalog.isFamily("local_qwen-4b-q4_k_m"))
+    }
+
+    func test_qwen4CatalogPresetMetadata() {
+        XCTAssertEqual(Qwen4Catalog.udIQ1STotalBytes, Qwen4Catalog.udIQ1SDecoderBytes + Qwen4Catalog.udIQ1SPLEBytes)
+        XCTAssertEqual(Qwen4Catalog.udIQ1SFileAllowlist.count, 4)
+        XCTAssertTrue(Qwen4Catalog.udIQ1SFileAllowlist.contains(Qwen4Catalog.udIQ1SDecoderFilename))
+        XCTAssertTrue(Qwen4Catalog.udIQ1SFileAllowlist.contains(Qwen4Catalog.udIQ1SPLEFilename))
+        XCTAssertEqual(Qwen4Catalog.minimumPhysicalMemory, 11_000_000_000)
+
+        #if QWEN4_RUNTIME
+        XCTAssertTrue(Qwen4Catalog.isEnabled)
+        XCTAssertNil(Qwen4Catalog.unavailableReason(for: Qwen4Catalog.udIQ1SRepoID))
+        XCTAssertEqual(Qwen4Catalog.presets.count, 1)
+        XCTAssertEqual(Qwen4Catalog.presets.first?.runtime, .llamaCpp)
+        XCTAssertTrue(AssistantModelCatalog.presets.contains { $0.repoID == Qwen4Catalog.udIQ1SRepoID })
+        #endif
+    }
+
+    // MARK: - Chat template
+
+    func test_qwen4ChatTemplateDetectionAndFormatting() {
+        let template = ChatTemplate.detect(for: "unsloth/Qwen4-35B-A3B-GGUF")
+        XCTAssertEqual(template.format, "qwen4")
+        XCTAssertTrue(template.supportsThinking)
+        XCTAssertEqual(template.thinkTag, "<think>")
+        XCTAssertEqual(template.noThinkTag, "<think></think>")
+
+        let messages = [
+            ChatMessage(role: .system, content: "Be concise."),
+            ChatMessage(role: .user, content: "Hi"),
+            ChatMessage(role: .assistant, content: "<think>old thought</think>Hello!"),
+            ChatMessage(role: .user, content: "2+2?"),
+        ]
+
+        // Thinking OFF emits `<think></think>` and strips reasoning before the latest user turn.
+        let offPrompt = template.format(messages: messages, enableThinking: false)
+        XCTAssertTrue(offPrompt.hasSuffix("<|im_start|>assistant\n<think></think>"))
+        XCTAssertFalse(offPrompt.contains("old thought"))
+        XCTAssertTrue(offPrompt.contains("<|im_start|>assistant\n<think></think>Hello!<|im_end|>\n"))
+
+        // Thinking ON opens `<think>`.
+        let onPrompt = template.format(messages: messages, enableThinking: true)
+        XCTAssertTrue(onPrompt.hasSuffix("<|im_start|>assistant\n<think>"))
+
+        // Tool turns use ChatML tool role.
+        let toolMessages = [
+            ChatMessage(role: .user, content: "Check weather"),
+            ChatMessage(role: .tool, content: #"{"temp":21}"#),
+        ]
+        let toolPrompt = template.format(messages: toolMessages, enableThinking: false)
+        XCTAssertTrue(toolPrompt.contains("<|im_start|>tool\n{\"temp\":21}\n<|im_end|>\n"))
+    }
+
+    // MARK: - Auxiliary GGUF filtering & split shards
+
+    func test_qwen4SidecarFilesExcludedWithoutFalsePositives() {
+        // Sidecars must be excluded.
+        XCTAssertTrue(GGUFFileClassifier.isAuxiliaryName("mtp-Qwen4-35B-A3B-Q4_0.gguf"))
+        XCTAssertTrue(GGUFFileClassifier.isAuxiliaryName("mtp-Qwen4-35B-A3B-BF16.gguf"))
+        XCTAssertTrue(GGUFFileClassifier.isAuxiliaryName("ple-Qwen4-35B-A3B-IQ4_NL.gguf"))
+        XCTAssertTrue(GGUFFileClassifier.isAuxiliaryName("Qwen4-35B-A3B-PLE-Q1_0.gguf"))
+        XCTAssertTrue(GGUFFileClassifier.isAuxiliaryName("Qwen4-35B-A3B-PLE-Q4.gguf"))
+        XCTAssertTrue(GGUFFileClassifier.isAuxiliaryName("Qwen4-35B-A3B-engram-IQ4_NL.gguf"))
+        XCTAssertTrue(GGUFFileClassifier.isAuxiliaryName("imatrix-Qwen4-35B-A3B.gguf"))
+        XCTAssertTrue(GGUFFileClassifier.isAuxiliaryName("Qwen4-35B-A3B-imatrix.gguf"))
+
+        // Real standalone Qwen4 GGUFs (including ones with "PLE" after quant or "-mtp") must stay selectable.
+        XCTAssertFalse(GGUFFileClassifier.isAuxiliaryName("Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf"))
+        XCTAssertFalse(GGUFFileClassifier.isAuxiliaryName("Qwen4-35B-A3B-AD-IQ2_XS-PLE-00001-of-00002.gguf"))
+        XCTAssertFalse(GGUFFileClassifier.isAuxiliaryName("Qwen4-35B-A3B-Q4_K_M-mtp.gguf"))
+        XCTAssertFalse(GGUFFileClassifier.isAuxiliaryName("Model-imatrix-Q4_K_M.gguf"))
+    }
+
+    func test_splitGGUFSelectionRequiresCompleteShardSet() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qwen4-split-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let magic = Data([0x47, 0x47, 0x55, 0x46, 0x03, 0x00])
+        let mtp = dir.appendingPathComponent("mtp-Qwen4-35B-A3B-Q4_0.gguf")
+        let shard1 = dir.appendingPathComponent("Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf")
+        let shard2 = dir.appendingPathComponent("Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf")
+
+        // MTP sidecar + only shard 1 -> incomplete split, must NOT be treated as valid standalone LLM.
+        try magic.write(to: mtp)
+        try magic.write(to: shard1)
+        XCTAssertNil(LocalModelFileValidator.ggufLLM(in: dir))
+        XCTAssertEqual(
+            LocalModelFileValidator.missingGGUFShards(in: dir),
+            ["Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf"]
+        )
+
+        // Adding shard 2 completes the split and picks shard 1 (never shard 2 or MTP).
+        try magic.write(to: shard2)
+        XCTAssertEqual(LocalModelFileValidator.ggufLLM(in: dir)?.lastPathComponent, shard1.lastPathComponent)
+        XCTAssertEqual(LocalModelFileValidator.ggufShards(for: shard1).count, 2)
+        XCTAssertTrue(LocalModelFileValidator.missingGGUFShards(in: dir).isEmpty)
+    }
+
+    func test_remoteVariantSelectionDropsMTPAndKeepsAllShards() {
+        let files: [HFModelDownloadManager.HFFileMeta] = [
+            .init(path: "README.md", name: "README.md", size: 1_000),
+            .init(path: "mtp-Qwen4-35B-A3B-Q4_0.gguf", name: "mtp-Qwen4-35B-A3B-Q4_0.gguf", size: 1_090_000_000),
+            .init(path: "mmproj-Qwen4-35B-A3B-Q8_0.gguf", name: "mmproj-Qwen4-35B-A3B-Q8_0.gguf", size: 610_000_000),
+            .init(path: "Qwen4-35B-A3B-Q2_K-00001-of-00003.gguf", name: "Qwen4-35B-A3B-Q2_K-00001-of-00003.gguf", size: 10_000_000),
+            .init(path: "Qwen4-35B-A3B-Q2_K-00002-of-00003.gguf", name: "Qwen4-35B-A3B-Q2_K-00002-of-00003.gguf", size: 23_460_000_000),
+            .init(path: "Qwen4-35B-A3B-Q2_K-00003-of-00003.gguf", name: "Qwen4-35B-A3B-Q2_K-00003-of-00003.gguf", size: 4_390_000_000),
+        ]
+
+        let selected = HFModelDownloadManager.selectingOneGGUFVariant(from: files).map(\.name)
+        XCTAssertFalse(selected.contains("mtp-Qwen4-35B-A3B-Q4_0.gguf"))
+        XCTAssertTrue(selected.contains("mmproj-Qwen4-35B-A3B-Q8_0.gguf"))
+        XCTAssertTrue(selected.contains("Qwen4-35B-A3B-Q2_K-00001-of-00003.gguf"))
+        XCTAssertTrue(selected.contains("Qwen4-35B-A3B-Q2_K-00002-of-00003.gguf"))
+        XCTAssertTrue(selected.contains("Qwen4-35B-A3B-Q2_K-00003-of-00003.gguf"))
+    }
+
+    // MARK: - Hybrid Metal + SSD-streamed MoE policy & sampler defaults
+
+    func test_qwen4LoadPolicyUsesHybridMetalMoEOn12GBiPhoneAndFullMetalOnMac() {
+        let decoderBytes: Int64 = 9_752_076_384 // UD-IQ1_S decoder without 11.5 GB lazy PLE
+
+        // 12 GB iPhone (e.g. iPhone 18 Pro Max): ~6.8 GiB Metal budget -> hybrid Metal + CPU MoE.
+        let iphonePolicy = GGUFLoadPolicy.resolve(
+            fileBytes: decoderBytes,
+            pagingEnabled: false,
+            metalBudget: 7_300_000_000,
+            isQwen4MoE: true,
+            physicalRAM: 12_000_000_000
+        )
+        XCTAssertEqual(iphonePolicy.gpuLayers, 999)
+        XCTAssertTrue(iphonePolicy.moeExpertsOnCPU)
+        XCTAssertTrue(iphonePolicy.storageBacked)
+        XCTAssertEqual(iphonePolicy.minimumAvailableBytes, Qwen4Catalog.hybridLoadHeadroom)
+
+        // High-memory Mac (36 GB): ~24 GiB Metal budget -> full Metal, no CPU MoE override.
+        let macPolicy = GGUFLoadPolicy.resolve(
+            fileBytes: decoderBytes,
+            pagingEnabled: false,
+            metalBudget: 24_000_000_000,
+            isQwen4MoE: true,
+            physicalRAM: 36_000_000_000
+        )
+        XCTAssertEqual(macPolicy.gpuLayers, 999)
+        XCTAssertFalse(macPolicy.moeExpertsOnCPU)
+        XCTAssertTrue(macPolicy.storageBacked)
+
+        // 8 GB iPhone without paging opt-in -> refuses cleanly instead of thrashing.
+        let lowRAMPolicy = GGUFLoadPolicy.resolve(
+            fileBytes: decoderBytes,
+            pagingEnabled: false,
+            metalBudget: 4_500_000_000,
+            isQwen4MoE: true,
+            physicalRAM: 8_000_000_000
+        )
+        XCTAssertEqual(lowRAMPolicy.gpuLayers, 0)
+        XCTAssertFalse(lowRAMPolicy.moeExpertsOnCPU)
+        XCTAssertFalse(lowRAMPolicy.storageBacked)
+    }
+
+    func test_qwen4GenerationProfileAndSamplerDefaults() {
+        let profile = GGUFGenerationProfile.resolve(
+            repoID: Qwen4Catalog.udIQ1SRepoID,
+            displayName: "Qwen4 35B A3B (UD-IQ1_S)"
+        )
+        XCTAssertEqual(profile, .qwen4)
+        XCTAssertEqual(profile.contextTokens, 8_192)
+
+        // Qwen4 hybrid KV cost: 10 sparse attention layers of 2 KV heads, K=256, V=256 = 20,480 B/tok.
+        var kvHeads = Array(repeating: 0, count: 40)
+        for i in stride(from: 3, to: 40, by: 4) { kvHeads[i] = 2 }
+        XCTAssertEqual(
+            GGUFGenerationProfile.kvBytesPerToken(kvHeadsPerLayer: kvHeads, keyLength: 256, valueLength: 256),
+            20_480
+        )
+
+        let defaults = AssistantModelGenerationSettings.publisherDefaults(
+            for: Qwen4Catalog.udIQ1SRepoID,
+            from: .shared,
+            supportsThinking: true
+        )
+        XCTAssertEqual(defaults?.temperature, 1.0)
+        XCTAssertEqual(defaults?.topP, 0.95)
+        XCTAssertEqual(defaults?.topK, 20)
+        XCTAssertEqual(defaults?.minP, 0.0)
+        XCTAssertEqual(defaults?.maxTokens, 4_096)
+        XCTAssertEqual(defaults?.thinkingEnabled, true)
+
+        let nonThinking = AssistantModelGenerationSettings.publisherDefaults(
+            for: Qwen4Catalog.udIQ1SRepoID,
+            from: .shared,
+            supportsThinking: false
+        )
+        XCTAssertEqual(nonThinking?.thinkingEnabled, false)
+    }
+
+    func test_qwen4LiveImplicitReasoningStreamsOpenThenClosesOnAnswer() {
+        // Prompt opened `<think>`, so tokens arrive before any closing tag.
+        let streaming = AssistantReplyPresentation(
+            content: "Checking the two constraints carefully.",
+            isStreaming: true,
+            expectsImplicitThinking: true
+        )
+        XCTAssertTrue(streaming.hasReasoning)
+        XCTAssertTrue(streaming.isReasoningOpen)
+        XCTAssertEqual(streaming.liveReasoningTail, "Checking the two constraints carefully.")
+        XCTAssertTrue(streaming.answer.isEmpty)
+
+        // Once `</think>` arrives, reasoning closes and answer streams separately.
+        let answering = AssistantReplyPresentation(
+            content: "Checking the two constraints carefully.\n</think>\nThe answer is 42.",
+            isStreaming: true,
+            expectsImplicitThinking: true
+        )
+        XCTAssertTrue(answering.hasReasoning)
+        XCTAssertFalse(answering.isReasoningOpen)
+        XCTAssertEqual(answering.reasoning, "Checking the two constraints carefully.")
+        XCTAssertEqual(answering.answer, "The answer is 42.")
+    }
+
+    func test_qwen4AllowlistExcludesNestedEngramReadmeAndValidatesBackgroundJob() throws {
+        let rules = Qwen4Catalog.udIQ1SFileAllowlist
+        XCTAssertTrue(HFModelDownloadManager.matchesAllowlist("README.md", rules: rules))
+        XCTAssertTrue(HFModelDownloadManager.matchesAllowlist("LICENSE", rules: rules))
+        XCTAssertTrue(HFModelDownloadManager.matchesAllowlist(Qwen4Catalog.udIQ1SDecoderFilename, rules: rules))
+        XCTAssertTrue(HFModelDownloadManager.matchesAllowlist(Qwen4Catalog.udIQ1SPLEFilename, rules: rules))
+        // Regression: `engram/README.md` previously matched `f.name == "README.md"`
+        // and then failed `BackgroundDownloadJob.validate` with CocoaError(.fileReadCorruptFile).
+        XCTAssertFalse(HFModelDownloadManager.matchesAllowlist("engram/README.md", rules: rules))
+
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qwen4-bg-\(UUID().uuidString)", isDirectory: true)
+        let root = home.appendingPathComponent("Documents/HFModels/unsloth_Qwen4-35B-A3B-GGUF", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let owner = BackgroundDownloadOwner(
+            kind: .hub,
+            id: Qwen4Catalog.udIQ1SRepoID,
+            repoID: Qwen4Catalog.udIQ1SRepoID,
+            revision: Qwen4Catalog.udIQ1SRevision,
+            displayName: "Qwen4 35B A3B (UD-IQ1_S)",
+            fileAllowlist: rules
+        )
+        let transferFiles = try rules.map { path -> BackgroundDownloadFile in
+            let url = try XCTUnwrap(URL(string: "https://huggingface.co/\(Qwen4Catalog.udIQ1SRepoID)/resolve/\(Qwen4Catalog.udIQ1SRevision)/\(path)"))
+            return BackgroundDownloadFile(relativePath: path, source: url, expectedBytes: 1_024)
+        }
+        let job = try BackgroundDownloadJob(owner: owner, root: root, files: transferFiles, home: home)
+        XCTAssertEqual(job.files.count, 4)
+    }
+
+    func test_promptWindowTrimPreservesSystemTurnWhenBOSAliasesEOG() {
+        // Token 248044 is both BOS and EOG in Qwen4; trimming must skip index 0
+        // so the system turn [248044, 1, 2, 3, 248045] survives instead of being dropped.
+        let bos: Int32 = 248044
+        let eot: Int32 = 248045
+        let tokens: [Int32] = [bos, 1, 2, 3, eot, 10, 11, 12, eot, 20, 21, 22, eot, 30, 31]
+        let trimmed = PromptWindow.trim(tokens, limit: 10) { $0 == bos || $0 == eot }
+        XCTAssertEqual(Array(trimmed.prefix(5)), [bos, 1, 2, 3, eot])
+        XCTAssertLessThanOrEqual(trimmed.count, 10)
+    }
+}

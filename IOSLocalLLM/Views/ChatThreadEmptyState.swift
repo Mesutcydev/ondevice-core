@@ -14,6 +14,14 @@ struct ChatThreadEmptyState: View {
     let onRetry: () -> Void
     let onSwitchModel: () -> Void
     let onTryAnyway: (() -> Void)?
+    var compact: Bool = false
+    var onSelectPrompt: ((String) -> Void)? = nil
+
+    private static let starterPrompts: [(label: String, prompt: String, symbol: String)] = [
+        ("Summarize notes", "Summarize these notes into three clear priorities:\n\n", "list.bullet.rectangle"),
+        ("Review code", "Review this code for bugs, edge cases, and simpler ways to write it:\n\n", "chevron.left.forwardslash.chevron.right"),
+        ("Explain simply", "Explain this concept simply with a concrete example: ", "sparkles")
+    ]
 
     private var emptyHelper: String {
         if attachedFileCount > 1 { return "Ask about the attached files." }
@@ -22,11 +30,11 @@ struct ChatThreadEmptyState: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.l) {
+        VStack(alignment: .leading, spacing: compact ? StudioSpacing.m : StudioSpacing.l) {
             if isFiltering {
                 ContentUnavailableView.search
             } else {
-                ODBrandMark(height: 22, motion: .drawOn).foregroundStyle(ODPalette.text)
+                ODBrandMark(height: compact ? 18 : 22, motion: .drawOn).foregroundStyle(ODPalette.text)
                 Text("New chat").font(.title2.weight(.medium)).foregroundStyle(ODPalette.text)
                 Text(emptyHelper).font(.body).foregroundStyle(.secondary)
                 if let loadFailure {
@@ -36,6 +44,54 @@ struct ChatThreadEmptyState: View {
                         Button("Choose a model", action: onSwitchModel).buttonStyle(.glass)
                         if let onTryAnyway { Button("Review capacity override", action: onTryAnyway).buttonStyle(.glass) }
                     }
+                } else {
+                    ODGuidanceTipCard(
+                        tip: .chat,
+                        symbol: "bubble.left.and.bubble.right",
+                        title: "Quick tips for Chat",
+                        message: "Tap the model name at the top to switch models. Tap + in the message bar to attach photos or files, turn on Thinking, or allow web lookups.",
+                        guideTopic: "chat"
+                    )
+                    if let onSelectPrompt, attachedFileCount == 0 {
+                        VStack(alignment: .leading, spacing: ODLayout.elementGap) {
+                            Text("Try starting with")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ODPalette.secondary)
+                            ForEach(Self.starterPrompts, id: \.label) { item in
+                                Button {
+                                    onSelectPrompt(String(localized: String.LocalizationValue(item.prompt)))
+                                } label: {
+                                    HStack(spacing: ODLayout.elementGap) {
+                                        Image(systemName: item.symbol)
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(ODPalette.secondary)
+                                            .frame(width: 20)
+                                            .accessibilityHidden(true)
+                                        Text(odKey: item.label)
+                                            .font(.subheadline)
+                                            .foregroundStyle(ODPalette.text)
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "arrow.up.left")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(ODPalette.secondary)
+                                            .accessibilityHidden(true)
+                                    }
+                                    .padding(.horizontal, ODLayout.labelGap)
+                                    .frame(minHeight: ODLayout.minimumHit)
+                                    .background(
+                                        Color(uiColor: .secondarySystemGroupedBackground),
+                                        in: RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous)
+                                            .stroke(ODPalette.text.opacity(0.06), lineWidth: 0.5)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("chat.starter.\(item.label)")
+                            }
+                        }
+                    }
                 }
                 // No "not ready / choose a model" block here: model selection
                 // lives in the composer (status strip above + notice in the
@@ -44,7 +100,8 @@ struct ChatThreadEmptyState: View {
             }
         }
         .padding(.horizontal, ODLayout.pageInset)
-        .padding(.vertical, ODLayout.groupGap)
+        .padding(.top, compact ? ODLayout.elementGap : ODLayout.groupGap)
+        .padding(.bottom, ODLayout.groupGap)
         .frame(maxWidth: ODLayout.readableMaximumWidth, alignment: .leading)
         .frame(maxWidth: .infinity)
     }

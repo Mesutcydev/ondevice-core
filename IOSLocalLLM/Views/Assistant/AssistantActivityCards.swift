@@ -149,7 +149,7 @@ struct AssistantApprovalCard: View {
                     .foregroundStyle(T.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(detail)
-                    .font(.system(.footnote, design: .monospaced))
+                    .font(.custom("OpenMono-Regular", size: 13, relativeTo: .footnote))
                     .foregroundStyle(T.ink)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)

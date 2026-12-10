@@ -32,6 +32,21 @@ public enum ODTab: String, CaseIterable, Identifiable, Hashable {
         case .apiServer: return "network"
         }
     }
+    /// Short plain-language summary shown in the sidebar list view and accessibility hints.
+    public var summary: String {
+        switch self {
+        case .home: return "Browse and search conversations"
+        case .chat: return "Write, ask and work with files."
+        case .code: return "Edit and review GitHub repositories"
+        case .lens: return "Ask, translate, scan, or solve via camera"
+        case .voice: return "Talk hands-free with a local model"
+        case .models: return "Download, import, and load models"
+        case .classifiers: return "Structured Choice, Score, and Yes / No"
+        case .imageStudio: return "Create images locally on device"
+        case .device: return "Memory, heat, storage, and benchmarks"
+        case .apiServer: return "Serve local models to apps on Wi-Fi"
+        }
+    }
 }
 
 public enum ODModelKind: String, CaseIterable, Identifiable, Hashable {
@@ -55,6 +70,17 @@ public enum ODModelKind: String, CaseIterable, Identifiable, Hashable {
         case .voice: return "waveform"
         case .image: return "photo"
         case .utility: return "wrench.and.screwdriver"
+        }
+    }
+    /// Plain-language description of which workspaces use this model category.
+    public var usageHint: String {
+        switch self {
+        case .language: return "Used in Chat, Code, Voice, and API server."
+        case .classifier: return "Used in Classifiers for Choice, Score, and Yes / No decisions."
+        case .vision: return "Used in Lens to understand camera captures and photos."
+        case .voice: return "Speaks replies aloud in Voice and Lens."
+        case .image: return "Generates images locally in Image studio."
+        case .utility: return "Supporting on-device helper models."
         }
     }
 }
@@ -341,6 +367,7 @@ public struct ODCapabilities {
     public var canViewLensHistory = false
     public var canSelectLensModel = false
     public var canShowHistory = false
+    public var canOpenUserGuide = false
     public var modelCommands: [ODModelCommand] = [.details]
     public init() {}
 }
@@ -362,7 +389,7 @@ public struct ODPersona: Identifiable, Hashable {
 
 public enum ODAction {
     case setConversationPinned(String, Bool), openMacBridge
-    case openSettings, openModelPicker, openDiscovery, openCoreAIPacks, manageStorage
+    case openSettings, openUserGuide(topic: String?), openModelPicker, openDiscovery, openCoreAIPacks, manageStorage
     case importModel, showModelDownloads
     case loadModel(String)
     case loadModelInWorkspace(String, ODModelKind)

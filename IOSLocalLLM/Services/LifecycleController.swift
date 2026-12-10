@@ -42,6 +42,11 @@ final class LifecycleController: Sendable {
     /// True when the expiration handler fired — cleanup must bail immediately.
     private var bgTaskExpired = false
 
+    /// Tracks whether the scene is currently backgrounded and whether full
+    /// model teardown was deferred for an active `BGContinuedProcessingTask`.
+    private var isBackgrounded = false
+    private var deferredCleanupPending = false
+
     // MARK: - Lifecycle entry points
 
     /// Called from SwiftUI's `.onChange(of: scenePhase)`. Returns immediately;
@@ -96,6 +101,7 @@ final class LifecycleController: Sendable {
     /// cleanup takes too long.
     private func onBackground(epoch: UInt64) async {
         guard epoch == lifecycleEpoch else { return }
+        isBackgrounded = true
         Diagnostics.shared.breadcrumb("scene background · epoch=\(epoch)", category: "lifecycle")
 
         // Clear the crash marker before the first suspension point. iOS may
@@ -123,10 +129,40 @@ final class LifecycleController: Sendable {
             operation: "background_transition"
         )
 
-        // Block new inference IMMEDIATELY — must not start generation in background.
+        // Block new Lens requests IMMEDIATELY — camera stops in background.
         LensInferenceLoop.shared.suspendNewRequests()
-        // Camera handles its own lifecycle via didEnterBackground notification.
 
+        // If a user-initiated workload holds a granted BGContinuedProcessingTask
+        // lease (Background GPU or Neural Engine Inference), keep that in-flight
+        // workload alive and defer heavy runtime unload until it finishes or
+        // expires. Still persist conversations and recovery metadata now.
+        if BackgroundContinuedProcessingCoordinator.shared.hasGrantedLease {
+            deferredCleanupPending = true
+            RecoveryManager.shared.markCleanShutdown(phase: "background_continued")
+            RecoveryManager.shared.flush()
+            ConversationStore.shared.flush()
+            Diagnostics.shared.breadcrumb(
+                "background cleanup deferred for continued processing · epoch=\(epoch)",
+                category: "lifecycle"
+            )
+            return
+        }
+
+        deferredCleanupPending = false
+        beginImmediateBackgroundCleanup(epoch: epoch)
+    }
+
+    /// Invoked by `BackgroundContinuedProcessingCoordinator` once a continued
+    /// task finishes or expires. If the app is still backgrounded, executes the
+    /// normal bounded teardown and GPU cache reclamation.
+    func performDeferredBackgroundCleanupIfNeeded() {
+        guard isBackgrounded, deferredCleanupPending else { return }
+        guard !BackgroundContinuedProcessingCoordinator.shared.hasGrantedLease else { return }
+        deferredCleanupPending = false
+        beginImmediateBackgroundCleanup(epoch: lifecycleEpoch)
+    }
+
+    private func beginImmediateBackgroundCleanup(epoch: UInt64) {
         // Remember an explicitly-started cold model load before cancellation
         // changes its state, so returning to the foreground can resume it.
         CodingAssistantService.shared.noteLifecycleInterruption()
@@ -215,6 +251,8 @@ final class LifecycleController: Sendable {
 
     private func onActive(epoch: UInt64) async {
         guard epoch == lifecycleEpoch else { return }
+        isBackgrounded = false
+        deferredCleanupPending = false
         Diagnostics.shared.breadcrumb("scene active · epoch=\(epoch)", category: "lifecycle")
         if AppSettings.shared.localAPIEnabled {
             await LocalAPIManager.shared.start()

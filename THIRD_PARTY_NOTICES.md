@@ -13,6 +13,7 @@ does not replace the licenses of the components below.
 | thinking-orbs adaptations | `Packages/VoiceAgentOrb/` | [MIT](ThirdParty/thinking-orbs/LICENSE) |
 | Edge0 native foundation | `IOSLocalLLM/Services/Runtime/Edge0/` | MIT (original Swift implementation) |
 | Apple Core AI model runtime | `Packages/coreai-models/` | [BSD-3-Clause](LICENSES/CoreAI-Models-BSD-3-Clause.txt) |
+| OpenMono typeface (Regular/Medium/SemiBold/Bold) | `IOSLocalLLM/Fonts/` | [SIL OFL 1.1](LICENSES/OpenMono-SIL-OFL-1.1.txt) |
 
 The MIT license for iOS Local LLM applies only to the original changes and
 integration around these components.
@@ -337,4 +338,32 @@ use restrictions remain release checks described in the App Store audit.
   downloader fetches only `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf`; the PQ2_0, Q2_0,
   mmproj and publisher runtime files are not downloaded.
 - The runtime decodes the PTQ1_0 tensor type with the tracked
-  `Patches/llama.cpp-b11960-ptq1_0.patch`; no publisher source is shipped.
+  `Patches/llama.cpp-b13032-ptq1_0.patch` (and `Patches/llama.cpp-b11960-ptq1_0.patch`
+  on the legacy b11960 tree); no publisher source is shipped.
+
+### Qwen4-35B-A3B (optional download, GGUF)
+
+- Quantization publisher: Unsloth; https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF
+- Base model: Qwen/Qwen4-35B-A3B (Alibaba Qwen Team, Apache-2.0).
+- Audited revision: `85a51187d937d87d799be9a10fa30732ee31432c`.
+- License: [Apache-2.0](LICENSES/Models/Qwen4-35B-A3B-LICENSE.txt).
+- Optional downloaded weights are not included in this source distribution. The
+  downloader fetches only the two `UD-IQ1_S` split shards
+  (`UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf` and
+  `UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf`), `LICENSE`, and
+  `README.md`.
+- The runtime executes `qwen4exp` via upstream `llama.cpp` `b13032` with the
+  tracked `Patches/llama.cpp-b13032-ptq1_0.patch` (`scripts/build_qwen4_runtime.sh`);
+  no publisher Python code is shipped.
+
+### MiniCPM5-15B-A2.5B (optional download, GGUF)
+
+- Publisher: OpenBMB; https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B-GGUF
+- Base model: openbmb/MiniCPM5-15B-A2.5B (OpenBMB, Apache-2.0).
+- Audited revision: `9f0e57b2c67d789c4d746ea10090653fa37886c9`.
+- License: [Apache-2.0](LICENSES/Models/MiniCPM5-15B-A2.5B-LICENSE.txt).
+- Optional downloaded weights are not included in this source distribution. The
+  downloader fetches only `MiniCPM5-15B-A2.5B-Q4_K_M.gguf` and `README.md`; the
+  BF16 and Q8_0 files in the same repository are not downloaded.
+- The runtime executes `minicpm5_moe` via upstream `llama.cpp` `b13032`
+  (`scripts/build_qwen4_runtime.sh`); no publisher Python code is shipped.

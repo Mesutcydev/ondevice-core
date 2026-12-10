@@ -167,6 +167,19 @@ struct GGUFLoadPolicy: Equatable, Sendable {
     let minimumAvailableBytes: Int64
     let gpuLayers: Int32
     let storageBacked: Bool
+    let moeExpertsOnCPU: Bool
+
+    init(
+        minimumAvailableBytes: Int64,
+        gpuLayers: Int32,
+        storageBacked: Bool,
+        moeExpertsOnCPU: Bool = false
+    ) {
+        self.minimumAvailableBytes = minimumAvailableBytes
+        self.gpuLayers = gpuLayers
+        self.storageBacked = storageBacked
+        self.moeExpertsOnCPU = moeExpertsOnCPU
+    }
 
     /// Runtime, KV cache, sampler, and a bounded window of file-backed pages.
     /// The GGUF size is deliberately excluded: clean mmap pages are
@@ -185,18 +198,58 @@ struct GGUFLoadPolicy: Equatable, Sendable {
         Double(fileBytes) > Double(physicalRAM) * 0.65
     }
 
-    static func resolve(fileBytes: Int64, pagingEnabled: Bool, metalBudget: Int64 = metalBudget) -> Self {
-        if fileBytes <= metalBudget || pagingEnabled {
+    static func resolve(
+        fileBytes: Int64,
+        pagingEnabled: Bool,
+        metalBudget: Int64 = metalBudget,
+        isQwen4MoE: Bool = false,
+        isMiniCPM5MoE: Bool = false,
+        physicalRAM: Int64 = MemoryAdvisor.deviceTotalRAM
+    ) -> Self {
+        if fileBytes <= metalBudget {
             return .init(
                 minimumAvailableBytes: storageBackedHeadroom,
-                gpuLayers: fileBytes <= metalBudget ? 999 : 0,
-                storageBacked: true
+                gpuLayers: 999,
+                storageBacked: true,
+                moeExpertsOnCPU: false
+            )
+        }
+        // Qwen4 MoE on llama.cpp b13032+: attention, Gated DeltaNet, QSA, and
+        // shared experts fit comfortably on Metal (~2-3 GB) while routed
+        // experts stay file-backed on CPU (only 8/256 active per token) and
+        // the PLE table streams lazily from SSD.
+        if isQwen4MoE && physicalRAM >= Qwen4Catalog.minimumPhysicalMemory {
+            return .init(
+                minimumAvailableBytes: Qwen4Catalog.hybridLoadHeadroom,
+                gpuLayers: 999,
+                storageBacked: true,
+                moeExpertsOnCPU: true
+            )
+        }
+        // MiniCPM5-15B-A2.5B MoE on llama.cpp b13032+: embeddings, gated
+        // attention, dense layer 0, and shared experts fit in ~1.2 GB on Metal
+        // while routed experts stay file-backed on CPU (16/160 active per token).
+        if isMiniCPM5MoE && physicalRAM >= MiniCPM5Catalog.minimumPhysicalMemory {
+            return .init(
+                minimumAvailableBytes: MiniCPM5Catalog.hybridLoadHeadroom,
+                gpuLayers: 999,
+                storageBacked: true,
+                moeExpertsOnCPU: true
+            )
+        }
+        if pagingEnabled {
+            return .init(
+                minimumAvailableBytes: storageBackedHeadroom,
+                gpuLayers: 0,
+                storageBacked: true,
+                moeExpertsOnCPU: false
             )
         }
         return .init(
             minimumAvailableBytes: Int64(Double(fileBytes) * 1.15) + 500_000_000,
             gpuLayers: 0,
-            storageBacked: false
+            storageBacked: false,
+            moeExpertsOnCPU: false
         )
     }
 }
@@ -369,6 +422,8 @@ enum GGUFGenerationProfile: Equatable, Sendable {
     case compact   // recurrent Gemma 3n / Gemma 4 E-series
     case standard  // every other imported GGUF
     case bonsai25  // PTQ1 27B, with extra room for code generation
+    case qwen4     // Qwen4 hybrid DeltaNet + sparse attention MoE (compact KV)
+    case minicpm5  // MiniCPM5-15B-A2.5B sparse MoE (28 KB/token KV)
 
     static let compactContextTokens = 512
     /// Recurrent / sliding-window Gemma decodes with a fixed-size state, so
@@ -389,6 +444,8 @@ enum GGUFGenerationProfile: Equatable, Sendable {
     /// regardless of how the user named the folder.
     static func resolve(repoID: String, displayName: String) -> Self {
         if Bonsai25Catalog.isPTQ1(repoID) { return .bonsai25 }
+        if Qwen4Catalog.isFamily(repoID) || Qwen4Catalog.isFamily(displayName) { return .qwen4 }
+        if MiniCPM5Catalog.isFamily(repoID) || MiniCPM5Catalog.isFamily(displayName) { return .minicpm5 }
         return isRecurrentGemma("\(repoID) \(displayName)") ? .compact : .standard
     }
 
@@ -411,6 +468,8 @@ enum GGUFGenerationProfile: Equatable, Sendable {
         case .compact:  return Self.compactContextTokens
         case .standard: return Self.standardContextTokens
         case .bonsai25: return Bonsai25Catalog.ptq1ContextTokens
+        case .qwen4:    return Qwen4Catalog.defaultContextTokens
+        case .minicpm5: return MiniCPM5Catalog.defaultContextTokens
         }
     }
 
@@ -458,7 +517,7 @@ enum GGUFGenerationProfile: Equatable, Sendable {
         switch self {
         case .compact:
             return Self.compactInputBudget
-        case .standard, .bonsai25:
+        case .standard, .bonsai25, .qwen4, .minicpm5:
             // Reserve at most half the window for the reply, as the bridge
             // does (`LlamaCppBridge` trims prompts to context - min(maxTokens,
             // context / 2)). Reserving a 3072-token reply here left ~1000
@@ -474,7 +533,7 @@ enum GGUFGenerationProfile: Equatable, Sendable {
     func clampedOutputTokens(_ requested: Int, contextTokens: Int? = nil) -> Int {
         switch self {
         case .compact:  return min(requested, Self.compactMaxOutputTokens)
-        case .standard, .bonsai25:
+        case .standard, .bonsai25, .qwen4, .minicpm5:
             return min(
                 requested,
                 (contextTokens ?? self.contextTokens) - Self.standardReservedInputTokens - 16
@@ -503,7 +562,7 @@ enum GGUFGenerationProfile: Equatable, Sendable {
     /// turns and keep them via their chat template.
     func messagesForRuntime(_ messages: [ChatMessage]) -> [ChatMessage] {
         switch self {
-        case .standard, .bonsai25:
+        case .standard, .bonsai25, .qwen4, .minicpm5:
             return messages
         case .compact:
             return messages.compactMap { message in
@@ -534,7 +593,7 @@ enum GGUFGenerationProfile: Equatable, Sendable {
         leaveLastAssistantOpen: Bool = false
     ) -> String {
         switch self {
-        case .standard, .bonsai25:
+        case .standard, .bonsai25, .qwen4, .minicpm5:
             return messages.formattedWithTemplate(
                 template,
                 enableThinking: enableThinking,
@@ -1845,12 +1904,17 @@ final class CodingAssistantService: ObservableObject {
             state = .failed(restriction)
             return
         }
-        let requestedGGUF = !LFM3Catalog.isEnabled && requested.runtime == .llamaCpp
+        let needsRuntimeProbe = (!LFM3Catalog.isEnabled || !Qwen4Catalog.isEnabled || !MiniCPM5Catalog.isEnabled) && requested.runtime == .llamaCpp
+        let requestedGGUF = needsRuntimeProbe
             ? (Self.preStagedDirectory(for: requested)
                 .flatMap { LocalModelFileValidator.ggufLLM(in: $0)?.lastPathComponent } ?? "")
             : ""
         if let reason = LFM3Catalog.unavailableReason(for: requested.repoID)
-            ?? LFM3Catalog.unavailableReason(for: requestedGGUF) {
+            ?? LFM3Catalog.unavailableReason(for: requestedGGUF)
+            ?? Qwen4Catalog.unavailableReason(for: requested.repoID)
+            ?? Qwen4Catalog.unavailableReason(for: requestedGGUF)
+            ?? MiniCPM5Catalog.unavailableReason(for: requested.repoID)
+            ?? MiniCPM5Catalog.unavailableReason(for: requestedGGUF) {
             state = .failed(reason)
             return
         }
@@ -2071,11 +2135,30 @@ final class CodingAssistantService: ObservableObject {
                 // execution path). Other imports get a bounded window, with
                 // extra context reserved for the Bonsai 2.5 code model.
                 let context = UInt32(ggufProfile.contextTokens)
-                let fileBytes = ((try? FileManager.default.attributesOfItem(atPath: modelURL.path))?[.size] as? NSNumber)?.int64Value ?? 0
+                let weightSummary = LocalModelFileValidator.ggufWeightSummary(for: modelURL)
+                let isQwen4MoE = weightSummary.isQwen4 || Qwen4Catalog.isFamily(activeModel.repoID)
+                let isMiniCPM5MoE = weightSummary.isMiniCPM5 || MiniCPM5Catalog.isFamily(activeModel.repoID)
+                if let unavailable = Qwen4Catalog.unavailableReason(for: weightSummary.architecture ?? activeModel.repoID)
+                    ?? MiniCPM5Catalog.unavailableReason(for: weightSummary.architecture ?? activeModel.repoID) {
+                    throw RuntimeError.modelLoadBlocked(reason: unavailable)
+                }
+                // For single-file or 3-shard Qwen4 GGUFs, measure the exact
+                // lazy-streamed `per_layer_token_embd.weight` size from GGUF
+                // headers so Metal/admission sizing never charges SSD-lazy PLE.
+                let lazyBytes: Int64
+                if isQwen4MoE && weightSummary.lazyStreamedBytes == 0 {
+                    let shardPaths = LocalModelFileValidator.ggufShards(for: modelURL).map(\.path)
+                    lazyBytes = LlamaCppVLM.lazyTensorBytes(forShards: shardPaths)
+                } else {
+                    lazyBytes = weightSummary.lazyStreamedBytes
+                }
+                let fileBytes = max(0, weightSummary.totalBytes - lazyBytes)
                 let available = MemoryAdvisor.availableMemoryForModel
                 let loadPolicy = GGUFLoadPolicy.resolve(
                     fileBytes: fileBytes,
-                    pagingEnabled: AppSettings.shared.largeModelLowMemoryEnabled
+                    pagingEnabled: AppSettings.shared.largeModelLowMemoryEnabled,
+                    isQwen4MoE: isQwen4MoE,
+                    isMiniCPM5MoE: isMiniCPM5MoE
                 )
                 let runtimeIdentity = MiniCPMV47Catalog.runtimeIdentity(repoID: activeModel.repoID,
                     modelPath: modelURL.path, hasStreamingReceipt: MiniCPMV47Artifacts.isPrepared(in: directory))
@@ -2109,17 +2192,21 @@ final class CodingAssistantService: ObservableObject {
                     ))
                 }
                 let gpuLayers = loadPolicy.gpuLayers
-                // Only the standard profile grows: compact Gemma and Bonsai
-                // keep the windows they were validated with.
-                let contextGrowth: LlamaCppVLM.ContextGrowth? = ggufProfile == .standard
+                let moeExpertsOnCPU = loadPolicy.moeExpertsOnCPU
+                // Standard, Qwen4, and MiniCPM5 profiles grow adaptively;
+                // compact Gemma and Bonsai keep the windows they were validated with.
+                let estimatedMetalWeightBytes: Int64 = moeExpertsOnCPU
+                    ? (isMiniCPM5MoE ? Int64(1_500_000_000) : Int64(2_500_000_000))
+                    : fileBytes
+                let contextGrowth: LlamaCppVLM.ContextGrowth? = (ggufProfile == .standard || ggufProfile == .qwen4 || ggufProfile == .minicpm5)
                     ? .init(
                         ceiling: UInt32(DeviceTierAdvisor.contextCap),
                         kvBudgetBytes: GGUFGenerationProfile.kvGrowthBudget(
                             spareMemory: available - minimumNeeded,
-                            spareMetal: gpuLayers > 0 ? GGUFLoadPolicy.metalBudget - fileBytes : nil))
+                            spareMetal: gpuLayers > 0 ? GGUFLoadPolicy.metalBudget - estimatedMetalWeightBytes : nil))
                     : nil
                 Diagnostics.shared.breadcrumb(
-                    "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · available=\(available) · gpuLayers=\(gpuLayers) · storageBacked=\(loadPolicy.storageBacked) · kvGrowthBudget=\(contextGrowth?.kvBudgetBytes ?? 0)",
+                    "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · lazy=\(lazyBytes) · available=\(available) · gpuLayers=\(gpuLayers) · hybridMoE=\(moeExpertsOnCPU) · storageBacked=\(loadPolicy.storageBacked) · kvGrowthBudget=\(contextGrowth?.kvBudgetBytes ?? 0)",
                     category: "assistant"
                 )
                 let loaded = try await Task.detached(priority: .userInitiated) {
@@ -2129,12 +2216,13 @@ final class CodingAssistantService: ObservableObject {
                         contextSize: context,
                         contextGrowth: contextGrowth,
                         gpuLayers: gpuLayers,
+                        moeExpertsOnCPU: moeExpertsOnCPU,
                         allowMiniCPMStreamingText: usesMiniCPM35B,
                         miniCPMTextCacheSlots: miniCPMTextProfile.cacheSlots
                     )
                 }.value
                 Diagnostics.shared.breadcrumb(
-                    "GGUF context · tokens=\(loaded.contextSize) · baseline=\(context) · gpu=\(loaded.usesGPU)",
+                    "GGUF context · tokens=\(loaded.contextSize) · baseline=\(context) · gpu=\(loaded.usesGPU) · hybridMoE=\(loaded.usesHybridMoEOffload)",
                     category: "assistant"
                 )
                 guard activeLoadID == loadID, activeModel.id == loadingModel.id else {
@@ -2578,7 +2666,32 @@ final class CodingAssistantService: ObservableObject {
         // Enforce the same app policy for API, voice, and background callers
         // that do not use composeSystemPrompt. Keep retries idempotent and
         // preserve the single leading system message required by templates.
-        let messages = Self.applyingContentPolicy(to: messages)
+        var messages = Self.applyingContentPolicy(to: messages)
+        // --- Answer cards (native tables / charts / diagrams in replies) ---
+        // Keyword-gated on the user's own request (or explicit card slash
+        // directive), so an 8K on-device context window never spends tokens
+        // on card grammar a turn doesn't use. Hosted turns include it only
+        // when opted in via Settings. Core AI's compact window never gets it.
+        // JSON Mode owns the reply — no mixing.
+        let effectiveJSONMode = jsonMode || (!ignoreGlobalJSONMode && AppSettings.shared.jsonModeEnabled)
+        if AppSettings.shared.answerCardsEnabled,
+           !effectiveJSONMode,
+           activeExecutionLocation != .localCoreAI,
+           let userText = messages.last(where: { $0.role == .user })?.contentForModel,
+           AnswerComponents.wantsCards(userText) {
+            let hosted = activeExecutionLocation == .applePrivateCloud
+                || activeExecutionLocation == .externalCloud
+            if !hosted || AppSettings.shared.answerCardsHostedEnabled {
+                let hint = hosted
+                    ? AnswerComponents.hostedInstructions
+                    : AnswerComponents.deviceInstructions
+                if let sysIdx = messages.lastIndex(where: { $0.role == .system }) {
+                    messages[sysIdx].content += "\n\n" + hint
+                } else {
+                    messages.insert(ChatMessage(role: .system, content: hint), at: 0)
+                }
+            }
+        }
         if activeExecutionLocation == .externalCloud {
             generateWithAPIProvider(messages: messages, maxTokensOverride: maxTokensOverride,
                                     jsonMode: jsonMode, ignoreGlobalJSONMode: ignoreGlobalJSONMode, resumeTruncatedReply: resumeTruncatedReply, onToken: onToken,
@@ -4478,12 +4591,17 @@ final class CodingAssistantService: ObservableObject {
         _ model: AssistantModel,
         persistAsDefault: Bool = true
     ) async {
-        let modelGGUF = !LFM3Catalog.isEnabled && model.runtime == .llamaCpp
+        let needsRuntimeProbe = (!LFM3Catalog.isEnabled || !Qwen4Catalog.isEnabled || !MiniCPM5Catalog.isEnabled) && model.runtime == .llamaCpp
+        let modelGGUF = needsRuntimeProbe
             ? (Self.preStagedDirectory(for: model)
                 .flatMap { LocalModelFileValidator.ggufLLM(in: $0)?.lastPathComponent } ?? "")
             : ""
         if let reason = LFM3Catalog.unavailableReason(for: model.repoID)
-            ?? LFM3Catalog.unavailableReason(for: modelGGUF) {
+            ?? LFM3Catalog.unavailableReason(for: modelGGUF)
+            ?? Qwen4Catalog.unavailableReason(for: model.repoID)
+            ?? Qwen4Catalog.unavailableReason(for: modelGGUF)
+            ?? MiniCPM5Catalog.unavailableReason(for: model.repoID)
+            ?? MiniCPM5Catalog.unavailableReason(for: modelGGUF) {
             ToastCenter.shared.error("Model runtime unavailable", detail: reason)
             return
         }

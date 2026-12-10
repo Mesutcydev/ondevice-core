@@ -232,6 +232,7 @@ final class DeviceSafetyMonitor: ObservableObject {
     /// fine but iOS hasn't dropped the .serious flag yet. Flips the effective
     /// state to .nominal until iOS reports a change.
     func clearThermalWarning() {
+        guard thermalState != .critical else { return }
         pendingTransition?.cancel()
         effectiveThermalState = .nominal
         // iOS only posts thermalStateDidChange on TRANSITIONS — if the
@@ -550,6 +551,10 @@ final class MemoryPressureCoordinator {
     /// have plenty of room we leave the model resident so foregrounding is
     /// instant.
     private func handleBackground() {
+        // Respect an actively granted BGContinuedProcessingTask (.gpu) lease
+        // during proactive background cleanup. Critical kernel memory pressure
+        // (`handleCritical`) still unloads unconditionally to prevent Jetsam.
+        guard !BackgroundContinuedProcessingCoordinator.shared.hasGrantedGPULease else { return }
         // Compare the RAW kernel headroom, not the entitlement-fused
         // `availableMemoryForModel`: the entitlement fraction is a
         // FOREGROUND figure, and background jetsam limits sit far lower —

@@ -418,6 +418,36 @@ enum LegalDocuments {
             category: "Framework"
         ),
         Attribution(
+            name: "Qwen4-35B-A3B",
+            author: "Alibaba Qwen Team (GGUF quantized by Unsloth)",
+            license: "Apache 2.0",
+            licenseURL: "https://www.apache.org/licenses/LICENSE-2.0",
+            sourceURL: "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+            paperURL: nil,
+            note: "35B sparse Mixture-of-Experts language model with SSD-lazy per-layer embeddings (3.8B active parameters). Downloaded optionally via Hugging Face Hub.",
+            category: "Language Model"
+        ),
+        Attribution(
+            name: "MiniCPM5-15B-A2.5B",
+            author: "OpenBMB",
+            license: "Apache 2.0",
+            licenseURL: "https://www.apache.org/licenses/LICENSE-2.0",
+            sourceURL: "https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B-GGUF",
+            paperURL: nil,
+            note: "15B sparse Mixture-of-Experts on-device agent and reasoning model (2.5B active parameters). Downloaded optionally via Hugging Face Hub.",
+            category: "Language Model"
+        ),
+        Attribution(
+            name: "ONNX Runtime",
+            author: "Microsoft Corporation",
+            license: "MIT",
+            licenseURL: "https://github.com/microsoft/onnxruntime/blob/main/LICENSE",
+            sourceURL: "https://github.com/microsoft/onnxruntime",
+            paperURL: nil,
+            note: "Cross-platform on-device inference runtime powering local neural speech recognition and text-to-speech pipelines.",
+            category: "Framework"
+        ),
+        Attribution(
             name: "Apple Core ML & Vision",
             author: "Apple Inc.",
             license: "Apple SDK License",
@@ -426,6 +456,18 @@ enum LegalDocuments {
             paperURL: nil,
             note: "iOS frameworks for on-device ML inference, OCR (VNRecognizeTextRequest), and image processing.",
             category: "Framework"
+        ),
+
+        // ── Typeface ─────────────────────────────────────────────────────────
+        Attribution(
+            name: "OpenMono",
+            author: "Renzhi Li (Iosevka), Ahmed Hatem, Anomaly",
+            license: "SIL OFL 1.1",
+            licenseURL: "https://github.com/anomalyco/openmono/blob/main/OFL.txt",
+            sourceURL: "https://github.com/anomalyco/openmono",
+            paperURL: nil,
+            note: "Monospace typeface for code blocks and technical labels, bundled as OpenMono-Regular/Medium/SemiBold/Bold.ttf. The full license text is included in the app's LICENSES folder.",
+            category: "Typeface"
         ),
 
         // ── Datasets / Catalogues ────────────────────────────────────────────

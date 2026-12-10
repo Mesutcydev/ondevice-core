@@ -184,6 +184,44 @@ struct ChatTemplate: Codable, Hashable {
         extraEOSTokens: ["<|im_end|>"]
     )
 
+    /// OpenBMB MiniCPM5-15B-A2.5B hybrid-thinking template (matching
+    /// `openbmb/MiniCPM5-15B-A2.5B`'s official `chat_template.jinja`).
+    /// Thinking turns open `<think>\n`; non-thinking turns emit
+    /// `<think>\n\n</think>\n\n`; tool responses wrap in `<tool_response>`
+    /// inside a user turn.
+    static let minicpm5 = ChatTemplate(
+        format: "minicpm5",
+        systemPrefix: "<|im_start|>system\n",
+        systemSuffix: "<|im_end|>\n",
+        userPrefix: "<|im_start|>user\n",
+        userSuffix: "<|im_end|>\n",
+        assistantPrefix: "<|im_start|>assistant\n<think>\n\n</think>\n\n",
+        assistantSuffix: "<|im_end|>\n",
+        generationPrompt: "<|im_start|>assistant\n",
+        supportsThinking: true,
+        noThinkTag: "<think>\n\n</think>\n\n",
+        thinkTag: "<think>\n",
+        extraEOSTokens: ["<|im_end|>"]
+    )
+
+    /// Qwen4 hybrid-thinking template (matching Qwen/Qwen4-35B-A3B's official
+    /// `chat_template.jinja`). Non-thinking turns emit `<think></think>`;
+    /// thinking turns open `<think>` and let the model close it before answering.
+    static let qwen4 = ChatTemplate(
+        format: "qwen4",
+        systemPrefix: "<|im_start|>system\n",
+        systemSuffix: "<|im_end|>\n",
+        userPrefix: "<|im_start|>user\n",
+        userSuffix: "<|im_end|>\n",
+        assistantPrefix: "<|im_start|>assistant\n<think></think>",
+        assistantSuffix: "<|im_end|>\n",
+        generationPrompt: "<|im_start|>assistant\n",
+        supportsThinking: true,
+        noThinkTag: "<think></think>",
+        thinkTag: "<think>",
+        extraEOSTokens: ["<|im_end|>"]
+    )
+
     /// Liquid's LFM3 template marks even non-thinking assistant turns with an
     /// empty think block. BOS is added by the GGUF tokenizer at prefill.
     static let lfm3 = ChatTemplate(
@@ -274,6 +312,8 @@ struct ChatTemplate: Codable, Hashable {
     static func detect(for repoID: String) -> ChatTemplate {
         let lower = repoID.lowercased()
         if lower.contains("lfm3") || lower.contains("lfm-3") { return .lfm3 }
+        if MiniCPM5Catalog.isFamily(repoID) { return .minicpm5 }
+        if Qwen4Catalog.isFamily(repoID) { return .qwen4 }
         if MiniCPMV47Catalog.is35B(repoID) || MiniCPMV47Catalog.usesInstructVisionPrompt(for: repoID) { return .qwen3 }
         if lower.contains("deepseek") || lower.contains("gemma-4") || lower.contains("gemma4") {
             return .generic
@@ -365,9 +405,9 @@ struct ChatTemplate: Codable, Hashable {
                 }
                 var content = AssistantOutputSanitizer.clean(msg.contentForModel)
                 var prefix = assistantPrefix
-                if format == "lfm3" {
-                    // The publisher drops reasoning on assistant turns before
-                    // the most recent user, but keeps an open final response
+                if format == "lfm3" || format == "qwen4" || format == "minicpm5" {
+                    // Publishers drop reasoning on assistant turns before
+                    // the most recent user, but keep an open final response
                     // intact when continuing a truncated reply.
                     if let lastUserIndex, index < lastUserIndex,
                        let end = content.range(of: "</think>", options: .backwards) {
@@ -385,6 +425,12 @@ struct ChatTemplate: Codable, Hashable {
                 if format == "lfm3" {
                     if !pendingSystem.isEmpty { emitUserTurn(flushPendingSystem(into: "")) }
                     parts.append("<|im_start|>tool\n<tool_response>\n\(LFM3ToolProtocol.toolResponse(msg.contentForModel))\n</tool_response><|im_end|>\n")
+                } else if format == "qwen4" {
+                    if !pendingSystem.isEmpty { emitUserTurn(flushPendingSystem(into: "")) }
+                    parts.append("<|im_start|>tool\n\(msg.contentForModel)\n<|im_end|>\n")
+                } else if format == "minicpm5" {
+                    if !pendingSystem.isEmpty { emitUserTurn(flushPendingSystem(into: "")) }
+                    parts.append("<|im_start|>user\n<tool_response>\n\(msg.contentForModel)\n</tool_response><|im_end|>\n")
                 } else {
                     emitUserTurn(flushPendingSystem(into: "Tool result:\n\(msg.contentForModel)"))
                 }
@@ -440,7 +486,9 @@ enum PromptWindow {
     static func trim<T>(_ tokens: [T], limit: Int, isEndOfTurn: (T) -> Bool) -> [T] {
         guard tokens.count > limit else { return tokens }
         guard limit > 1 else { return Array(tokens.suffix(limit)) }
-        guard let headEnd = tokens.prefix(limit / 2).firstIndex(where: isEndOfTurn) else {
+        // Skip index 0 so a BOS token that aliases EOG (e.g. Qwen4's 248044)
+        // never matches as the end of the first turn and drops the system prompt.
+        guard let headEnd = tokens.dropFirst().prefix(max(0, limit / 2 - 1)).firstIndex(where: isEndOfTurn) else {
             return [tokens[0]] + tokens.suffix(limit - 1)
         }
         var start = tokens.count - (limit - headEnd - 1)

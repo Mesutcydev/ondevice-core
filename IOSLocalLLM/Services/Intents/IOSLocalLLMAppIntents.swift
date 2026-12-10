@@ -117,6 +117,25 @@ struct VoiceChatIntent: AppIntent {
     }
 }
 
+// MARK: Side Button Access (iOS 26.2+, eligible regions)
+
+#if os(iOS) && !targetEnvironment(macCatalyst)
+/// Invoked when a user configures Token AI as their side-button voice
+/// assistant (`com.apple.developer.side-button-access.allow`). Opens directly
+/// into the hands-free voice conversation flow.
+@available(iOS 26.2, *)
+@AppIntent(schema: .assistant.activate)
+struct ActivateTokenAIAssistantIntent {
+    static let supportedModes: IntentModes = .foreground
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AppBridge.shared.startVoiceChat()
+        return .result()
+    }
+}
+#endif
+
 // MARK: - Shortcuts provider
 //
 // Surfaces the ZERO-INPUT intents as Siri phrases / App Shortcuts. Every phrase

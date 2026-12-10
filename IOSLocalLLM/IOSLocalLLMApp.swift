@@ -54,6 +54,11 @@ struct IOSLocalLLMApp: App {
         .onOpenURL { url in
             AppBridge.shared.handleIncomingURL(url)
         }
+        // Universal Links (`com.apple.developer.associated-domains`, mesut.uk).
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            guard let url = activity.webpageURL else { return }
+            AppBridge.shared.handleIncomingURL(url)
+        }
         // Tap on a Spotlight search result → deep-link into that chat.
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
             guard let idString = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,

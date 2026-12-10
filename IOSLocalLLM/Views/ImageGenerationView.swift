@@ -57,6 +57,18 @@ struct ImageGenerationView: View {
                                 .accessibilityIdentifier("image.result.prompt")
                         }
                     } else {
+                        if !service.isWorking {
+                            ODGuidanceTipCard(
+                                tip: .imageStudio,
+                                symbol: "photo",
+                                title: "Create images locally",
+                                message: "Choose or download an image model in the bottom bar, describe what you want to see, then tap Create.",
+                                highlights: [
+                                    "Start with Model default steps for faster results; increase steps for extra detail."
+                                ],
+                                guideTopic: "image"
+                            )
+                        }
                         emptyCanvas
                         ODImagePromptSuggestions(prompt: $prompt) { promptFocused = true }
                             .disabled(service.isWorking)
@@ -90,6 +102,9 @@ struct ImageGenerationView: View {
                     }
                 } else {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    ODWorkspaceHelpButton(topic: "image", workspaceTitle: "Image studio")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if let image = service.image, let url = service.resultURL {

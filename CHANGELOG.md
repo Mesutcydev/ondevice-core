@@ -5,6 +5,71 @@ and intends to use semantic version tags for source releases.
 
 ## [Unreleased]
 
+## [2.6] - 2026-12-10
+
+- Cards in answers: ask for a table, chart, diagram, checklist, timeline, or
+  comparison — or start with `/diagram`, `/graph`, `/table`, `/chart`,
+  `/flowchart`, `/mindmap`, `/timeline`, `/checklist`, `/compare`, or `/steps`
+  — and replies render native SwiftUI cards matching Token AI's design system.
+  Checklist ticks persist per message, interactive choices/options/forms return
+  directly as your next message, and copy/share/speak/export stay lossless
+  Markdown.
+- Slash command popup: typing `/` in the composer shows every command with its
+  purpose in a native popup above the composer; tap any command to insert it
+  while keeping focus.
+- Small-model friendly card grammar & output cleanup: card instructions adapt
+  to 2–3B on-device models (with worked examples on slash turns), render-side
+  repairs handle unfenced JSON, mislabeled `json` fences outside JSON Mode,
+  repeated top-level array keys, phantom diagram endpoints, single-point bar
+  charts, and leaked role boundaries outside fenced code blocks.
+- Model-fit badge & warning colors: added Nanbeige, MiniCPM5/V, and Qwen-4
+  family recognition so supported models no longer show false "tight fit"
+  badges on high-RAM iPhones, distinguished "tight fit" vs. "may not load" on
+  marginal pills, removed warning tints from GGUF format chips and active
+  download indicators, and tuned light-mode warning orange (`#C2410C`, 5.18:1
+  contrast on white) so warnings stay vivid orange instead of brown.
+
+## [2.5] - 2026-12-06
+
+- MiniCPM5-15B-A2.5B on-device support: added OpenBMB's 15B sparse MoE
+  (`2.5B` active, official `Q4_K_M`, 9.12 GB, Apache-2.0) running on
+  `llama.cpp b13032` (`minicpm5_moe`) with hybrid Metal + CPU MoE execution on
+  8 GB+ / 12 GB+ iPhones (~1.2 GB Metal residency, 28 KB/token KV cache) and
+  full Metal on 16 GB+ Apple Silicon Macs, official `minicpm5` chat template,
+  live reasoning, and tool-use support.
+- Qwen4 35B A3B on-device support: added Unsloth `Qwen4-35B-A3B-UD-IQ1_S` on
+  12 GB+ iPhones and Apple Silicon Macs with hybrid Metal + CPU MoE execution
+  (`use_extra_bufts = false`, `no_host` when CPU experts are active),
+  SSD-streamed PLE embeddings (`LLAMA_LAZY_MODE_ON`), BOS/EOG-safe prompt
+  window trimming, and official `qwen4` chat template defaults.
+- Live reasoning & composer thinking toggle: wired the reasoning switch into
+  the main chat composer, enabled thinking by default for Qwen4's publisher
+  defaults, and auto-expanded `ODReasoningBlock` while live reasoning streams
+  (collapsing neatly once the final answer begins).
+- Folder & external-storage model imports: fixed canonical path validation for
+  first-time imports under `/var` → `/private/var`, moved coordinated directory
+  sizing/copying off `@MainActor`, added AppleDouble/Finder junk filtering
+  (`.DS_Store`, `._*`, `__MACOSX`), iCloud placeholder detection, Diffusers
+  `model_index.json` recognition, and immediate `InstalledModelRegistry`
+  registration.
+- Entitlements, background GPU lifecycle, typography & localization: stripped
+  unprovisioned entitlements for clean App Store distribution, hardened
+  `BGContinuedProcessingTask` + `MLXGenerationGate` lease lifecycle, fixed
+  OpenMono weight mapping, bundled Qwen4/Bonsai/OpenMono notices, and completed
+  14-language localization coverage.
+
+## [2.3.3] - 2026-12-03
+
+- In-app guidance & discoverability: added a live 3-step Getting Started
+  checklist on Chats, dismissible first-visit tip cards across every workspace
+  (Chat, Models, Lens, Voice, Image studio, Code, Classifiers, API server, and
+  Device), one-tap contextual `?` help buttons that open directly to each
+  workspace's User Guide chapter, searchable User Guide topics, sidebar list
+  workspace descriptions and quick Guide shortcut, Chat starter prompts,
+  plain-language inline hints (Installed vs. Loaded, task filters, Lens mode
+  instructions, and composer toggles), and a unified "Reset guidance tips"
+  control in Settings → Appearance.
+
 ## [2.3.2] - 2026-12-02
 
 - Runtime & safety fixes: resolved MLX mid-generation memory-warning deadlock on
@@ -24,6 +89,19 @@ and intends to use semantic version tags for source releases.
   all search/editor screens, Device storage parity, Lens/API visibility gating,
   44 pt hit targets, Reduce Motion consistency, iOS 27 `alert`/`confirmationDialog`
   item bindings, and `.swipeActionsContainer()` swipe-to-pin on Chats.
+- Typography: adopted the open-source OpenMono typeface (Iosevka-based, SIL
+  OFL 1.1) for the technical text layer — chat code blocks, tool-call detail,
+  and the theme's mono style — while prose keeps SF Pro. Font files bundle
+  under `IOSLocalLLM/Fonts`, the full license ships at
+  `LICENSES/OpenMono-SIL-OFL-1.1.txt`, and OpenMono is credited in
+  Settings → Legal → Open-source & Attributions plus `SBOM.spdx.json`.
+- GGUF model selection & validation: added pure-Foundation GGUF header and
+  filename classification (`GGUFFileClassifier`) so multi-file and hybrid
+  Hugging Face repositories (such as `vaultpls/LFM3-1.7B-Looped`) select the
+  standalone LLM GGUF while skipping speculative drafters (`DSpark`, `DFlash`,
+  `EAGLE-3`, `LiliCorr`), `imatrix.gguf`, adapters, and redundant non-GGUF
+  weights (`model.safetensors`), plus a `LlamaCppBridge` load-time guard for
+  non-standalone architectures.
 
 ## [2.3.1] - 2026-11-29
 

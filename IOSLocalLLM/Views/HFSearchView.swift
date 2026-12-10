@@ -434,8 +434,15 @@ struct HFSearchRow: View {
                       text: "runs on this iPhone",
                       detail: notes, color: T.good)
         case .marginal(let notes):
+            // Memory marginals start with "Tight fit (…)" from the RAM gate;
+            // unsupported-architecture marginals ("Pipeline matches … but
+            // architecture not in our supported list") are not a memory
+            // verdict, so they must not inherit the "tight fit" copy.
+            let label = notes.lowercased().hasPrefix("tight fit")
+                ? "tight fit"
+                : "may not load"
             badgePill(symbol: "exclamationmark.triangle.fill",
-                      text: "tight fit",
+                      text: label,
                       detail: notes, color: T.warn)
         case .blocked(let reason):
             badgePill(symbol: "xmark.octagon.fill",
@@ -467,8 +474,12 @@ struct HFSearchRow: View {
         .padding(.horizontal, StudioSpacing.s)
         .padding(.vertical, StudioSpacing.s)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Same chip construction as the tag capsules: faint tinted fill plus
+        // a hairline tinted border so warning pills sit natively on cards.
         .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
-            .fill(color.opacity(0.09)))
+            .fill(color.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
+            .stroke(color.opacity(0.22), lineWidth: 0.5))
     }
 
     @ViewBuilder
@@ -642,7 +653,8 @@ struct HFSearchRow: View {
         switch tag.lowercased() {
         case "mlx":     return TagStyle(background: T.accent.opacity(0.10), contentColor: T.accent)
         case "core ml": return TagStyle(background: T.good.opacity(0.10),   contentColor: T.good)
-        case "gguf":    return TagStyle(background: T.warn.opacity(0.10),   contentColor: T.warn)
+        // GGUF is a supported runtime (llama.cpp), not a warning.
+        case "gguf":    return TagStyle(background: T.accent.opacity(0.10), contentColor: T.accent)
         default:        return TagStyle(background: T.surface2,             contentColor: T.ink2)
         }
     }

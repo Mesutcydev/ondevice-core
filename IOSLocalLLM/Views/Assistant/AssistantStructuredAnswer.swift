@@ -6,14 +6,41 @@ struct AssistantStructuredAnswer: View {
     let content: String
     var showsThinking = false
     var allowsHTMLPreview = false
+    var isStreaming = false
+    var onSendFromUser: ((String) -> Void)? = nil
+    var messageID: String? = nil
+    var isJSONMode = false
+
     var body: some View {
+        // Wrap bare component JSON once streaming settles so small models that
+        // skip the ```cards fence still render native cards. Existing fences
+        // pass through verbatim.
+        let source = isStreaming ? content : AnswerComponents.fencingBareComponents(content)
         VStack(alignment: .leading, spacing: StudioSpacing.s) {
-            ForEach(Array(StudioTextBlocks.parse(content).enumerated()), id: \.offset) { _, block in
+            ForEach(Array(StudioTextBlocks.parse(source).enumerated()), id: \.offset) { index, block in
                 switch block {
                 case .text(let text): AssistantProseView(content: text)
                 case .code(let language, let code):
-                    if language.lowercased() == "diff" { DiffView(diffText: code) }
-                    else { CodeBlock(language: language, code: code, allowsHTMLPreview: allowsHTMLPreview) }
+                    let lang = language.lowercased()
+                    // A complete ```cards fence holding readable components
+                    // renders as native cards; a ```json fence counts as a
+                    // card too unless this reply came from JSON Mode, where
+                    // json IS the payload. Unparsable blocks fall back cleanly
+                    // to CodeBlock.
+                    let isCardFence = !isStreaming
+                        && (lang == AnswerComponent.tag || (lang == "json" && !isJSONMode))
+                    let parsedCards = isCardFence ? AnswerComponent.parse(code) : []
+                    if !parsedCards.isEmpty {
+                        AnswerComponentCardsView(
+                            components: parsedCards,
+                            onSendFromUser: onSendFromUser,
+                            checklistStorageKey: messageID.map { ($0, index) }
+                        )
+                    } else if lang == "diff" {
+                        DiffView(diffText: code)
+                    } else {
+                        CodeBlock(language: language, code: code, allowsHTMLPreview: allowsHTMLPreview)
+                    }
                 case .math(let latex): MathBlock(latex: latex)
                 case .thinking(let text, let open):
                     if showsThinking { ODReasoningBlock(content: text, isOpen: open) }

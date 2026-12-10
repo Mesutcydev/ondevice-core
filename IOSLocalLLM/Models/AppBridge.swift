@@ -158,8 +158,9 @@ final class AppBridge: ObservableObject {
         }
     }
 
-    /// Handles `tokenai://share?...` URLs from the share extension.
-    /// Supports four payload shapes:
+    /// Handles both `tokenai://...` custom URLs and `https://mesut.uk/apps/token/...`
+    /// Universal Links (`com.apple.developer.associated-domains`).
+    /// For `tokenai://share?...` URLs from the share extension, supports four payload shapes:
     ///   • `file=<jpg>`     — staged image, routes to camera/lens tab
     ///   • `textfile=<txt>` — long text staged to a file, routes to assistant
     ///   • `text=<...>`     — short text inlined in the query
@@ -167,6 +168,12 @@ final class AppBridge: ObservableObject {
     /// The text/URL paths land in `pendingSharedText` and switch to the
     /// assistant tab so CodingAssistantView can prefill the composer.
     func handleIncomingURL(_ url: URL) {
+        if url.scheme == "https",
+           let host = url.host?.lowercased(),
+           host == "mesut.uk" || host == "www.mesut.uk" {
+            handleUniversalLink(url)
+            return
+        }
         guard url.scheme == "tokenai" else { return }
         if url.host == "downloads" {
             requestTab(.models); requestedDownloads = true
@@ -196,6 +203,40 @@ final class AppBridge: ObservableObject {
         if let urlString = lookup["url"] {
             handleIncomingText(urlString, kind: .url)
             return
+        }
+    }
+
+    private func handleUniversalLink(_ url: URL) {
+        let components = url.pathComponents.filter { $0 != "/" }
+        let route: String?
+        if components.count >= 3, components[0] == "apps", components[1] == "token" {
+            route = components[2].lowercased()
+        } else if components.count >= 2, components[0] == "token" {
+            route = components[1].lowercased()
+        } else {
+            route = nil
+        }
+
+        switch route {
+        case "downloads":
+            requestTab(.models)
+            requestedDownloads = true
+        case "voice":
+            startVoiceChat()
+        case "camera":
+            startLiveCaption()
+        case "ask":
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "q" || $0.name == "prompt" })?.value
+            if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                askAssistant(query, autoSend: false)
+            } else {
+                requestTab(.assistant)
+            }
+        case "open":
+            requestTab(.assistant)
+        default:
+            break
         }
     }
 

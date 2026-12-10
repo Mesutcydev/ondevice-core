@@ -486,7 +486,8 @@ struct StoredConversation: Identifiable, Codable {
         out += "Last updated \(df.string(from: updatedAt))_\n\n---\n\n"
         for m in messages where m.role != "system" {
             let heading = m.role == "user" ? "### You" : "### Assistant"
-            out += "\(heading)\n\n\(m.content)\n\n"
+            let body = m.role == "assistant" ? AnswerComponents.markdown(m.content) : m.content
+            out += "\(heading)\n\n\(body)\n\n"
         }
         return out
     }

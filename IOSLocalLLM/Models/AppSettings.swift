@@ -78,6 +78,16 @@ final class AppSettings: ObservableObject {
     /// support grammar-constrained generation yet, so this is prompt-based).
     @AppStorage("jsonSchemaHint")          var jsonSchemaHint: String = ""
 
+    // MARK: - Answer cards (native tables / charts / diagrams)
+    /// On-device turns get the short card grammar only when the request names
+    /// a card (table, chart, diagram, checklist, timeline, compare…) or uses a
+    /// card slash command.
+    @AppStorage("answerCardsEnabled")          var answerCardsEnabled: Bool = true
+    /// Hosted (Apple Private Cloud / external provider) turns get the full
+    /// card grammar only when this is on — it costs roughly 450 tokens on
+    /// every matching turn.
+    @AppStorage("answerCardsHostedEnabled")    var answerCardsHostedEnabled: Bool = false
+
     // MARK: - Logprobs (Feature #3)
     /// When ON, the generate() pipeline collects per-token log probabilities
     /// and attaches them to the assistant message.

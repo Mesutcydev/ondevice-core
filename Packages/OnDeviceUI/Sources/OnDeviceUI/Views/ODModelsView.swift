@@ -51,6 +51,19 @@ struct ODModelsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: ODLayout.groupGap) {
+                    if trimmedQuery.isEmpty {
+                        ODGuidanceTipCard(
+                            tip: .models,
+                            symbol: "cube",
+                            title: "How local models work",
+                            message: "Download a model in Discover, then select it under On device to load it for use.",
+                            highlights: [
+                                "Installed means saved on disk; Loaded means active in memory and ready to reply.",
+                                "Core AI, MLX, and GGUF all run on device — filter by task below to match a workspace."
+                            ],
+                            guideTopic: "models"
+                        )
+                    }
                     modelActions
                     VStack(alignment: .leading, spacing: ODLayout.labelGap) {
                         Picker(ODLocalizedString("Model library"), selection: $scope) {
@@ -67,6 +80,14 @@ struct ODModelsView: View {
                                     scope = .discover
                                 }
                             }
+                        if let selectedKind = kind {
+                            Text(odKey: selectedKind.usageHint)
+                                .font(.caption)
+                                .foregroundStyle(ODPalette.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, ODLayout.cardInset)
+                                .accessibilityIdentifier("models.kind.hint")
+                        }
                     }
 
                     if scope == .discover {
@@ -152,6 +173,12 @@ struct ODModelsView: View {
             .onChange(of: store.selectedTab) { _, destination in
                 if destination != .models { searchFocused = false }
             }
+            .onChange(of: store.modelsDiscoverRequested, initial: true) { _, requested in
+                if requested {
+                    scope = .discover
+                    store.modelsDiscoverRequested = false
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .odNavigationTitle("Models")
             .toolbar {
@@ -161,6 +188,9 @@ struct ODModelsView: View {
                             .labelStyle(.iconOnly)
                         .accessibilityIdentifier("navigation.menu")
                     }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    ODWorkspaceHelpButton(topic: "models", workspaceTitle: "Models")
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     ODKeyboardDismissKey(focus: $searchFocused)

@@ -42,7 +42,21 @@ enum AssistantOutputSanitizer {
     }
 
     static func clean(_ output: String) -> String {
-        var lines = normalizeReasoningMarkup(output)
+        // Strip stray chat-control tokens emitted inline by converted local
+        // models (never thinking-block delimiters, which downstream parsers
+        // split on).
+        var normalized = normalizeReasoningMarkup(output)
+        let inlineControlTokens = [
+            ["<|", "im_end", "|>"].joined(),
+            ["<|", "im_start", "|>"].joined(),
+            ["<|", "end", "|>"].joined(),
+            ["<|", "eot_id", "|>"].joined(),
+        ]
+        for token in inlineControlTokens {
+            normalized = normalized.replacingOccurrences(of: token, with: "")
+        }
+
+        var lines = normalized
             .replacingOccurrences(of: "\r\n", with: "\n")
             .components(separatedBy: "\n")
 
@@ -51,6 +65,50 @@ enum AssistantOutputSanitizer {
             let lowered = trimmed.lowercased()
             return lowered == "assistant: off."
                 || lowered == "assistant: off"
+        }
+
+        // Some small models leak chat-template role boundaries as bare lines
+        // ("user", "assistant", "system") and then answer their own next turn.
+        // Cut at that boundary outside fenced code blocks so code examples
+        // stay intact.
+        func isFenceMarker(_ line: String) -> (marker: Character, length: Int)? {
+            let indent = line.prefix(while: { $0 == " " }).count
+            guard indent <= 3 else { return nil }
+            let trimmed = line.dropFirst(indent)
+            guard let marker = trimmed.first, marker == "`" || marker == "~" else { return nil }
+            let length = trimmed.prefix(while: { $0 == marker }).count
+            return length >= 3 ? (marker, length) : nil
+        }
+        var cutAt: Array<String>.Index? = nil
+        var fenceMarker: Character? = nil
+        var fenceLength = 0
+        for (offset, line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let marker = fenceMarker {
+                if let close = isFenceMarker(line),
+                   close.marker == marker, close.length >= fenceLength,
+                   trimmed.count == close.length {
+                    fenceMarker = nil
+                    fenceLength = 0
+                }
+                continue
+            }
+            if let open = isFenceMarker(line) {
+                fenceMarker = open.marker
+                fenceLength = open.length
+                continue
+            }
+            let lowered = trimmed.lowercased()
+            if lowered == "user" || lowered == "assistant" || lowered == "system" {
+                cutAt = lines.index(lines.startIndex, offsetBy: offset)
+                break
+            }
+        }
+        if let cutIndex = cutAt {
+            lines.removeSubrange(cutIndex...)
+            while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+                lines.removeLast()
+            }
         }
 
         while lines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true {

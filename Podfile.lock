@@ -1,22 +1,24 @@
 PODS:
-  - onnxruntime-c (1.30.0)
-  - onnxruntime-objc (1.30.0):
-    - onnxruntime-objc/Core (= 1.30.0)
-  - onnxruntime-objc/Core (1.30.0):
-    - onnxruntime-c (= 1.30.0)
+  - onnxruntime-c (1.24.2)
+  - onnxruntime-objc (1.24.2):
+    - onnxruntime-objc/Core (= 1.24.2)
+  - onnxruntime-objc/Core (1.24.2):
+    - onnxruntime-c (= 1.24.2)
 
 DEPENDENCIES:
-  - onnxruntime-objc (= 1.30.0)
+  - onnxruntime-c (from `build/local-pods/onnxruntime-c.podspec.json`)
+  - onnxruntime-objc (from `build/local-pods/onnxruntime-objc.podspec.json`)
 
-SPEC REPOS:
-  trunk:
-    - onnxruntime-c
-    - onnxruntime-objc
+EXTERNAL SOURCES:
+  onnxruntime-c:
+    :podspec: build/local-pods/onnxruntime-c.podspec.json
+  onnxruntime-objc:
+    :podspec: build/local-pods/onnxruntime-objc.podspec.json
 
 SPEC CHECKSUMS:
-  onnxruntime-c: 36ca0f2cdbc89c6b330ec5287c3faf5ca6ed394d
-  onnxruntime-objc: b5edf18cf57daebe2ee59a7866aab12c8eeff940
+  onnxruntime-c: b82979a563e2d852b42f1a329a4edc1f22937050
+  onnxruntime-objc: 6023704b0871c396a39dbb64164e1808e372b4db
 
-PODFILE CHECKSUM: fee9f68273de33fb4622217350e6028d5e21b061
+PODFILE CHECKSUM: 3dbd06e83f589fb6a0597b692982d3a2da6d05b1
 
 COCOAPODS: 1.17.0

@@ -25,7 +25,7 @@ struct CodeBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 Label(language.isEmpty ? "code" : language.lowercased(), systemImage: displayMath ? "function" : "chevron.left.forwardslash.chevron.right")
-                    .font(.system(.caption, design: .monospaced))
+                    .font(.custom("OpenMono-Regular", size: 12, relativeTo: .caption))
                     .lineLimit(1)
                     .foregroundStyle(T.studio.codeInk.opacity(0.8))
                 Spacer(minLength: 4)
@@ -139,7 +139,7 @@ private struct SourceLines: View {
                 }
             }
         }
-        .font(.system(.footnote, design: .monospaced))
+        .font(.custom("OpenMono-Regular", size: 13, relativeTo: .footnote))
         .fixedSize(horizontal: true, vertical: true)
     }
 }

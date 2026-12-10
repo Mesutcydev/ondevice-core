@@ -91,8 +91,16 @@ final class BackgroundDownloadCoordinator: NSObject {
             }) as? URLSessionDownloadTask {
                 queuedTasks[key] = task
                 if pendingByTaskID[task.taskIdentifier] == nil {
-                    pendingByTaskID[task.taskIdentifier] = Pending(destination: destination,
-                        expectedSize: file.expectedBytes, progress: { _, _ in }, continuation: nil)
+                    let fallbackReq = task.originalRequest ?? URLRequest(url: file.source)
+                    pendingByTaskID[task.taskIdentifier] = Pending(
+                        sourceURL: file.source,
+                        request: fallbackReq,
+                        destination: destination,
+                        expectedSize: file.expectedBytes,
+                        usedResumeData: false,
+                        progress: { _, _ in },
+                        continuation: nil
+                    )
                 }
                 task.taskDescription = BackgroundDownloadTaskReference(jobID: job.id, relativePath: file.relativePath).description
                 task.resume()
@@ -297,8 +305,11 @@ final class BackgroundDownloadCoordinator: NSObject {
     // MARK: - Per-task tracking
 
     private struct Pending {
+        let sourceURL: URL
+        let request: URLRequest
         let destination: URL
         let expectedSize: Int64
+        let usedResumeData: Bool
         var progress: (Int64, Int64) -> Void
         var continuation: CheckedContinuation<URL, Error>?
     }
@@ -334,8 +345,16 @@ final class BackgroundDownloadCoordinator: NSObject {
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
-                pendingByTaskID[task.taskIdentifier] = Pending(destination: destination, expectedSize: expectedSize,
-                                                              progress: progress, continuation: continuation)
+                let existing = pendingByTaskID[task.taskIdentifier]
+                pendingByTaskID[task.taskIdentifier] = Pending(
+                    sourceURL: existing?.sourceURL ?? url,
+                    request: existing?.request ?? URLRequest(url: url),
+                    destination: destination,
+                    expectedSize: expectedSize,
+                    usedResumeData: existing?.usedResumeData ?? false,
+                    progress: progress,
+                    continuation: continuation
+                )
                 task.resume()
             }
         } onCancel: {
@@ -357,17 +376,129 @@ final class BackgroundDownloadCoordinator: NSObject {
             }
         }
         let task: URLSessionDownloadTask
-        if request.value(forHTTPHeaderField: "Authorization") == nil, let data = Self.consumeResumeData(for: url) {
+        let usedResumeData: Bool
+        if let data = Self.consumeResumeData(for: url) {
             task = session.downloadTask(withResumeData: data)
+            usedResumeData = true
         } else {
-            Self.clearResumeData(for: url)
             task = session.downloadTask(with: request)
+            usedResumeData = false
         }
         task.taskDescription = destination.path
-        pendingByTaskID[task.taskIdentifier] = Pending(destination: destination, expectedSize: expectedSize,
-                                                    progress: { _, _ in }, continuation: nil)
+        pendingByTaskID[task.taskIdentifier] = Pending(
+            sourceURL: url,
+            request: request,
+            destination: destination,
+            expectedSize: expectedSize,
+            usedResumeData: usedResumeData,
+            progress: { _, _ in },
+            continuation: nil
+        )
         task.countOfBytesClientExpectsToReceive = expectedSize > 0 ? expectedSize : NSURLSessionTransferSizeUnknown
         return task
+    }
+
+    /// Restarts a failed resumed transfer once from the original Hugging Face
+    /// request so corrupt/evicted resume data (`NSCocoaErrorDomain` 259/3840)
+    /// or expired signed CDN redirects (`HTTP 401/403/416`) recover transparently.
+    private func restartFreshFromFailedResume(
+        reference: BackgroundDownloadTaskReference?,
+        pending: Pending
+    ) {
+        Self.clearResumeData(for: pending.sourceURL)
+        receivedBytes[pending.destination.path] = 0
+        pending.progress(0, pending.expectedSize)
+        let freshTask = session.downloadTask(with: pending.request)
+        freshTask.taskDescription = reference?.description ?? pending.destination.path
+        freshTask.countOfBytesClientExpectsToReceive = pending.expectedSize > 0
+            ? pending.expectedSize : NSURLSessionTransferSizeUnknown
+        let key = transferKey(path: pending.destination.path, jobID: reference?.jobID)
+        queuedTasks[key] = freshTask
+        pendingByTaskID[freshTask.taskIdentifier] = Pending(
+            sourceURL: pending.sourceURL,
+            request: pending.request,
+            destination: pending.destination,
+            expectedSize: pending.expectedSize,
+            usedResumeData: false,
+            progress: pending.progress,
+            continuation: pending.continuation
+        )
+        freshTask.resume()
+    }
+
+    /// Validates persisted URLSession resume data before calling
+    /// `downloadTask(withResumeData:)`, rejecting corrupt non-plist bytes and
+    /// expired Hugging Face Xet-bridge / AWS SigV4 signed CDN URLs.
+    nonisolated static func isUsableResumeData(_ data: Data, now: Date = Date()) -> Bool {
+        guard !data.isEmpty else { return false }
+        guard let plist = try? PropertyListSerialization.propertyList(
+            from: data, options: [], format: nil
+        ) as? [String: Any], !plist.isEmpty else {
+            return false
+        }
+        var candidateURLs: [String] = []
+        if let urlString = plist["NSURLSessionDownloadURL"] as? String {
+            candidateURLs.append(urlString)
+        }
+        if let objects = plist["$objects"] as? [Any] {
+            for item in objects {
+                if let str = item as? String,
+                   (str.hasPrefix("https://") || str.hasPrefix("http://")) {
+                    candidateURLs.append(str)
+                }
+            }
+        }
+        for urlString in candidateURLs {
+            guard let components = URLComponents(string: urlString),
+                  let items = components.queryItems else { continue }
+            if let expiresRaw = items.first(where: {
+                $0.name.caseInsensitiveCompare("Expires") == .orderedSame
+            })?.value,
+               let expiresEpoch = TimeInterval(expiresRaw),
+               expiresEpoch <= now.timeIntervalSince1970 + 30 {
+                return false
+            }
+            if let amzDateRaw = items.first(where: {
+                $0.name.caseInsensitiveCompare("X-Amz-Date") == .orderedSame
+            })?.value,
+               let amzExpiresRaw = items.first(where: {
+                   $0.name.caseInsensitiveCompare("X-Amz-Expires") == .orderedSame
+               })?.value,
+               let amzExpires = TimeInterval(amzExpiresRaw),
+               let signedAt = parseAMZDate(amzDateRaw),
+               signedAt.timeIntervalSince1970 + amzExpires <= now.timeIntervalSince1970 + 30 {
+                return false
+            }
+        }
+        return true
+    }
+
+    private nonisolated static func parseAMZDate(_ value: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        return formatter.date(from: value)
+    }
+
+    private nonisolated static func isTransientNetworkError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        guard ns.domain == NSURLErrorDomain else { return false }
+        switch ns.code {
+        case NSURLErrorTimedOut,
+             NSURLErrorNetworkConnectionLost,
+             NSURLErrorNotConnectedToInternet,
+             NSURLErrorCannotConnectToHost,
+             NSURLErrorDNSLookupFailed,
+             NSURLErrorResourceUnavailable,
+             NSURLErrorCannotFindHost,
+             NSURLErrorDataNotAllowed,
+             NSURLErrorInternationalRoamingOff,
+             NSURLErrorCallIsActive:
+            return true
+        default:
+            return false
+        }
     }
 
     // MARK: - Resume data persistence
@@ -386,6 +517,10 @@ final class BackgroundDownloadCoordinator: NSObject {
 
     nonisolated static func storeResumeData(_ data: Data, for url: URL?) {
         guard let url else { return }
+        guard isUsableResumeData(data) else {
+            clearResumeData(for: url)
+            return
+        }
         try? data.write(to: resumeDataSidecar(for: url), options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 
@@ -395,7 +530,7 @@ final class BackgroundDownloadCoordinator: NSObject {
         let sidecar = resumeDataSidecar(for: url)
         guard let data = try? Data(contentsOf: sidecar) else { return nil }
         try? FileManager.default.removeItem(at: sidecar)
-        return data
+        return isUsableResumeData(data) ? data : nil
     }
 
     nonisolated static func clearResumeData(for url: URL?) {
@@ -579,6 +714,13 @@ extension BackgroundDownloadCoordinator: URLSessionDownloadDelegate {
         // writing the error body to the temp file as if it were the asset.
         if let response, !(200...299).contains(statusCode) {
             try? fm.removeItem(at: location)
+            if let pending, pending.usedResumeData,
+               [400, 401, 403, 404, 412, 416].contains(statusCode) {
+                Task { @MainActor in
+                    self.restartFreshFromFailedResume(reference: reference, pending: pending)
+                }
+                return
+            }
             let reason: String
             switch statusCode {
             case 404: reason = "File not found (404): \(urlPath)"
@@ -631,7 +773,8 @@ extension BackgroundDownloadCoordinator: URLSessionDownloadDelegate {
             // The transfer finished — any stale resume data for this URL is
             // now useless.
             Diagnostics.shared.breadcrumb("Downloaded file finalized", category: "hf-download")
-            Self.clearResumeData(for: downloadTask.originalRequest?.url
+            Self.clearResumeData(for: pending?.sourceURL
+                                       ?? downloadTask.originalRequest?.url
                                        ?? downloadTask.currentRequest?.url)
             finish(.success(destination))
         } catch {
@@ -712,12 +855,25 @@ extension BackgroundDownloadCoordinator: URLSessionDownloadDelegate {
             return
         }
         guard let error else { return }   // success path handled in didFinishDownloadingTo
-        // Persist URLSession's resume data so the next attempt for this URL
+        let nsError = error as NSError
+        let isCancelled = nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
+        let resumeKeyURL = completion.0?.sourceURL
+            ?? task.originalRequest?.url
+            ?? task.currentRequest?.url
+
+        if !isCancelled, let pending = completion.0, pending.usedResumeData,
+           !Self.isTransientNetworkError(error) {
+            Task { @MainActor in
+                self.restartFreshFromFailedResume(reference: reference, pending: pending)
+            }
+            return
+        }
+
+        // Persist valid URLSession resume data so the next attempt for this URL
         // continues where the transfer broke instead of restarting at byte 0.
-        if let resumeData = (error as NSError)
+        if let resumeData = nsError
             .userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
-            Self.storeResumeData(resumeData,
-                                 for: task.originalRequest?.url ?? task.currentRequest?.url)
+            Self.storeResumeData(resumeData, for: resumeKeyURL)
         }
         Task { @MainActor in self.completeTransfer(taskID: taskID, reference: reference,
             pending: completion.0, result: .failure(error)) }

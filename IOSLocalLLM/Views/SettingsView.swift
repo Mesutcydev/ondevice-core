@@ -654,7 +654,7 @@ struct SettingsView: View {
         let anyActive = center.models.contains { $0.state.isActive }
 
         if anyActive {
-            KStatusBadge(glyph: .download, label: "downloading", color: T.warn)
+            KStatusBadge(glyph: .download, label: "downloading", color: T.accent)
         } else if readyCount > 0 {
             KMono(text: "\(readyCount) on device", size: 10, color: T.ink3, mono: false)
         } else {
@@ -1100,6 +1100,22 @@ struct SettingsView: View {
             })
 
             Rectangle().fill(T.rule).frame(height: 1)
+            // Ask for a "table", "chart", "diagram", "checklist"… and the
+            // answer draws a native card. On-device turns include the card
+            // grammar only for those turns, so the context window is spared.
+            KRow(label: "Cards in answers", trailing: {
+                KToggle(isOn: $settings.answerCardsEnabled)
+            })
+
+            Rectangle().fill(T.rule).frame(height: 1)
+            // Hosted (Apple Private Cloud / external provider) turns carry
+            // the fuller card grammar (with tappable choices and forms) when
+            // opted in here.
+            KRow(label: "Cards via Private Cloud", trailing: {
+                KToggle(isOn: $settings.answerCardsHostedEnabled)
+            })
+
+            Rectangle().fill(T.rule).frame(height: 1)
             VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 KMono(text: "Response style", size: 11, color: T.ink3, mono: false)
                 Picker("", selection: Binding(
@@ -1295,8 +1311,9 @@ struct SettingsView: View {
                 ))
             } onResetTips: {
                 TipsManager.shared.resetAll()
+                ODBridge.shared.store.resetAllTips()
                 HapticManager.impact(.light)
-                ToastCenter.shared.info("Tips reset", detail: "First-use hints will show again.")
+                ToastCenter.shared.info("Tips reset", detail: "Workspace tips and the getting-started checklist will show again.")
             }
     }
 

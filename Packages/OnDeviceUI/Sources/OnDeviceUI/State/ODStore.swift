@@ -11,7 +11,9 @@ public final class ODStore: ObservableObject {
     @Published public private(set) var hasOpenChat = false
     @Published public var conversationsPresented = false
     @Published public var chatSearchRequested = false
+    @Published public var modelsDiscoverRequested = false
     @Published public var secondaryRoute: ODSecondaryRoute?
+    @Published public private(set) var dismissedTips: Set<String> = []
     @Published public var appearance: ODAppearancePreference = .system {
         didSet { appearanceDefaults?.set(appearance.rawValue, forKey: Self.appearancePreferenceKey) }
     }
@@ -85,17 +87,42 @@ public final class ODStore: ObservableObject {
     @Published public var onAction: ((ODAction) -> Void)?
 
     public static let appearancePreferenceKey = "com.ondevice.hermesui.appearance"
+    public static let dismissedTipsKey = "com.ondevice.guidance.dismissedTips"
     private let appearanceDefaults: UserDefaults?
+    private let tipsDefaults: UserDefaults?
 
     /// Pass nil for appearanceDefaults when the host already owns appearance persistence.
     public init(appearanceDefaults: UserDefaults? = .standard,
+                tipsDefaults: UserDefaults? = .standard,
                 onAction: ((ODAction) -> Void)? = nil) {
         self.appearanceDefaults = appearanceDefaults
+        self.tipsDefaults = tipsDefaults
         self.onAction = onAction
         if let rawValue = appearanceDefaults?.string(forKey: Self.appearancePreferenceKey),
            let preference = ODAppearancePreference(rawValue: rawValue) {
             self.appearance = preference
         }
+        if let stored = tipsDefaults?.stringArray(forKey: Self.dismissedTipsKey) {
+            self.dismissedTips = Set(stored)
+        }
+    }
+
+    public func isTipDismissed(_ tip: ODTipID) -> Bool {
+        dismissedTips.contains(tip.rawValue)
+    }
+
+    public func isTipVisible(_ tip: ODTipID) -> Bool {
+        !dismissedTips.contains(tip.rawValue)
+    }
+
+    public func dismissTip(_ tip: ODTipID) {
+        guard dismissedTips.insert(tip.rawValue).inserted else { return }
+        tipsDefaults?.set(Array(dismissedTips).sorted(), forKey: Self.dismissedTipsKey)
+    }
+
+    public func resetAllTips() {
+        dismissedTips.removeAll()
+        tipsDefaults?.removeObject(forKey: Self.dismissedTipsKey)
     }
     public var canPerformActions: Bool { onAction != nil }
     public var selectedModel: ODModel? { models.first { $0.id == selectedModelID } }

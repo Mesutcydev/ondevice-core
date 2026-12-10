@@ -14,6 +14,14 @@ of truth; generated Xcode project files mirror it.
 - `CLANG_ANALYZER_SECURITY_FLOATLOOPCOUNTER` to `YES`.
 - `CLANG_ANALYZER_SECURITY_INSECUREAPI_RAND` to `YES`.
 - `CLANG_ANALYZER_SECURITY_INSECUREAPI_STRCPY` to `YES`.
+- Runtime Enhanced Security v2 entitlements (`com.apple.security.hardened-process`,
+  `enhanced-security-version-string = "2"`, `hardened-heap`, `dyld-ro`,
+  `platform-restrictions-string = "2"`) on iOS and Mac Catalyst application
+  entitlements.
+- Container default data protection
+  (`com.apple.developer.default-data-protection = NSFileProtectionCompleteUntilFirstUserAuthentication`)
+  on iOS, keeping background downloads working while locked while sensitive
+  stores continue upgrading per-file protection.
 
 These checks are high-confidence and have no runtime cost.
 
@@ -23,13 +31,11 @@ None are explicitly disabled as a project policy.
 
 ## Deferred
 
-- `ENABLE_ENHANCED_SECURITY` and its hardened-process entitlements: defer until
-  the app target, extensions, Catalyst entitlements, CocoaPods, and generated
-  llama.cpp/whisper.cpp frameworks have a complete device and Catalyst test
-  matrix.
-- `ENABLE_POINTER_AUTHENTICATION`: external XCFramework slices are currently
-  built for arm64, not a verified arm64e distribution. Enabling this only for
-  app code would not establish end-to-end compatibility.
+- `ENABLE_ENHANCED_SECURITY` / `ENABLE_POINTER_AUTHENTICATION` build settings:
+  external XCFramework slices (`llama`, `whisper`, `ODMiniCPM`) are currently
+  built for arm64, not a verified arm64e distribution. Runtime hardened-process
+  entitlements are enabled independently above; defer pointer authentication
+  until all embedded XCFrameworks ship arm64e slices.
 - C bounds safety and C++ unsafe-buffer adoption: native inference code is
   pinned in upstream submodules and compiled into external frameworks. Adopt
   with upstream-compatible annotations and dedicated testing.

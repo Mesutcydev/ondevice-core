@@ -4,6 +4,7 @@ import OnDeviceUI
 /// Device is a secondary native workspace. Measurements come from the same host services.
 struct NativeDeviceView: View {
     var onOpenMenu: (() -> Void)? = nil
+    @EnvironmentObject private var store: ODStore
     @ObservedObject private var bridge = ODBridge.shared
     @ObservedObject private var center = ModelDownloadCenter.shared
     @ObservedObject private var assistant = CodingAssistantService.shared
@@ -17,6 +18,19 @@ struct NativeDeviceView: View {
     var body: some View {
         NavigationStack {
             List {
+                if store.isTipVisible(.device) {
+                    Section {
+                        ODGuidanceTipCard(
+                            tip: .device,
+                            symbol: "iphone",
+                            title: "Device health & tools",
+                            message: "Check live memory usage, heat, and free model storage here. Open Advanced tools below for benchmarks, model comparisons, and your Knowledge base.",
+                            guideTopic: "settings"
+                        )
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    }
+                }
                 Section("Current model") {
                     DisclosureGroup {
                         Text(assistant.activeSelectionID).font(.footnote).textSelection(.enabled)
@@ -82,6 +96,9 @@ struct NativeDeviceView: View {
                     }
                 } else {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    ODWorkspaceHelpButton(topic: "settings", workspaceTitle: "Device")
                 }
             }
             .onAppear { bridge.refresh() }

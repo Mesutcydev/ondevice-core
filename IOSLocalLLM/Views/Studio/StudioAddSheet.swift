@@ -47,8 +47,20 @@ struct StudioAddSheet: View {
                     action("Saved text", symbol: "text.badge.plus", detail: "\(snippetCount) saved snippets", run: onSnippets)
                 }
                 Section("Response") {
-                    Toggle("Think before answering", isOn: $thinkingEnabled)
-                    Toggle("Allow web lookups", isOn: $webLookupsAllowed)
+                    Toggle(isOn: $thinkingEnabled) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                            Text("Think before answering")
+                            Text("Shows step-by-step reasoning first; takes longer")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    Toggle(isOn: $webLookupsAllowed) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                            Text("Allow web lookups")
+                            Text("Searches the web when needed; uses the network")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                     NavigationLink {
                         StudioAnswerStyleView(temperature: $temperature, topP: $topP, topK: $topK,
                             repetitionPenalty: $repetitionPenalty, defaults: samplerDefaults)

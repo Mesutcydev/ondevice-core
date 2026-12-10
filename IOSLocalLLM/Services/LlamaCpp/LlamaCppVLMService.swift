@@ -229,7 +229,11 @@ final class LlamaCppVLMService: ObservableObject {
             } ?? false
         )
         if let reason = LFM3Catalog.unavailableReason(for: repoID)
-            ?? candidateDirectory.flatMap(Self.resolveLLMPath).flatMap({ LFM3Catalog.unavailableReason(for: $0) }) {
+            ?? candidateDirectory.flatMap(Self.resolveLLMPath).flatMap({ LFM3Catalog.unavailableReason(for: $0) })
+            ?? Qwen4Catalog.unavailableReason(for: repoID)
+            ?? candidateDirectory.flatMap(Self.resolveLLMPath).flatMap({ Qwen4Catalog.unavailableReason(for: $0) })
+            ?? MiniCPM5Catalog.unavailableReason(for: repoID)
+            ?? candidateDirectory.flatMap(Self.resolveLLMPath).flatMap({ MiniCPM5Catalog.unavailableReason(for: $0) }) {
             ToastCenter.shared.error("Vision model not supported yet", detail: reason)
             return
         }

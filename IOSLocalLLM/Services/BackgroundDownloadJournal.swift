@@ -74,12 +74,19 @@ struct BackgroundDownloadJob: Codable, Equatable, Sendable, Identifiable {
                   scope.contains(path: destination(for: file, home: home).path)
             else { throw CocoaError(.fileReadCorruptFile) }
             // A user-created symlink must not send downloaded bytes outside
-            // this model's tree or outside the current sandbox.
-            let resolved = destination(for: file, home: home).resolvingSymlinksInPath().path
-            guard resolved.hasPrefix(root(in: home).resolvingSymlinksInPath().path + "/"),
-                  resolved.hasPrefix(home.resolvingSymlinksInPath().path + "/")
+            // this model's tree or outside the current sandbox. Resolve the
+            // deepest existing ancestor first: on iOS/macOS, `resolvingSymlinksInPath()`
+            // leaves `/var` unexpanded when intermediate subdirectories (such as
+            // `UD-IQ1_S/`) have not been created yet, breaking prefix checks against
+            // an already-created `/private/var/...` root.
+            let fileDestination = destination(for: file, home: home)
+            let resolved = Self.resolvingExistingPrefix(of: fileDestination)
+            let resolvedRoot = Self.resolvingExistingPrefix(of: root(in: home))
+            let resolvedHome = Self.resolvingExistingPrefix(of: home)
+            guard resolved.hasPrefix(resolvedRoot + "/"),
+                  resolved.hasPrefix(resolvedHome + "/")
             else { throw CocoaError(.fileReadCorruptFile) }
-            var cursor = destination(for: file, home: home)
+            var cursor = fileDestination
             while cursor.path.hasPrefix(home.standardizedFileURL.path + "/") {
                 guard (try? FileManager.default.destinationOfSymbolicLink(atPath: cursor.path)) == nil
                 else { throw CocoaError(.fileReadCorruptFile) }
@@ -99,6 +106,23 @@ struct BackgroundDownloadJob: Codable, Equatable, Sendable, Identifiable {
         let path = url.standardizedFileURL.path
         guard path.hasPrefix(prefix) else { throw CocoaError(.fileReadCorruptFile) }
         return String(path.dropFirst(prefix.count))
+    }
+
+    private static func resolvingExistingPrefix(of url: URL) -> String {
+        let fm = FileManager.default
+        var existing = url.standardizedFileURL
+        var tail: [String] = []
+        while !fm.fileExists(atPath: existing.path) {
+            let parent = existing.deletingLastPathComponent()
+            if parent.path == existing.path { break }
+            tail.append(existing.lastPathComponent)
+            existing = parent
+        }
+        var resolved = existing.resolvingSymlinksInPath()
+        for component in tail.reversed() {
+            resolved.appendPathComponent(component)
+        }
+        return resolved.standardizedFileURL.path
     }
 
     private static func safeRelativePath(_ path: String) -> Bool {

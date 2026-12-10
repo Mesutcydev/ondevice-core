@@ -18,6 +18,7 @@ struct ContentView: View {
     @StateObject private var analysis: AnalysisService
 
     @State private var showSettings = false
+    @State private var presentedGuideRequest: UserGuideSheetRequest?
     /// Full searchable conversation list, opened from Home. The Assistant tab
     /// has its own copy behind a toolbar glyph; this is the entry point that
     /// does not vanish while a generation is running.
@@ -296,15 +297,28 @@ struct ContentView: View {
         // new one mounts — a spring animation here used to keep both subtrees
         // resident and bleed the assistant's cream T.bg onto the lens.
         .onChange(of: bridge.requestedTab) { _, newTab in
+            guard !legal.needsAnyAcceptance else { return }
             applyRequestedTab(newTab)
         }
         .onChange(of: legal.needsAnyAcceptance) { _, needsAcceptance in
-            if !needsAcceptance { bridge.receiveQueuedShare() }
+            guard !needsAcceptance else { return }
+            bridge.receiveQueuedShare()
+            if bridge.requestedTab != nil {
+                applyRequestedTab(bridge.requestedTab)
+            }
+            if bridge.requestedDownloads {
+                bridge.requestedDownloads = false
+                odBridge.store.selectedTab = .models
+                showModelDownloads = true
+            }
         }
         // Settings sheet
         .sheet(isPresented: $showSettings) {
             SettingsView(assistant: CodingAssistantService.shared)
                 // FastVLM status is now observed live inside SettingsView via FastVLMService.shared
+        }
+        .sheet(item: $presentedGuideRequest) { request in
+            UserGuideSheetView(initialChapterID: request.topic)
         }
         .sheet(isPresented: $showAssistantPicker) {
             AssistantModelPickerView(downloadedOnly: true)
@@ -370,7 +384,7 @@ struct ContentView: View {
             Task { await importModel(from: urls) }
         }
         .onChange(of: bridge.requestedDownloads, initial: true) { _, requested in
-            guard requested else { return }
+            guard requested, !legal.needsAnyAcceptance else { return }
             bridge.requestedDownloads = false
             odBridge.store.selectedTab = .models
             showModelDownloads = true
@@ -503,7 +517,7 @@ struct ContentView: View {
     private var lensHostSheetPresented: Bool {
         legal.needsAnyAcceptance || !settings.hasSeenOnboarding
             || showLensPhotoPicker || showVisualModelPicker || showLensPresets || showLensHistory
-            || showSettings || showHistory || showAssistantPicker || showVoiceEnginePicker
+            || showSettings || presentedGuideRequest != nil || showHistory || showAssistantPicker || showVoiceEnginePicker
             || showDiscovery || showStorageCleanup || showCoreAIPacks || showModelImport || showModelDownloads
             || showHFTokenSheet
             || modelSettingsTarget != nil || exportingModel != nil
@@ -543,6 +557,7 @@ struct ContentView: View {
         var routes = ODBridge.Routes()
 
         routes.openSettings = { odBridge.store.secondaryRoute = .settings }
+        routes.openUserGuide = { topic in presentedGuideRequest = UserGuideSheetRequest(topic: topic) }
         routes.openModelPicker = { showAssistantPicker = true }
         // The Models hub owns discovery, Core AI packs and storage; its
         // sections are assistant/lens/voice/image.

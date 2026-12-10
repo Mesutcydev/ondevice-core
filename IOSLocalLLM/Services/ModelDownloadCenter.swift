@@ -90,13 +90,17 @@ final class DownloadableModel: ObservableObject, Identifiable {
     /// under both roles even if this build lacks one or both loaders.
     nonisolated var supportedCategories: Set<Category> {
         var roles = declaredCategories
-        if LFM3Catalog.unavailableReason(for: sourceRepoID) != nil {
+        if LFM3Catalog.unavailableReason(for: sourceRepoID) != nil
+            || Qwen4Catalog.unavailableReason(for: sourceRepoID) != nil
+            || MiniCPM5Catalog.unavailableReason(for: sourceRepoID) != nil {
             roles.subtract([.assistant, .vlm])
         }
         if let destination = downloader?.destination {
-            if !LFM3Catalog.isEnabled, runtime == .llamaCpp,
+            if (!LFM3Catalog.isEnabled || !Qwen4Catalog.isEnabled || !MiniCPM5Catalog.isEnabled), runtime == .llamaCpp,
                let model = LocalModelFileValidator.ggufLLM(in: destination),
-               LFM3Catalog.unavailableReason(for: model.lastPathComponent) != nil {
+               LFM3Catalog.unavailableReason(for: model.lastPathComponent) != nil
+                || Qwen4Catalog.unavailableReason(for: model.lastPathComponent) != nil
+                || MiniCPM5Catalog.unavailableReason(for: model.lastPathComponent) != nil {
                 roles.subtract([.assistant, .vlm])
             }
             if LocalModelRegistry.unsupportedTextRuntimeReason(in: destination) != nil {
@@ -207,6 +211,16 @@ final class DownloadableModel: ObservableObject, Identifiable {
         if Bonsai25Catalog.isPTQ1(sourceRepoID),
            MemoryAdvisor.deviceTotalRAM < Bonsai25Catalog.ptq1MinimumPhysicalMemory {
             ToastCenter.shared.error("Model needs more memory", detail: Bonsai25Catalog.ptq1MemoryRequirement)
+            return
+        }
+        if Qwen4Catalog.isUDIQ1S(sourceRepoID),
+           MemoryAdvisor.deviceTotalRAM < Qwen4Catalog.minimumPhysicalMemory {
+            ToastCenter.shared.error("Model needs more memory", detail: Qwen4Catalog.memoryRequirement)
+            return
+        }
+        if MiniCPM5Catalog.isCuratedQ4KM(sourceRepoID),
+           MemoryAdvisor.deviceTotalRAM < MiniCPM5Catalog.minimumPhysicalMemory {
+            ToastCenter.shared.error("Model needs more memory", detail: MiniCPM5Catalog.memoryRequirement)
             return
         }
         if let compatibility = platformCompatibility,
@@ -900,7 +914,11 @@ final class ModelDownloadCenter: ObservableObject {
                             ? LFM3Catalog.text.revision
                             : (preset.repoID == Bonsai25Catalog.ptq1RepoID
                                 ? Bonsai25Catalog.ptq1Revision
-                                : (Edge0ModelFamily.resolve(repoID: preset.repoID)?.pinnedRevision ?? "main"))
+                                : (preset.repoID == Qwen4Catalog.udIQ1SRepoID
+                                    ? Qwen4Catalog.udIQ1SRevision
+                                    : (preset.repoID == MiniCPM5Catalog.repoID
+                                        ? MiniCPM5Catalog.revision
+                                        : (Edge0ModelFamily.resolve(repoID: preset.repoID)?.pinnedRevision ?? "main"))))
                     )
                     if preset.repoID == LFM3Catalog.text.repoID {
                         downloader.fileAllowlist = LFM3Catalog.text.fileAllowlist
@@ -910,6 +928,16 @@ final class ModelDownloadCenter: ObservableObject {
                     // validated, iPhone-sized download.
                     if preset.repoID == Bonsai25Catalog.ptq1RepoID {
                         downloader.fileAllowlist = Bonsai25Catalog.ptq1FileAllowlist
+                    }
+                    // Fetch only the two UD-IQ1_S shards (9.75 GB decoder +
+                    // 11.52 GB SSD-lazy PLE) instead of the entire GGUF repo.
+                    if preset.repoID == Qwen4Catalog.udIQ1SRepoID {
+                        downloader.fileAllowlist = Qwen4Catalog.udIQ1SFileAllowlist
+                    }
+                    // Fetch only the official Q4_K_M quant (9.12 GB) instead of
+                    // the 30 GB BF16 and 16 GB Q8_0 files in the same repo.
+                    if preset.repoID == MiniCPM5Catalog.repoID {
+                        downloader.fileAllowlist = MiniCPM5Catalog.q4KMFileAllowlist
                     }
                     // One packed checkpoint + tokenizer/config. The repo may
                     // carry extra artifacts; a complete runnable model is
@@ -949,7 +977,11 @@ final class ModelDownloadCenter: ObservableObject {
                     ? "Liquid AI's compact local text model. LFM Open License v1.0 applies, including a commercial revenue threshold."
                     : (preset.repoID == Bonsai25Catalog.ptq1RepoID
                         ? "PrismML's ternary 27B at 1.75 bits per weight, text only. Runs through the app's patched llama.cpp runtime with a 4K window; the 6 GB file fits the Metal budget on 12 GB phones. Apache-2.0, based on Qwen3.8-27B."
-                        : nil),
+                        : (preset.repoID == Qwen4Catalog.udIQ1SRepoID
+                            ? "Alibaba's Qwen4-35B-A3B hybrid MoE (3.8B active) in Unsloth's Dynamic UD-IQ1_S GGUF. Streams the 11.5 GB per-layer n-gram table lazily from SSD and offloads routed experts on 12 GB iPhones while keeping attention and shared experts on Metal; runs full Metal on high-memory Macs. Apache-2.0."
+                            : (preset.repoID == MiniCPM5Catalog.repoID
+                                ? "OpenBMB's MiniCPM5-15B-A2.5B sparse MoE (2.5B active) in official Q4_K_M GGUF. Runs hybrid Metal + CPU MoE on 8 GB+ and 12 GB+ iPhones with ~1.2 GB Metal residency and full Metal on 16 GB+ Apple Silicon Macs, with native reasoning and tool-use support. Apache-2.0."
+                                : nil))),
                 runtime: preset.runtime,
                 approxRAMBytes: preset.approxRAMBytes,
                 contextWindowTokens: preset.contextWindowTokens,
@@ -1415,6 +1447,8 @@ final class ModelDownloadCenter: ObservableObject {
             return
         }
         resetActiveSelections(for: model)
+        InstalledModelRegistry.shared.remove(repoID: model.sourceRepoID)
+        LocalModelRegistry.invalidateMemoryMetadataCache()
         // Custom (HF-searched / imported) models also leave the catalog —
         // built-in entries stay so the user can re-download.
         if !model.isRequired {

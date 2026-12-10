@@ -54,7 +54,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "2.3.2"
+    MARKETING_VERSION: "2.6"
     # Restored product owner's team. Release packaging can override this value
     # with its explicit TEAM_ID argument; forks must select their own team.
     DEVELOPMENT_TEAM: PUH4GMFV56
@@ -89,21 +89,28 @@ settings:
       - "$(BUILT_PRODUCTS_DIR)"
       - "$(SDKROOT)/System/iOSSupport/usr/lib"
       - "$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/maccatalyst"
-    # The default stays on the validated shared runtime. LFM3 experiments can
-    # explicitly select a separate framework without replacing that artifact.
-    ONDEVICE_LLAMA_FRAMEWORK_DIR: "$(SRCROOT)/build/ClassifierNative"
-    ONDEVICE_LLAMA_SOURCE: "$(SRCROOT)/build/ClassifierNative/cache/llama.cpp-c83f3058b6f876f2f7e6ccbada858b2446860c85"
-    ONDEVICE_LFM3_SWIFT_FLAG: ""
-    # Enables the Ternary Bonsai 2.5 27B PTQ1_0 catalog entry. Only valid with
-    # build/LFM3OmniPrismNative (b11960 + the tracked PTQ1_0 patch).
-    ONDEVICE_BONSAI25_SWIFT_FLAG: ""
+    # Default to the shipping Qwen4 + LFM3-Omni + Ternary Bonsai 2.5 PTQ1_0
+    # runtime (build/Qwen4PrismNative + build/qwen4-port/llama.cpp, llama.cpp
+    # b13032 + tracked PTQ1_0 patch) so Xcode and device builds recognize and
+    # load installed Qwen4, Bonsai 2.5, and LFM3-Omni models. Older runtime
+    # trees can still be selected by overriding these keys.
+    ONDEVICE_LLAMA_FRAMEWORK_DIR: "$(SRCROOT)/build/Qwen4PrismNative"
+    ONDEVICE_LLAMA_SOURCE: "$(SRCROOT)/build/qwen4-port/llama.cpp"
+    ONDEVICE_LFM3_SWIFT_FLAG: "LFM3_EXPERIMENTAL"
+    # Enables the Ternary Bonsai 2.5 27B PTQ1_0 catalog entry. Valid with
+    # build/Qwen4PrismNative (b13032 + PTQ1_0) or build/LFM3OmniPrismNative
+    # (b11960 + PTQ1_0).
+    ONDEVICE_BONSAI25_SWIFT_FLAG: "BONSAI25_PTQ1"
+    # Enables Qwen4 catalog entries and b13032 lazy PLE SSD streaming. Only
+    # valid with build/Qwen4PrismNative.
+    ONDEVICE_QWEN4_SWIFT_FLAG: "QWEN4_RUNTIME"
     # whisper.cpp headers and framework come from one root, so they cannot
     # mismatch. build/WhisperNative (scripts/bootstrap_whisper_runtime.py)
     # holds v1.9.5 in the same layout as the pinned 1.8.4 submodule.
     ONDEVICE_WHISPER_ROOT: "$(SRCROOT)/ThirdParty/whisper.cpp"
-    # LFM3_OMNI compiles the b11960-only LFM3-Omni code; only valid with
-    # the build/LFM3OmniNative runtime (checked by the pre-build script).
-    ONDEVICE_LFM3_OMNI_SWIFT_FLAG: ""
+    # LFM3_OMNI compiles the b11960+ LFM3-Omni code; only valid with
+    # build/Qwen4PrismNative, build/LFM3OmniPrismNative, or build/LFM3OmniNative.
+    ONDEVICE_LFM3_OMNI_SWIFT_FLAG: "LFM3_OMNI"
   configs:
     Release:
       SWIFT_OPTIMIZATION_LEVEL: "-O"
@@ -154,6 +161,10 @@ targets:
       # redistributed. The downloaded model must provide its own metadata.
       - path: IOSLocalLLM/PrivacyInfo.xcprivacy
       - path: IOSLocalLLM/Resources/Localization/WebTriggerKeywords.json
+      # OpenMono typeface (SIL OFL 1.1) — code blocks and technical labels.
+      # Registered for SwiftUI via UIAppFonts in IOSLocalLLM/Info.plist.
+      - path: IOSLocalLLM/Fonts
+        buildPhase: resources
       # CMU Pronouncing Dictionary — trimmed (primary pronunciations only,
       # 126K entries, 3.2 MB plain text). Used by PhonemizerEN to convert
       # English text to IPA phonemes for the neural TTS engines (Kokoro,
@@ -186,6 +197,12 @@ targets:
         # bump HERE first, then `xcodegen` to propagate.
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        # Custom fonts registered for SwiftUI (IOSLocalLLM/Fonts bundle root).
+        UIAppFonts:
+          - OpenMono-Regular.ttf
+          - OpenMono-Medium.ttf
+          - OpenMono-SemiBold.ttf
+          - OpenMono-Bold.ttf
         # Standard HTTPS only — answers the ASC export-compliance question
         # automatically so review submission doesn't stall on it.
         ITSAppUsesNonExemptEncryption: false
@@ -199,6 +216,10 @@ targets:
         # iOS 14+ refuses undeclared Bonjour advertisements.
         NSBonjourServices:
           - _localllm._tcp
+        # BGContinuedProcessingTask wildcard identifier for user-initiated GPU /
+        # Neural Engine inference when the corresponding portal capability is enabled.
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.token.TokenAI.continued-inference.*
         NSSpeechRecognitionUsageDescription: "Token AI uses speech recognition to turn your speech into text for voice conversations and dictation."
         # The share sheet's "Save Image" action (Image studio results) runs in
         # this process; without this key iOS terminates the app on that tap.
@@ -228,19 +249,21 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLM/IOSLocalLLM.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "121"
+        CURRENT_PROJECT_VERSION: "130"
         # Release uses public-distribution entitlements. PCC is optional and
         # requires Apple's managed grant; the App Store script can select the
         # PCC variant without overriding the share extension's entitlements.
         ONDEVICE_DISTRIBUTION_ENTITLEMENTS: IOSLocalLLM/IOSLocalLLM-AppStore.entitlements
+        ONDEVICE_CATALYST_ENTITLEMENTS: IOSLocalLLM/IOSLocalLLM-Catalyst.entitlements
         ONDEVICE_MODEL_POLICY: APP_STORE
         ONDEVICE_RESEARCH_BUILD: NO
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
-        # PCC symbols exist only in the iOS 27 SDK. Enable the implementation
-        # and its capability automatically for iOS 27 device/simulator builds;
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG) $(ONDEVICE_QWEN4_SWIFT_FLAG)"
+        # PCC symbols exist only in the iOS/macOS 27 SDK. Enable the implementation
+        # and its capability automatically for 27 device/simulator/Catalyst builds;
         # Xcode 26 and iOS 18–26 builds keep the existing local-only binary.
-        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
-        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG) $(ONDEVICE_QWEN4_SWIFT_FLAG)"
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG) $(ONDEVICE_QWEN4_SWIFT_FLAG)"
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=macosx27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG) $(ONDEVICE_QWEN4_SWIFT_FLAG)"
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos27.*]": IOSLocalLLM/IOSLocalLLM-PCC.entitlements
         # iOS stays iPhone-only (family 1) so the iPhone app is unchanged.
         # Mac Catalyst is built against the macosx SDK and *requires* the
@@ -261,8 +284,10 @@ targets:
         # Catalyst must match the iOS 27 Core AI floor.
         MACOSX_DEPLOYMENT_TARGET: "27.0"
         # Use a Catalyst-specific entitlements set (App Sandbox + camera/
-        # mic/network) on the macOS SDK; the iOS entitlements are untouched.
-        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": IOSLocalLLM/IOSLocalLLM-Catalyst.entitlements
+        # mic/network/bookmarks) on the macOS SDK; the iOS entitlements are untouched.
+        # Switch ONDEVICE_CATALYST_ENTITLEMENTS to IOSLocalLLM-Catalyst-PCC.entitlements
+        # once Apple grants Private Cloud Compute on macOS.
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "$(ONDEVICE_CATALYST_ENTITLEMENTS)"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Keep the existing OnDeviceMax icon as the Token AI default (AppIcon). The previous
         # pink mark ships as AppIconClassic so users can switch back in
@@ -297,11 +322,13 @@ targets:
           ENABLE_TESTABILITY: YES
         Release:
           ENABLE_TESTABILITY: NO
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_MODEL_POLICY) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
-          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
-          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG)"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(ONDEVICE_MODEL_POLICY) $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG) $(ONDEVICE_QWEN4_SWIFT_FLAG)"
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG) $(ONDEVICE_QWEN4_SWIFT_FLAG)"
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG) $(ONDEVICE_QWEN4_SWIFT_FLAG)"
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=macosx27.*]": "$(inherited) $(ONDEVICE_MODEL_POLICY) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG) $(ONDEVICE_QWEN4_SWIFT_FLAG)"
           CODE_SIGN_ENTITLEMENTS: "$(ONDEVICE_DISTRIBUTION_ENTITLEMENTS)"
           "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos27.*]": "$(ONDEVICE_DISTRIBUTION_ENTITLEMENTS)"
+          "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "$(ONDEVICE_CATALYST_ENTITLEMENTS)"
     dependencies:
       - package: OnDeviceUI
         product: OnDeviceUI
@@ -369,27 +396,48 @@ targets:
       - name: Verify experimental LFM3 runtime
         script: |
           set -e
-          # The PTQ1_0 catalog entry needs its runtime; the runtime only exists
-          # for this entry. Refuse either half on its own.
+          # Validate feature flags against the selected llama.cpp runtime tree.
           if [ "${ONDEVICE_BONSAI25_SWIFT_FLAG}" != "" ] && [ "${ONDEVICE_BONSAI25_SWIFT_FLAG}" != "BONSAI25_PTQ1" ]; then
             echo "error: unsupported ONDEVICE_BONSAI25_SWIFT_FLAG: ${ONDEVICE_BONSAI25_SWIFT_FLAG}" >&2
             exit 1
           fi
-          if [ "${ONDEVICE_BONSAI25_SWIFT_FLAG}" = "BONSAI25_PTQ1" ]; then
-            if [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" != "${SRCROOT}/build/LFM3OmniPrismNative" ]; then
-              echo "error: BONSAI25_PTQ1 requires ONDEVICE_LLAMA_FRAMEWORK_DIR=build/LFM3OmniPrismNative" >&2
+          if [ "${ONDEVICE_QWEN4_SWIFT_FLAG}" != "" ] && [ "${ONDEVICE_QWEN4_SWIFT_FLAG}" != "QWEN4_RUNTIME" ]; then
+            echo "error: unsupported ONDEVICE_QWEN4_SWIFT_FLAG: ${ONDEVICE_QWEN4_SWIFT_FLAG}" >&2
+            exit 1
+          fi
+          if [ "${ONDEVICE_QWEN4_SWIFT_FLAG}" = "QWEN4_RUNTIME" ]; then
+            if [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" != "${SRCROOT}/build/Qwen4PrismNative" ]; then
+              echo "error: QWEN4_RUNTIME requires ONDEVICE_LLAMA_FRAMEWORK_DIR=build/Qwen4PrismNative" >&2
               exit 1
             fi
-            test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/bonsai25-port/llama.cpp"
-            test -d "${SRCROOT}/build/LFM3OmniPrismNative/llama.xcframework"
+            test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/qwen4-port/llama.cpp"
+            test -d "${SRCROOT}/build/Qwen4PrismNative/llama.xcframework"
+          fi
+          if [ "${ONDEVICE_BONSAI25_SWIFT_FLAG}" = "BONSAI25_PTQ1" ]; then
+            if [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/Qwen4PrismNative" ]; then
+              test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/qwen4-port/llama.cpp"
+              test -d "${SRCROOT}/build/Qwen4PrismNative/llama.xcframework"
+            elif [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/LFM3OmniPrismNative" ]; then
+              test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/bonsai25-port/llama.cpp"
+              test -d "${SRCROOT}/build/LFM3OmniPrismNative/llama.xcframework"
+            else
+              echo "error: BONSAI25_PTQ1 requires ONDEVICE_LLAMA_FRAMEWORK_DIR=build/Qwen4PrismNative or build/LFM3OmniPrismNative" >&2
+              exit 1
+            fi
           fi
           if [ "${ONDEVICE_LFM3_SWIFT_FLAG}" = "LFM3_EXPERIMENTAL" ]; then
-            # b11960 (LFM3-Omni), the PTQ1_0 port of b11960, or the earlier
-            # b11938 runtime, never a mix. The LFM3_OMNI code needs b11960
-            # headers and vice versa.
-            if [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/LFM3OmniPrismNative" ]; then
+            # b13032+PTQ1_0 (Qwen4 + Omni + Bonsai 2.5), b11960+PTQ1_0,
+            # b11960 (LFM3-Omni), or earlier b11938 — never a mix.
+            if [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/Qwen4PrismNative" ]; then
+              test "${ONDEVICE_QWEN4_SWIFT_FLAG}" = "QWEN4_RUNTIME"
+              test "${ONDEVICE_BONSAI25_SWIFT_FLAG}" = "BONSAI25_PTQ1"
+              test "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}" = "LFM3_OMNI"
+              test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/qwen4-port/llama.cpp"
+              test -d "${SRCROOT}/build/Qwen4PrismNative/llama.xcframework"
+            elif [ "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/LFM3OmniPrismNative" ]; then
               # PTQ1_0 port: b11960 source plus the tracked patch. Built by
               # scripts/build_bonsai25_runtime.sh; never replaces LFM3OmniNative.
+              test -z "${ONDEVICE_QWEN4_SWIFT_FLAG}"
               test "${ONDEVICE_BONSAI25_SWIFT_FLAG}" = "BONSAI25_PTQ1"
               test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/bonsai25-port/llama.cpp"
               test -d "${SRCROOT}/build/LFM3OmniPrismNative/llama.xcframework"
@@ -397,16 +445,19 @@ targets:
               test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/LFM3OmniNative/cache/llama.cpp-8642541b255bfb5dc39cd351a178be09013a55d6"
               test "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}" = "LFM3_OMNI"
               test -z "${ONDEVICE_BONSAI25_SWIFT_FLAG}"
+              test -z "${ONDEVICE_QWEN4_SWIFT_FLAG}"
               python3 "${SRCROOT}/scripts/bootstrap_lfm3_omni_runtime.py" --check
             else
               test "${ONDEVICE_LLAMA_FRAMEWORK_DIR}" = "${SRCROOT}/build/LFM3Native"
               test "${ONDEVICE_LLAMA_SOURCE}" = "${SRCROOT}/build/LFM3Native/cache/llama.cpp-19cce6919992fdffd92e0ac152caaf1e2b8f254e"
               test -z "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}"
               test -z "${ONDEVICE_BONSAI25_SWIFT_FLAG}"
+              test -z "${ONDEVICE_QWEN4_SWIFT_FLAG}"
               python3 "${SRCROOT}/scripts/bootstrap_lfm3_runtime.py" --check
             fi
           else
             test -z "${ONDEVICE_LFM3_OMNI_SWIFT_FLAG}"
+            test -z "${ONDEVICE_QWEN4_SWIFT_FLAG}"
           fi
         basedOnDependencyAnalysis: false
 
@@ -559,7 +610,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "121"
+        CURRENT_PROJECT_VERSION: "130"
         APPLICATION_EXTENSION_API_ONLY: YES
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_EMIT_LOC_STRINGS: YES
@@ -594,7 +645,7 @@ targets:
         INFOPLIST_FILE: DownloadActivityExtension/Info.plist
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "121"
+        CURRENT_PROJECT_VERSION: "130"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1"

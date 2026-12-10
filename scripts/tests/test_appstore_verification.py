@@ -226,6 +226,20 @@ class DistributionProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "App Group"):
             self.verify()
 
+    def testWildcardProfileGrantsSatisfyStringAndArrayEntitlements(self):
+        self.entitlements["com.apple.developer.associated-domains"] = ["applinks:mesut.uk"]
+        self.profile["Entitlements"]["com.apple.developer.associated-domains"] = "*"
+        self.verify()
+
+    def testRequiredRuntimeMemoryEntitlementsAreEnforced(self):
+        for key in ("com.apple.developer.kernel.increased-memory-limit",
+                    "com.apple.developer.kernel.extended-virtual-addressing"):
+            with self.subTest(key=key):
+                saved = self.entitlements.pop(key)
+                with self.assertRaisesRegex(ValueError, key):
+                    self.verify()
+                self.entitlements[key] = saved
+
 
 if __name__ == "__main__":
     unittest.main()

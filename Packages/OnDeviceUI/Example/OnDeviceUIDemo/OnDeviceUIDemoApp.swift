@@ -215,6 +215,8 @@ private final class DemoSession: ObservableObject {
             showNotice("Camera settings", "The demo does not own a camera session.")
         case .openSettings:
             showNotice("Host settings", "Connect this intent to the app's existing configuration. Appearance already works in the supplied Settings screen.")
+        case .openUserGuide(let topic):
+            showNotice("User guide", topic.map { "Opens guide chapter: \($0)." } ?? "Opens the User Guide index.")
         case .openModelPicker:
             store.selectedTab = .models
         case .openDiscovery:

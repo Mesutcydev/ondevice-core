@@ -200,7 +200,7 @@ struct AssistantModelSettingsView: View {
                 )
 
                 Section {
-                    Toggle("Customize this model", isOn: $isCustomized)
+                    Toggle("Customize this model", isOn: customizedBinding)
                 } footer: {
                     Text(hasPublisherDefaults
                          ? "Off uses defaults for this model with your other Assistant settings. Turn it on to save an independent profile for this model."
@@ -222,6 +222,7 @@ struct AssistantModelSettingsView: View {
                     Section {
                         Button(hasPublisherDefaults ? "Reset to model defaults" : "Reset to app defaults", role: .destructive) {
                             isCustomized = false
+                            store.reset(repositoryID: target.repositoryID)
                             HapticManager.selection()
                         }
                     }
@@ -238,19 +239,26 @@ struct AssistantModelSettingsView: View {
         .task(id: target.id) {
             load()
         }
-        .onChange(of: isCustomized) { _, customized in
-            guard hasLoaded else { return }
-            if customized {
-                draft = baseline
-                saveDraft()
-            } else {
-                store.reset(repositoryID: target.repositoryID)
-            }
-        }
         .onChange(of: draft) { _, _ in
             guard hasLoaded, isCustomized else { return }
             saveDraft()
         }
+    }
+
+    private var customizedBinding: Binding<Bool> {
+        Binding(
+            get: { isCustomized },
+            set: { customized in
+                isCustomized = customized
+                guard hasLoaded else { return }
+                if customized {
+                    draft = baseline
+                    saveDraft()
+                } else {
+                    store.reset(repositoryID: target.repositoryID)
+                }
+            }
+        )
     }
 
     private var displayedSettings: AssistantModelGenerationSettings {

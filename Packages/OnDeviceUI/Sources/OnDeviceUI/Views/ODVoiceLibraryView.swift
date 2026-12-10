@@ -26,9 +26,21 @@ struct ODVoiceLibraryView: View {
             List {
                 Section {
                     if !searchFocused && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        selectedVoiceSummary
-                            .listRowInsets(EdgeInsets(top: ODLayout.elementGap, leading: ODLayout.pageInset, bottom: ODLayout.elementGap, trailing: ODLayout.pageInset))
-                            .listRowSeparator(.hidden)
+                        VStack(alignment: .leading, spacing: ODLayout.labelGap) {
+                            ODGuidanceTipCard(
+                                tip: .voice,
+                                symbol: "waveform",
+                                title: "Hands-free local voice",
+                                message: "Preview and pick a voice below, then tap Start conversation. Switch speech engines anytime from the top-right slider menu.",
+                                highlights: [
+                                    "Minimizing a live session keeps voice running while you visit other workspaces."
+                                ],
+                                guideTopic: "voice"
+                            )
+                            selectedVoiceSummary
+                        }
+                        .listRowInsets(EdgeInsets(top: ODLayout.elementGap, leading: ODLayout.pageInset, bottom: ODLayout.elementGap, trailing: ODLayout.pageInset))
+                        .listRowSeparator(.hidden)
                     }
                 }
                 .listRowBackground(Color.clear)
@@ -104,6 +116,12 @@ struct ODVoiceLibraryView: View {
                             .disabled(!store.capabilities.canSelectEngine)
                         }
                         Section {
+                            if store.capabilities.canOpenUserGuide {
+                                Button(ODLocalizedString("Voice guide"), systemImage: "book.closed") {
+                                    store.send(.openUserGuide(topic: "voice"))
+                                }
+                                .accessibilityIdentifier("guidance.help.voice")
+                            }
                             Button(ODLocalizedString("Settings"), systemImage: "gearshape") { store.secondaryRoute = .settings }
                         }
                     }

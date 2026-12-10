@@ -26,6 +26,16 @@ struct CoreAIClassifierWorkbenchView: View {
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(alignment: .leading, spacing: ODLayout.groupGap) {
+                        ODGuidanceTipCard(
+                            tip: .classifiers,
+                            symbol: "checklist",
+                            title: "What Classifiers do",
+                            message: "Turn text or an image into a structured Choice, Score, or Yes / No decision on this iPhone.",
+                            highlights: [
+                                "Activating a classifier temporarily unloads your chat model to free memory."
+                            ],
+                            guideTopic: "classifiers"
+                        )
                         ClassifierPrintStage(phase: controller.phase, isLoaded: controller.isActiveSelection,
                             result: controller.printedResult, isStale: controller.isResultStale,
                             isWatching: editing, onActivate: {
@@ -78,6 +88,9 @@ struct CoreAIClassifierWorkbenchView: View {
             .toolbar {
                 if !sidebarPinned {
                     ToolbarItem(placement: .topBarLeading) { ODAppMenuButton(action: onOpenMenu) }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    ODWorkspaceHelpButton(topic: "classifiers", workspaceTitle: "Classifiers")
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     ODKeyboardDismissKey(focus: $editing)

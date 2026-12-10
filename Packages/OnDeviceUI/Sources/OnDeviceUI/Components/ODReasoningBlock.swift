@@ -6,8 +6,15 @@ public struct ODReasoningBlock: View {
     public let isOpen: Bool
     public let seconds: Int?
     public let startedAt: Date?
-    @State private var expanded = false
+    @State private var userExpanded: Bool? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Live reasoning streams open automatically once text arrives, then
+    /// collapses into the timed disclosure when the answer starts unless the
+    /// user explicitly chose otherwise.
+    private var isExpanded: Bool {
+        userExpanded ?? (isOpen && !content.isEmpty)
+    }
 
     public init(content: String, isOpen: Bool, seconds: Int? = nil, startedAt: Date? = nil) {
         self.content = content
@@ -19,7 +26,9 @@ public struct ODReasoningBlock: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { expanded.toggle() }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                    userExpanded = !isExpanded
+                }
             } label: {
                 HStack(spacing: ODLayout.elementGap) {
                     if isOpen {
@@ -40,12 +49,12 @@ public struct ODReasoningBlock: View {
                         .font(.system(.caption, design: .monospaced, weight: .medium))
                         .foregroundStyle(ODPalette.secondary)
                     }
-                    if isOpen && !expanded {
+                    if isOpen && !isExpanded {
                         ODStreamingText(content: "", font: .caption, color: ODPalette.secondary)
                             .fixedSize()
                     }
                     Rectangle().fill(ODPalette.line).frame(height: 1).accessibilityHidden(true)
-                    Text(expanded ? "Hide" : "Show", bundle: .module)
+                    Text(isExpanded ? "Hide" : "Show", bundle: .module)
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(ODPalette.secondary)
                 }
@@ -54,18 +63,27 @@ public struct ODReasoningBlock: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(Text(odKey: expanded ? "Expanded" : "Collapsed"))
+            .accessibilityValue(Text(odKey: isExpanded ? "Expanded" : "Collapsed"))
             .accessibilityIdentifier("chat.reasoning")
 
-            if expanded && isOpen {
+            if isExpanded && isOpen {
                 ODStreamingText(content: content, font: .subheadline,
                                 color: ODPalette.secondary, lineSpacing: 5)
+                    .padding(.leading, ODLayout.labelGap)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(ODPalette.line).frame(width: 2)
+                    }
                     .padding(.top, ODLayout.unit)
                     .padding(.bottom, ODLayout.elementGap)
-            } else if expanded {
+            } else if isExpanded {
                 Rectangle().fill(ODPalette.line).frame(height: 1)
                     .padding(.vertical, ODLayout.unit).accessibilityHidden(true)
                 reasoningText.textSelection(.enabled)
+            }
+        }
+        .onChange(of: isOpen) { wasOpen, nowOpen in
+            if wasOpen && !nowOpen && userExpanded == false {
+                userExpanded = nil
             }
         }
     }

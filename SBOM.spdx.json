@@ -2,10 +2,10 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ios-local-llm-2.3.2-source",
-  "documentNamespace": "https://github.com/Mesutcydev/ios-local-llm/sbom/2.3.2/2026-12-02",
+  "name": "ios-local-llm-2.6-source",
+  "documentNamespace": "https://github.com/Mesutcydev/ios-local-llm/sbom/2.6/2026-12-10",
   "creationInfo": {
-    "created": "2026-12-02T00:00:00Z",
+    "created": "2026-12-10T00:00:00Z",
     "creators": [
       "Tool: manual-lockfile-inventory",
       "Organization: iOS Local LLM contributors"
@@ -19,7 +19,7 @@
     {
       "name": "ios-local-llm",
       "SPDXID": "SPDXRef-Package-ios-local-llm",
-      "versionInfo": "2.3.2",
+      "versionInfo": "2.6",
       "downloadLocation": "git+https://github.com/Mesutcydev/ios-local-llm.git",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT AND LicenseRef-Apple-Sample-Code AND LicenseRef-CMUdict",
@@ -249,7 +249,7 @@
     {
       "name": "OnDeviceUI",
       "SPDXID": "SPDXRef-Package-ondevice-ui",
-      "versionInfo": "2.3.2",
+      "versionInfo": "2.5",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT",
@@ -265,6 +265,57 @@
       "licenseConcluded": "MIT",
       "licenseDeclared": "MIT",
       "copyrightText": "Copyright 2026 Mesut and VoiceAgentOrb contributors"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-openmono",
+      "copyrightText": "Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis). Copyright (c) 2025, Ahmed Hatem. Copyright (c) 2026, Anomaly.",
+      "downloadLocation": "https://github.com/anomalyco/openmono",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/anomalyco/openmono",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "OFL-1.1",
+      "licenseDeclared": "OFL-1.1",
+      "name": "OpenMono",
+      "versionInfo": "1.001",
+      "comment": "Bundled typeface (Regular/Medium/SemiBold/Bold TTF) for code blocks and technical labels. Full license text bundled at LICENSES/OpenMono-SIL-OFL-1.1.txt."
+    },
+    {
+      "name": "llama.cpp b13032 Qwen4 + PTQ1_0 + LFM3-Omni runtime",
+      "SPDXID": "SPDXRef-Package-llama-cpp-b13032-runtime",
+      "versionInfo": "b13032+ptq1_0",
+      "downloadLocation": "git+https://github.com/ggml-org/llama.cpp.git@845648f8a0a74c018feeb2209df046b16cb7522a",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "comment": "Pinned upstream b13032 source with tracked Patches/llama.cpp-b13032-ptq1_0.patch built by scripts/build_qwen4_runtime.sh. Generated XCFramework is excluded from Git."
+    },
+    {
+      "name": "Qwen4-35B-A3B",
+      "SPDXID": "SPDXRef-Package-qwen4-35b-a3b-model",
+      "versionInfo": "85a51187d937d87d799be9a10fa30732ee31432c",
+      "downloadLocation": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "Alibaba Qwen Team",
+      "comment": "Optional user-downloaded GGUF model weights (not bundled in Git or app archive). Full license text at LICENSES/Models/Qwen4-35B-A3B-LICENSE.txt."
+    },
+    {
+      "name": "MiniCPM5-15B-A2.5B",
+      "SPDXID": "SPDXRef-Package-minicpm5-15b-a25b-model",
+      "versionInfo": "9f0e57b2c67d789c4d746ea10090653fa37886c9",
+      "downloadLocation": "https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B-GGUF",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "OpenBMB",
+      "comment": "Optional user-downloaded GGUF model weights (not bundled in Git or app archive). Full license text at LICENSES/Models/MiniCPM5-15B-A2.5B-LICENSE.txt."
     },
     {
       "name": "llama.cpp b11558 shared classifier/chat/vision runtime",
@@ -379,6 +430,31 @@
       "spdxElementId": "SPDXRef-Package-ios-local-llm",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-Package-voice-agent-orb"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ios-local-llm",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-ondevice-ui"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ios-local-llm",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-openmono"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ios-local-llm",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-llama-cpp-b13032-runtime"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-qwen4-35b-a3b-model",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ios-local-llm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-minicpm5-15b-a25b-model",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ios-local-llm"
     },
     {
       "spdxElementId": "SPDXRef-Package-ios-local-llm",

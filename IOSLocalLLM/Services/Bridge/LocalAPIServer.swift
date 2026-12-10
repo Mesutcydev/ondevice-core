@@ -916,9 +916,22 @@ enum LocalAPIToolCalling {
         let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return true }
 
+        // Thinking models (Qwen 4, Qwen 3.5, LFM3) may emit a tool call after
+        // `</think>`. Keep buffering while thinking, then check post-reasoning.
+        let candidate: String
+        if trimmed.hasPrefix("<think>") || "<think>".hasPrefix(trimmed) {
+            guard let end = trimmed.range(of: "</think>") else { return true }
+            let after = trimmed[end.upperBound...]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if after.isEmpty { return true }
+            candidate = after
+        } else {
+            candidate = trimmed
+        }
+
         let toolPrefixes = ["{", "<tool_call", "```json", "```"]
         let couldBeToolCall = toolPrefixes.contains {
-            trimmed.hasPrefix($0) || $0.hasPrefix(trimmed)
+            candidate.hasPrefix($0) || $0.hasPrefix(candidate)
         }
         guard couldBeToolCall else { return false }
 
@@ -926,7 +939,7 @@ enum LocalAPIToolCalling {
         // Once enough of the prefix is present to show that it is not using
         // our tool-call envelope, stream it as prose instead of buffering the
         // entire generation and making agent UIs appear frozen.
-        let decisionPrefix = String(trimmed.prefix(160))
+        let decisionPrefix = String(candidate.prefix(160))
         if decisionPrefix.count >= 64,
            !decisionPrefix.contains("\"tool_calls\""),
            !decisionPrefix.contains("\"name\""),
@@ -1008,6 +1021,25 @@ enum LocalAPIToolCalling {
         return result
     }
 
+    /// Strips closed `<think>...</think>` blocks before scanning for tool calls
+    /// and returns `nil` while `<think>` is still open so calls drafted inside
+    /// reasoning are never executed.
+    static func outsideReasoning(_ output: String) -> String? {
+        guard output.contains("<think>") else { return output }
+        var remaining = output
+        var outside = ""
+        while let open = remaining.range(of: "<think>") {
+            outside += remaining[..<open.lowerBound]
+            let afterOpen = remaining[open.upperBound...]
+            guard let close = afterOpen.range(of: "</think>") else {
+                return nil
+            }
+            remaining = String(afterOpen[close.upperBound...])
+        }
+        outside += remaining
+        return outside
+    }
+
     static func parse(
         _ output: String,
         tools: [LocalAPIToolDefinition],
@@ -1017,12 +1049,13 @@ enum LocalAPIToolCalling {
         let toolsByName = Dictionary(tools.map { ($0.name, $0) },
                                      uniquingKeysWith: { first, _ in first })
         guard !toolsByName.isEmpty else { return [] }
+        guard let searchable = outsideReasoning(output) else { return [] }
         let limit = parallelToolCalls ? 4 : 1
-        var parsedCalls = xmlFunctionCalls(in: output, toolsByName: toolsByName,
+        var parsedCalls = xmlFunctionCalls(in: searchable, toolsByName: toolsByName,
                                            validateSchemas: validateSchemas)
         if parsedCalls.count >= limit { return Array(parsedCalls.prefix(limit)) }
 
-        for data in candidateJSONObjects(in: output) {
+        for data in candidateJSONObjects(in: searchable) {
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 continue
             }

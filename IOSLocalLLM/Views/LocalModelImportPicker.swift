@@ -30,6 +30,7 @@ struct LocalModelImportFlow: ViewModifier {
     @Binding var isPresented: Bool
     @State private var showsOptions = false
     @State private var candidates: [URL] = []
+    @State private var pendingPickerKind: LocalModelImportKind?
     @State private var pickerKind: LocalModelImportKind?
     let onPick: ([URL]) -> Void
 
@@ -43,13 +44,24 @@ struct LocalModelImportFlow: ViewModifier {
                 candidates = LocalModelImportService.documentsCandidates()
                 showsOptions = true
             }
+            // Wait until the confirmation dialog finishes dismissing before
+            // presenting the document picker sheet so UIKit doesn't drop the
+            // sheet during UIAlertController dismissal.
+            .onChange(of: showsOptions) { _, presented in
+                guard !presented, let pending = pendingPickerKind else { return }
+                pendingPickerKind = nil
+                Task { @MainActor in
+                    await Task.yield()
+                    pickerKind = pending
+                }
+            }
             .confirmationDialog("Import model", isPresented: $showsOptions, titleVisibility: .visible) {
                 ForEach(candidates, id: \.self) { url in
                     Button("“\(url.lastPathComponent)” from On My iPhone") { onPick([url]) }
                 }
-                Button("Choose folder in Files") { pickerKind = .folder }
-                Button("Choose model files in Files") { pickerKind = .modelFiles }
-                Button("Choose GGUF file in Files") { pickerKind = .file }
+                Button("Choose folder in Files") { pendingPickerKind = .folder }
+                Button("Choose model files in Files") { pendingPickerKind = .modelFiles }
+                Button("Choose GGUF file in Files") { pendingPickerKind = .file }
             } message: {
                 Text("For an MLX model, open its folder in Files, tap Select All, then Open. You can also pick a folder or one GGUF file. If Files won't open a folder, copy it to On My iPhone › Token AI.")
             }

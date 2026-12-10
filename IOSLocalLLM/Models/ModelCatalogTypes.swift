@@ -53,7 +53,14 @@ enum ModelPlatformCompatibility: String, Codable, Hashable, Sendable {
         #if os(macOS) || targetEnvironment(macCatalyst)
         return true
         #else
-        return self != .macOnly
+        switch self {
+        case .macOnly:
+            return false
+        case .highMemoryMobileAndMac:
+            return ProcessInfo.processInfo.physicalMemory >= 11_000_000_000
+        case .mobileAndMac:
+            return true
+        }
         #endif
     }
 }
@@ -657,14 +664,10 @@ enum LocalModelRegistry {
         guard let data = try? Data(contentsOf: configPath),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else {
+            if LocalModelFileValidator.ggufProjector(in: directory) != nil {
+                return .vlm
+            }
             if let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
-                if names.contains(where: {
-                    let lower = $0.lowercased()
-                    return (lower.hasPrefix("mmproj") || lower.contains("projector")) &&
-                        lower.hasSuffix(".gguf")
-                }) {
-                    return .vlm
-                }
                 let hasVoiceArtifact = names.contains { name in
                     let lower = name.lowercased()
                     return lower == "voices.npz" || lower == "voices"
@@ -1065,6 +1068,7 @@ enum LocalModelRegistry {
     }
 
     private static func inferredAssistantSupportsTools(for repoID: String) -> Bool {
+        if MiniCPM5Catalog.isFamily(repoID) { return true }
         let lower = repoID.lowercased()
         return [
             "qwen", "llama", "gemma", "mistral", "ministral",
@@ -1073,6 +1077,7 @@ enum LocalModelRegistry {
     }
 
     private static func supportsThinking(repoID: String) -> Bool {
+        if Qwen4Catalog.isFamily(repoID) || MiniCPM5Catalog.isFamily(repoID) { return true }
         let lower = repoID.lowercased()
         return lower.contains("qwen3")
             || lower.contains("thinking")
@@ -1345,8 +1350,9 @@ final class InstalledModelRegistry: ObservableObject {
 
         updated.removeAll { record in
             var isDir: ObjCBool = false
-            return !fm.fileExists(atPath: record.localURL.path, isDirectory: &isDir)
-                || !isDir.boolValue
+            guard fm.fileExists(atPath: record.localURL.path, isDirectory: &isDir),
+                  isDir.boolValue else { return true }
+            return !Self.hasModelWeights(in: record.localURL, engine: record.engine, repoID: record.repoID)
         }
 
         records = updated

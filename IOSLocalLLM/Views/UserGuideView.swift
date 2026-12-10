@@ -2,32 +2,134 @@ import SwiftUI
 import OnDeviceUI
 
 struct UserGuideView: View {
+    var usesValueNavigation = false
+    @Environment(\.locale) private var locale
+    @State private var searchText = ""
+    @FocusState private var searchFocused: Bool
+
+    private var trimmedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func localized(_ resource: LocalizedStringResource) -> String {
+        var copy = resource
+        copy.locale = locale
+        return String(localized: copy)
+    }
+
+    private var filteredSections: [UserGuideSection] {
+        guard !trimmedQuery.isEmpty else { return UserGuideContent.sections }
+        return UserGuideContent.sections.compactMap { section in
+            let matches = section.chapters.filter { chapter in
+                localized(chapter.title).localizedCaseInsensitiveContains(trimmedQuery)
+                    || localized(chapter.summary).localizedCaseInsensitiveContains(trimmedQuery)
+                    || chapter.steps.contains { step in
+                        localized(step.title).localizedCaseInsensitiveContains(trimmedQuery)
+                            || localized(step.action).localizedCaseInsensitiveContains(trimmedQuery)
+                            || localized(step.note).localizedCaseInsensitiveContains(trimmedQuery)
+                    }
+            }
+            guard !matches.isEmpty else { return nil }
+            return UserGuideSection(id: section.id, title: section.title, chapters: matches)
+        }
+    }
+
     var body: some View {
         List {
-            Section { UserGuideIntroduction() }
-            ForEach(UserGuideContent.sections) { section in
-                Section {
-                    ForEach(section.chapters) { chapter in
-                        NavigationLink {
-                            UserGuideChapterView(chapter: chapter)
-                        } label: {
-                            UserGuideChapterRow(title: chapter.title, summary: chapter.summary, symbol: chapter.symbol)
-                        }
-                        .accessibilityIdentifier("guide.chapter.\(chapter.id)")
-                    }
-                } header: { Text(section.title) }
+            if trimmedQuery.isEmpty {
+                Section { UserGuideIntroduction() }
             }
-            Section {
-                Text("Screen references contain example content. Features depend on your model, device, and app build.")
-                    .font(.footnote).foregroundStyle(.secondary)
+            if filteredSections.isEmpty {
+                ContentUnavailableView.search(text: trimmedQuery)
+                    .listRowBackground(Color.clear)
+            } else {
+                ForEach(filteredSections) { section in
+                    Section {
+                        ForEach(section.chapters) { chapter in
+                            if usesValueNavigation {
+                                NavigationLink(value: chapter.id) {
+                                    UserGuideChapterRow(title: chapter.title, summary: chapter.summary, symbol: chapter.symbol)
+                                }
+                                .accessibilityIdentifier("guide.chapter.\(chapter.id)")
+                            } else {
+                                NavigationLink {
+                                    UserGuideChapterView(chapter: chapter)
+                                } label: {
+                                    UserGuideChapterRow(title: chapter.title, summary: chapter.summary, symbol: chapter.symbol)
+                                }
+                                .accessibilityIdentifier("guide.chapter.\(chapter.id)")
+                            }
+                        }
+                    } header: { Text(section.title) }
+                }
+            }
+            if trimmedQuery.isEmpty {
+                Section {
+                    Text("Screen references contain example content. Features depend on your model, device, and app build.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background { ODPageBackground().ignoresSafeArea() }
+        .searchable(text: $searchText, prompt: Text("Search topics"))
+        .searchFocused($searchFocused)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                ODKeyboardDismissKey(focus: $searchFocused)
+                Spacer(minLength: 0)
+            }
+        }
         .navigationTitle("User Guide")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("guide.index")
+    }
+}
+
+struct UserGuideSheetRequest: Identifiable, Equatable {
+    let id = UUID()
+    let topic: String?
+}
+
+/// Modal host for contextual help buttons across workspaces. Opens directly to
+/// `initialChapterID` when provided while keeping a back button to the full index.
+struct UserGuideSheetView: View {
+    let initialChapterID: String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var path: [String]
+
+    init(initialChapterID: String? = nil) {
+        self.initialChapterID = initialChapterID
+        if let initialChapterID, UserGuideContent.chapter(id: initialChapterID) != nil {
+            _path = State(initialValue: [initialChapterID])
+        } else {
+            _path = State(initialValue: [])
+        }
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            UserGuideView(usesValueNavigation: true)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                            .accessibilityIdentifier("guide.done")
+                    }
+                }
+                .navigationDestination(for: String.self) { chapterID in
+                    if let chapter = UserGuideContent.chapter(id: chapterID) {
+                        UserGuideChapterView(chapter: chapter)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Done") { dismiss() }
+                                        .accessibilityIdentifier("guide.done")
+                                }
+                            }
+                    }
+                }
+        }
+        .preferredColorScheme(AppSettings.shared.resolvedColorScheme)
     }
 }
 

@@ -91,7 +91,7 @@ struct AssistantModel: Identifiable, Hashable, Codable {
 
     /// True when this model uses a ChatML-compatible template (Qwen family).
     var usesChatML: Bool {
-        ["chatml", "qwen3", "qwen3-thinking", "qwen35", "generic"].contains(chatTemplate.format)
+        ["chatml", "qwen3", "qwen3-thinking", "qwen35", "qwen4", "minicpm5", "generic"].contains(chatTemplate.format)
     }
 }
 
@@ -560,7 +560,7 @@ enum AssistantModelCatalog {
             contextWindowTokens: 4096,
             capabilities: []
         ),
-    ] + Bonsai25Catalog.ptq1Presets
+    ] + Bonsai25Catalog.ptq1Presets + Qwen4Catalog.presets + MiniCPM5Catalog.presets
 
     /// Returns the AssistantModel matching the stored settings, or the first
     /// preset if the stored ID is unknown.
@@ -589,6 +589,8 @@ enum AssistantModelCatalog {
         // returns to a normal build. Let currentSelection choose the existing
         // default instead of attempting to load an unsupported architecture.
         if LFM3Catalog.unavailableReason(for: stored) != nil { return nil }
+        if Qwen4Catalog.unavailableReason(for: stored) != nil { return nil }
+        if MiniCPM5Catalog.unavailableReason(for: stored) != nil { return nil }
         if let preset = presets.first(where: { $0.id == stored }) { return preset }
         if let coreAI = CoreAIZooCatalog.assistantModel(forSelectionID: stored) {
             return coreAI

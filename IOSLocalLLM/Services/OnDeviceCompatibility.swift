@@ -101,7 +101,8 @@ enum OnDeviceCompatibility {
     /// (qwen2_vl … qwen3_5, gemma3/4, lfm2_vl, mistral3, glm_ocr, fastvlm).
     /// Keep in step with MLXVLM's VLMTypeRegistry when the pin moves.
     private static let supportedVLMFamilies: [String] = [
-        "qwen2-vl", "qwen2.5-vl", "qwen2_5-vl", "qwen3-vl", "qwen3.5",
+        "qwen2-vl", "qwen2.5-vl", "qwen2_5-vl", "qwen3-vl", "qwen3.5", "qwen4", "qwen-4",
+        "minicpm-v", "minicpmv",
         "smolvlm", "paligemma", "idefics3",
         "gemma-3", "gemma3", "gemma-4",
         "lfm2-vl", "lfm2.5-vl",
@@ -109,10 +110,18 @@ enum OnDeviceCompatibility {
         "glm-ocr", "fastvlm", "llava",
     ]
 
-    /// Repo-name families for the LLM types mlx-swift-lm 3.31.4 registers.
+    /// Repo-name families for the LLM types mlx-swift-lm 3.31.4+ and native
+    /// runtimes (Nanbeige MLX registration, llama.cpp GGUF) register.
     /// Keep in step with MLXLLM's LLMTypeRegistry when the pin moves.
     private static let supportedLLMFamilies: [String] = [
-        "qwen2", "qwen3",
+        "minicpm5", "minicpm-5",
+        // Nanbeige is a first-class MLX runtime here (NanbeigeMLXRegistration
+        // registers `model_type: nanbeige`) and GGUF variants load through
+        // llama.cpp. Without this entry every Nanbeige HF repo fell into
+        // the unknown-family gate and showed a bogus "tight fit" badge on
+        // high-RAM iPhones regardless of the actual RAM verdict.
+        "nanbeige",
+        "qwen2", "qwen3", "qwen4", "qwen-4",
         "llama-3", "llama3", "hermes", "dolphin",
         "phi-3", "phi-4",
         "gemma-2", "gemma-3", "gemma-4",

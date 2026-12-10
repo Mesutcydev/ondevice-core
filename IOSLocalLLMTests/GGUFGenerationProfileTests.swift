@@ -470,9 +470,9 @@ final class GGUFGenerationProfileTests: XCTestCase {
             outputTokens: output
         )
 
-        XCTAssertEqual(output, 320)
-        XCTAssertEqual(input, 640)
-        XCTAssertLessThanOrEqual(input + output + 64, 1_024)
+        XCTAssertEqual(output, AssistantGenerationBudget.coreAIStableOutputTokens)
+        XCTAssertEqual(input, AssistantGenerationBudget.coreAIReservedInputTokens)
+        XCTAssertLessThanOrEqual(input + output + 64, AssistantGenerationBudget.coreAIStableContextTokens)
     }
 
     func test_coreAIBudgetStillHonorsThermalAndManifestCaps() {

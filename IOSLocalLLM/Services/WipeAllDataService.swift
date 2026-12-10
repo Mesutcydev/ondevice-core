@@ -157,6 +157,7 @@ enum WipeAllDataService {
         SnippetStore.shared.resetToStarter()
         BenchmarkService.shared.clearHistory()
         WebActivityLogger.shared.clear()
+        SecurityScopedBookmarkStore.shared.removeAll()
         for k in keysToWipe { defaults.removeObject(forKey: k) }
 
         // 5. Reset onboarding + model-pick flags so the next launch feels

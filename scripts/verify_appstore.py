@@ -114,9 +114,14 @@ def check_distribution_profile(profile, entitlements, bundle_id, team_id, now=No
         if key.startswith("com.apple.") and key != "com.apple.developer.team-identifier":
             permission = granted.get(key)
             # A profile is an authorization allowlist, not a copy of the
-            # signature (Apple TN3125): it may grant more than the app claims.
+            # signature (Apple TN3125): it may grant more than the app claims,
+            # including wildcard "*" grants for strings/arrays like
+            # associated-domains or hardened-process version strings.
+            if permission == "*":
+                continue
             if isinstance(value, list) and isinstance(permission, list):
-                require(all(item in permission for item in value), f"Profile does not grant {key}")
+                require("*" in permission or all(item in permission for item in value),
+                        f"Profile does not grant {key}")
             else:
                 require(permission == value, f"Profile does not grant {key}")
     if bundle_id == APP_ID:
@@ -149,6 +154,10 @@ def check_source():
         require(not any(key.startswith(ICLOUD_PREFIXES) for key in entitlements), "Distribution source claims iCloud")
     expected = dict(local, **{"com.apple.developer.private-cloud-compute": True})
     require(pcc == expected, "PCC variant must differ only by the managed PCC entitlement")
+    catalyst = read_plist(ROOT / "IOSLocalLLM/IOSLocalLLM-Catalyst.entitlements")
+    catalyst_pcc = read_plist(ROOT / "IOSLocalLLM/IOSLocalLLM-Catalyst-PCC.entitlements")
+    require(catalyst_pcc == dict(catalyst, **{"com.apple.developer.private-cloud-compute": True}),
+            "Catalyst PCC variant must differ only by the managed PCC entitlement")
     check_manifest(ROOT / "IOSLocalLLM/PrivacyInfo.xcprivacy", ["UserDefaults", "FileTimestamp", "DiskSpace", "SystemBootTime"])
     check_manifest(ROOT / "IOSLocalLLMShareExtension/PrivacyInfo.xcprivacy", ["FileTimestamp"])
     check_manifest(ROOT / "DownloadActivityExtension/PrivacyInfo.xcprivacy", [])
@@ -168,6 +177,18 @@ def check_source():
     catalog = (ROOT / "IOSLocalLLM/Models/LFM3Catalog.swift").read_text()
     for repo, revision in re.findall(r'repoID: "([^"]+)",\s*revision: "([0-9a-f]{40})"', catalog):
         require(revisions.get(repo) == revision, f"{repo} is pinned in LFM3Catalog but not audited at {revision[:8]}")
+    qwen4_catalog = (ROOT / "IOSLocalLLM/Models/Qwen4Catalog.swift").read_text()
+    qwen4_repo = re.search(r'udIQ1SRepoID\s*=\s*"([^"]+)"', qwen4_catalog)
+    qwen4_rev = re.search(r'udIQ1SRevision\s*=\s*"([0-9a-f]{40})"', qwen4_catalog)
+    if qwen4_repo and qwen4_rev:
+        require(revisions.get(qwen4_repo.group(1)) == qwen4_rev.group(1),
+                f"{qwen4_repo.group(1)} is pinned in Qwen4Catalog but not audited at {qwen4_rev.group(1)[:8]}")
+    minicpm5_catalog = (ROOT / "IOSLocalLLM/Models/MiniCPM5Catalog.swift").read_text()
+    minicpm5_repo = re.search(r'repoID\s*=\s*"([^"]+)"', minicpm5_catalog)
+    minicpm5_rev = re.search(r'revision\s*=\s*"([0-9a-f]{40})"', minicpm5_catalog)
+    if minicpm5_repo and minicpm5_rev:
+        require(revisions.get(minicpm5_repo.group(1)) == minicpm5_rev.group(1),
+                f"{minicpm5_repo.group(1)} is pinned in MiniCPM5Catalog but not audited at {minicpm5_rev.group(1)[:8]}")
     print("App Store source checks passed")
 
 

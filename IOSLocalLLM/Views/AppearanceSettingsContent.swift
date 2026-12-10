@@ -61,13 +61,27 @@ struct AppearanceSettingsContent<IconOptions: View, LanguagePicker: View>: View 
         }
         Section("HELP") {
             Button(action: onResetTips) {
-                Label("Reset onboarding tips", systemImage: "lightbulb")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(ODPalette.text)
-                    .frame(maxWidth: .infinity, minHeight: ODLayout.settingsRowMinimumHeight, alignment: .leading)
-                    .padding(.horizontal, ODLayout.settingsPageInset)
-                    .background(ODPalette.surface,
-                                in: RoundedRectangle(cornerRadius: ODLayout.settingsCardCorner, style: .continuous))
+                HStack(spacing: ODLayout.labelGap) {
+                    Image(systemName: "lightbulb")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(ODPalette.text)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Reset guidance tips")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(ODPalette.text)
+                        Text("Show workspace tips and the getting-started checklist again")
+                            .font(.caption)
+                            .foregroundStyle(ODPalette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, ODLayout.elementGap)
+                .frame(maxWidth: .infinity, minHeight: ODLayout.settingsRowMinimumHeight, alignment: .leading)
+                .padding(.horizontal, ODLayout.settingsPageInset)
+                .background(ODPalette.surface,
+                            in: RoundedRectangle(cornerRadius: ODLayout.settingsCardCorner, style: .continuous))
             }
             .buttonStyle(.plain)
             .listRowInsets(EdgeInsets(top: 0, leading: ODLayout.settingsPageInset, bottom: 0, trailing: ODLayout.settingsPageInset))

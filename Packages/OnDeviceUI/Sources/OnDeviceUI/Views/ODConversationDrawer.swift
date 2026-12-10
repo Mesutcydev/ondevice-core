@@ -137,7 +137,7 @@ private struct ODSidebarDestinations: View {
             ForEach(Array(stride(from: 0, to: items.count, by: count)), id: \.self) { start in
                 HStack(spacing: ODLayout.elementGap) {
                     ForEach(items[start..<min(start + count, items.count)], id: \.id) { item in
-                        ODSidebarTile(title: item.title, symbol: item.symbol,
+                        ODSidebarTile(title: item.title, subtitle: item.tab.summary, symbol: item.symbol,
                                       selected: store.selectedTab == item.tab, id: item.id, usesListLayout: usesListLayout) {
                             store.conversationsPresented = false
                             store.selectedTab = item.tab
@@ -154,6 +154,7 @@ private struct ODSidebarTile: View {
     /// How far a grid label may shrink before the grid moves to two columns.
     static let minimumLabelScale: CGFloat = 0.8
     let title: String
+    let subtitle: String
     let symbol: String
     let selected: Bool
     let id: String
@@ -163,20 +164,30 @@ private struct ODSidebarTile: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let isList = usesListLayout || typeSize.isAccessibilitySize
         Button(action: action) {
-            let layout = usesListLayout || typeSize.isAccessibilitySize
+            let layout = isList
                 ? AnyLayout(HStackLayout(spacing: ODLayout.labelGap))
                 : AnyLayout(VStackLayout(spacing: ODLayout.elementGap))
             layout {
-                Image(systemName: symbol).font(.body.weight(.medium)).frame(width: usesListLayout || typeSize.isAccessibilitySize ? listIconWidth : nil, height: typeSize.isAccessibilitySize ? nil : ODLayout.panelCorner).accessibilityHidden(true)
-                Text(odKey: title).font(usesListLayout ? .body.weight(.medium) : .caption.weight(.medium))
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(Self.minimumLabelScale)
-                if usesListLayout || typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                Image(systemName: symbol).font(.body.weight(.medium)).frame(width: isList ? listIconWidth : nil, height: typeSize.isAccessibilitySize ? nil : ODLayout.panelCorner).accessibilityHidden(true)
+                if isList {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(odKey: title).font(.body.weight(.medium))
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        Text(odKey: subtitle).font(.caption).foregroundStyle(ODPalette.secondary)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(odKey: title).font(.caption.weight(.medium))
+                        .lineLimit(1).minimumScaleFactor(Self.minimumLabelScale)
+                }
             }
             .foregroundStyle(ODPalette.text)
-            .padding(.horizontal, usesListLayout ? ODLayout.sidebarContentInset : ODLayout.elementGap)
-            .padding(.vertical, usesListLayout ? ODLayout.elementGap : 0)
-            .frame(maxWidth: .infinity, minHeight: usesListLayout ? ODLayout.sidebarRowHeight : ODLayout.tileMinimumHeight)
+            .padding(.horizontal, isList ? ODLayout.sidebarContentInset : ODLayout.elementGap)
+            .padding(.vertical, isList ? ODLayout.elementGap : 0)
+            .frame(maxWidth: .infinity, minHeight: isList ? ODLayout.sidebarRowHeight : ODLayout.tileMinimumHeight)
             .background(usesListLayout && !selected ? Color.clear : Color(uiColor: .secondarySystemGroupedBackground),
                         in: RoundedRectangle(cornerRadius: ODLayout.cornerLarge, style: .continuous))
             .overlay {
@@ -189,6 +200,7 @@ private struct ODSidebarTile: View {
         }
         .buttonStyle(ODPressButtonStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint(isList ? Text(verbatim: "") : Text(odKey: subtitle))
         .accessibilityIdentifier("sidebar.\(id)")
     }
 }
@@ -253,10 +265,19 @@ private struct ODSidebarFooter: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: ODLayout.elementGap))
             : AnyLayout(HStackLayout(spacing: ODLayout.elementGap))
         layout {
-            ODIconButton("magnifyingglass", label: "Search chats") {
-                store.conversationsPresented = false
-                store.selectedTab = .home
-                store.chatSearchRequested = true
+            HStack(spacing: ODLayout.elementGap) {
+                ODIconButton("magnifyingglass", label: "Search chats") {
+                    store.conversationsPresented = false
+                    store.selectedTab = .home
+                    store.chatSearchRequested = true
+                }
+                if store.capabilities.canOpenUserGuide {
+                    ODIconButton("book.closed", label: "User guide") {
+                        store.conversationsPresented = false
+                        store.send(.openUserGuide(topic: nil))
+                    }
+                    .accessibilityIdentifier("sidebar.guide")
+                }
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
             Button {
