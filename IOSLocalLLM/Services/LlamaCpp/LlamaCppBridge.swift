@@ -547,7 +547,10 @@ final class LlamaCppVLM: @unchecked Sendable {
             params.n_threads_batch = nThreadsBatch
             params.n_ctx = contextSize
             params.n_ubatch = 512
-            params.draft_n_max = 3
+            // Depth 1 measured fastest on Metal for MoE models (llama.cpp
+            // #33832): each extra drafted row re-runs the routed experts in
+            // the verify pass, costing more than it saves.
+            params.draft_n_max = 1
             params.builtin_mtp = path == nil ? 1 : 0
             return tokai_spec_init(&params)
         }
