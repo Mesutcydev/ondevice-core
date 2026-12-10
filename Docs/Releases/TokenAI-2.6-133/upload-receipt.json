@@ -1,0 +1,19 @@
+{
+  "app": "6774354746",
+  "version": "2.6",
+  "build": "133",
+  "ipa": "export/TokenAI.ipa",
+  "fileSize": 83833843,
+  "sha256": "affa61862b7145a2c94b0183c4986f53208f496e29bf7f438ceaabd4032b1403",
+  "buildId": "7602597b-ac45-4c8b-b7ee-86fda01d6ed4",
+  "processingState": "VALID",
+  "internalBuildState": "IN_BETA_TESTING",
+  "uploadedDate": "2026-12-10",
+  "changes": [
+    "Qwen4 speculative MTP decoding: depth-1 drafting (llama.cpp #33832 Metal finding) with p_min 0.75 confidence gate",
+    "MoE expert cache cap 2 GiB -> 3.25 GiB on 12 GB iPhones (24 GB+ tier at 8 GiB)",
+    "tokai-spec-shim + llama-common packed into all three llama.xcframework slices; runtime check enforces shim presence"
+  ],
+  "entitlementsDiff": "identical to 2.6-132 for TokenAI.app, TokenAIDownloads.appex, TokenAIShare.appex",
+  "testNotesLocales": 15
+}
