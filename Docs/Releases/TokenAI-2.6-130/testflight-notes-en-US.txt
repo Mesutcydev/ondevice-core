@@ -1,0 +1,4 @@
+• Cards in answers: ask for a table, chart, diagram, checklist, timeline or comparison — or start with /diagram, /graph, /table — and the reply draws a native card instead of plain text. Checklists keep their ticks, and choices and forms come back as your next message.
+• Command popup: typing "/" in the composer shows every command with its purpose; tap one to insert it.
+• Small-model friendly: the card grammar adapts to 2–3B models so they actually draw, including fenceless and mislabeled JSON.
+• Fixed: the model-fit badge no longer claims "tight fit" for models that fit on high-RAM iPhones, and warning colors no longer read as brown.

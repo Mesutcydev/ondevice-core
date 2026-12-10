@@ -1,0 +1,8 @@
+• New technical typeface: chat code blocks, tool-call details, and technical labels now render in OpenMono (Iosevka-based, SIL Open Font License 1.1). Prose keeps SF Pro, so reading flow is unchanged.
+• Open-source transparency: OpenMono is credited in Settings → Legal → Open-source & Attributions (new Typeface section), and its full license text ships inside the app bundle (LICENSES/OpenMono-SIL-OFL-1.1.txt).
+
+Please test:
+1. Chat with any model and generate a code block — confirm code renders and highlights in the new monospaced font, line numbers align, horizontal scrolling works, and Copy / Save to Files / HTML preview still function.
+2. Tool approval cards in chat: check the technical detail text in the approval card.
+3. Settings → Legal → Open-source & Attributions: confirm the Typeface section lists OpenMono with working source and license links.
+4. Dynamic Type: set a large accessibility text size and confirm code blocks and technical labels scale and wrap correctly.

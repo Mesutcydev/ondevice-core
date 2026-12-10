@@ -1,0 +1,23 @@
+{
+  "buildId": "6423d031-2ec9-46a2-b929-956e581f73cc",
+  "fileId": "1d75cb2c-bde7-4ffc-9c72-25d5fa075f3e",
+  "fileName": "TokenAI.ipa",
+  "fileSize": 87611081,
+  "uploaded": true,
+  "version": "2.3.2",
+  "buildNumber": "122",
+  "processingState": "VALID",
+  "appID": 6774354746,
+  "testNotesLocales": [
+    "en-US"
+  ],
+  "runtime": "build/LFM3OmniPrismNative (llama.cpp b11960 + PTQ1_0 patch, PrismML kernels)",
+  "swiftFlags": [
+    "LFM3_EXPERIMENTAL",
+    "LFM3_OMNI",
+    "BONSAI25_PTQ1"
+  ],
+  "xcode": "27B52",
+  "ipaSHA256": "67d9990a9dffbe8effcc061b1b91b7a9f1a8d7c54af63e6f53a845d848c2f200",
+  "exportSigning": "cloud-managed distribution via asc API key 3DHH359WQY (Xcode automatic signing)"
+}

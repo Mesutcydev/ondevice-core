@@ -1,0 +1,8 @@
+• Smarter GGUF model selection: multi-file and hybrid Hugging Face repos (such as vaultpls/LFM3-1.7B-Looped) now select the standalone LLM GGUF while skipping speculative drafters (DSpark, DFlash, EAGLE-3, LiliCorr), imatrix.gguf, LoRA adapters, and redundant PyTorch/safetensors weights (e.g. model.safetensors).
+• On-disk header & load guards: GGUF files are inspected by filename and binary GGUF v2/v3 header metadata (general.architecture / general.type), with a load-time guard in llama.cpp so companion drafters fail cleanly instead of reporting a generic context-init error.
+• Accurate download size estimates in Hugging Face Search for hybrid and multi-quant GGUF repositories.
+
+Please test:
+1. Search for vaultpls/LFM3-1.7B-Looped in Hugging Face Search — confirm the estimated size reflects only the ~2.1 GB standalone Q8_0 GGUF (not the 344 MB DSpark drafter or 3.94 GB safetensors).
+2. If you previously downloaded vaultpls/LFM3-1.7B-Looped, delete and re-download it once, then start a chat to verify it loads and replies cleanly.
+3. Try a multi-quant GGUF or VLM GGUF repo (including suffix-named *-mmproj-*.gguf projectors) and confirm one standalone LLM + matching projector downloads and loads.
