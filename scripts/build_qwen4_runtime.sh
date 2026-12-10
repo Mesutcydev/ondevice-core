@@ -73,6 +73,14 @@ check_tree() {
     echo "error: source tree is missing src/models/qwen4exp.cpp" >&2
     exit 1
   }
+  [[ -f "${tree}/tools/mtmd/tokai-spec-shim.mm" ]] || {
+    echo "error: source tree is missing tools/mtmd/tokai-spec-shim.mm (MTP shim)" >&2
+    exit 1
+  }
+  grep -q 'LLAMA_BUILD_COMMON=ON' "${tree}/build-xcframework.sh" || {
+    echo "error: build-xcframework.sh does not build llama-common (MTP driver)" >&2
+    exit 1
+  }
 }
 
 check_artifact() {
@@ -95,6 +103,10 @@ check_artifact() {
   }
   grep -q 'LLAMA_LAZY_MODE_ON' "${xcf}/ios-arm64/llama.framework/Headers/llama.h" || {
     echo "error: shipped headers have no LLAMA_LAZY_MODE_ON" >&2
+    exit 1
+  }
+  xcrun nm -gU "${xcf}/ios-arm64/llama.framework/llama" 2>/dev/null | grep -q '_tokai_spec_init' || {
+    echo "error: shipped device slice is missing the tokai_spec MTP shim symbols" >&2
     exit 1
   }
   echo "Qwen4 + PTQ1_0 runtime is ready at ${xcf}"

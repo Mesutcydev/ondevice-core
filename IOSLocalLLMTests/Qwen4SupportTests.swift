@@ -318,14 +318,14 @@ final class Qwen4SupportTests: XCTestCase {
             0
         )
 
-        // 12 GB iPhone with comfortable headroom -> bounded <= 2 GiB, >= 256 MiB, 64 MiB aligned.
+        // 12 GB iPhone with comfortable headroom -> bounded <= 3.25 GiB, >= 256 MiB, 64 MiB aligned.
         let iphoneBudget = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: 6_350_000_000, minimumHeadroom: 2_200_000_000,
             spareMetal: 4_800_000_000, physicalRAM: 12_000_000_000
         )
         XCTAssertGreaterThanOrEqual(iphoneBudget, 1_536 * 1_024 * 1_024)
-        XCTAssertLessThanOrEqual(iphoneBudget, 2_048 * 1_024 * 1_024)
+        XCTAssertLessThanOrEqual(iphoneBudget, 3_328 * 1_024 * 1_024)
         XCTAssertEqual(iphoneBudget % (64 * 1_024 * 1_024), 0)
 
         // Tight headroom (< 256 MiB spare share) -> disabled cleanly.
@@ -381,5 +381,65 @@ final class Qwen4SupportTests: XCTestCase {
         )
         XCTAssertEqual(turnBoundary, longPrompt.count - 3)
         _ = longPrompt.removeLast()
+    }
+
+    // MARK: - MTP speculative decoding policy
+
+    func test_mtpPolicyGatesOnProfileMemoryAndThermal() {
+        // Full-Metal Qwen4 with cache -> enabled (builtin head).
+        let mac = GGUFPerformanceTuning.speculativeMTP(
+            profile: .qwen4, gpuLayers: 999, moeExpertsOnCPU: false,
+            moeCacheBytes: 0, availableMemory: 20_000_000_000,
+            hasSidecar: false, thermalState: .nominal, lowPowerMode: false
+        )
+        XCTAssertTrue(mac.enabled)
+        XCTAssertEqual(mac.reason, "builtin")
+
+        // Hybrid CPU-expert streaming on 12 GB iPhone -> disabled (verify
+        // passes would re-sweep flash-streamed experts).
+        let iphoneHybrid = GGUFPerformanceTuning.speculativeMTP(
+            profile: .qwen4, gpuLayers: 999, moeExpertsOnCPU: true,
+            moeCacheBytes: 3_328 * 1_024 * 1_024, availableMemory: 6_000_000_000,
+            hasSidecar: false, thermalState: .nominal, lowPowerMode: false
+        )
+        XCTAssertFalse(iphoneHybrid.enabled)
+        XCTAssertEqual(iphoneHybrid.reason, "hybrid-moe")
+
+        // Sidecar drafter on the hybrid iPhone -> enabled with headroom.
+        let iphoneSidecar = GGUFPerformanceTuning.speculativeMTP(
+            profile: .qwen4, gpuLayers: 999, moeExpertsOnCPU: true,
+            moeCacheBytes: 3_328 * 1_024 * 1_024, availableMemory: 3_400_000_000,
+            hasSidecar: true, thermalState: .nominal, lowPowerMode: false
+        )
+        XCTAssertTrue(iphoneSidecar.enabled)
+        XCTAssertEqual(iphoneSidecar.reason, "sidecar")
+
+        // Thermal / low-power / CPU-only / non-MoE profiles never speculate.
+        XCTAssertFalse(GGUFPerformanceTuning.speculativeMTP(
+            profile: .qwen4, gpuLayers: 999, moeExpertsOnCPU: false,
+            moeCacheBytes: 0, availableMemory: 20_000_000_000,
+            hasSidecar: false, thermalState: .critical, lowPowerMode: false
+        ).enabled)
+        XCTAssertFalse(GGUFPerformanceTuning.speculativeMTP(
+            profile: .qwen4, gpuLayers: 999, moeExpertsOnCPU: false,
+            moeCacheBytes: 0, availableMemory: 20_000_000_000,
+            hasSidecar: false, thermalState: .nominal, lowPowerMode: true
+        ).enabled)
+        XCTAssertFalse(GGUFPerformanceTuning.speculativeMTP(
+            profile: .qwen4, gpuLayers: 0, moeExpertsOnCPU: false,
+            moeCacheBytes: 0, availableMemory: 8_000_000_000,
+            hasSidecar: true, thermalState: .nominal, lowPowerMode: false
+        ).enabled)
+        XCTAssertFalse(GGUFPerformanceTuning.speculativeMTP(
+            profile: .standard, gpuLayers: 999, moeExpertsOnCPU: false,
+            moeCacheBytes: 0, availableMemory: 20_000_000_000,
+            hasSidecar: false, thermalState: .nominal, lowPowerMode: false
+        ).enabled)
+        // Sidecar under memory pressure stays off.
+        XCTAssertFalse(GGUFPerformanceTuning.speculativeMTP(
+            profile: .qwen4, gpuLayers: 999, moeExpertsOnCPU: true,
+            moeCacheBytes: 0, availableMemory: 700_000_000,
+            hasSidecar: true, thermalState: .nominal, lowPowerMode: false
+        ).enabled)
     }
 }

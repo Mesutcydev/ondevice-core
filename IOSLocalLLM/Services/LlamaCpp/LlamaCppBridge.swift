@@ -109,6 +109,12 @@ final class LlamaCppVLM: @unchecked Sendable {
     private let usesStateCheckpoints: Bool
     /// LFM3-Omni can also answer in speech; text answers must not switch to it.
     private let isOmni: Bool
+    /// MTP speculative-decoding support: true when the target model was
+    /// loaded with the built-in NextN head (`load_mtp`) or a standalone
+    /// MTP sidecar exists next to the GGUF.
+    private let speculativeBuiltinMTP: Bool
+    private let speculativeSidecarPath: String?
+    /// Small per-step scratch buffer for the verify batch (n_draft + 1).
     private let textGenerationActive = OSAllocatedUnfairLock(initialState: false)
     private enum CheckpointSlot: String {
         case baseSystem = "system-base"
@@ -342,10 +348,15 @@ final class LlamaCppVLM: @unchecked Sendable {
         moeExpertsOnCPU: Bool = false,
         moeCacheBytes: Int = 0,
         quantizedKV: Bool = false,
+        loadMTP: Bool = false,
         growth: ContextGrowth? = nil
     ) throws -> (OpaquePointer, OpaquePointer, UInt32) {
         var modelParams = llama_model_default_params()
         modelParams.load_mode = LLAMA_LOAD_MODE_MMAP
+        // Load the built-in MTP/NextN head for speculative decoding on
+        // full-Metal loads (hybrid CPU-offloaded MoE runs stay MTP-free:
+        // each verify pass multiplies flash expert sweeps).
+        modelParams.load_mtp = loadMTP && !moeExpertsOnCPU
         // Keep CPU tensors zero-copy mmap-backed on iOS: extra CPU repack
         // buffer types otherwise heap-allocate and repack Q4_K/Q4_0/IQ4_XS
         // tensors into dirty RAM (critical for hybrid MoE models like Qwen4).
@@ -480,6 +491,72 @@ final class LlamaCppVLM: @unchecked Sendable {
         return String(cString: buffer)
     }
 
+    // MARK: - Speculative MTP (multi-token prediction)
+
+    /// True when a standalone `mtp-*.gguf` drafter sits beside the model.
+    static func hasMTPSidecar(near llmPath: String) -> Bool {
+        resolveMTPSidecar(near: llmPath) != nil
+    }
+
+    /// A standalone `mtp-*.gguf` drafter shipped beside the model
+    /// (`unsloth/Qwen4-35B-A3B-GGUF`'s `MTP/mtp-…Q4_K.gguf`), or nil.
+    /// Also accepts a user-dropped `mtp-` file in the model directory.
+    private static func resolveMTPSidecar(near llmPath: String) -> String? {
+        let dir = URL(fileURLWithPath: llmPath).deletingLastPathComponent()
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]) else { return nil }
+        let candidates = entries.filter { url in
+            url.lastPathComponent.lowercased().hasPrefix("mtp-")
+                && url.pathExtension.lowercased() == "gguf"
+        }
+        // Prefer the deepest quant (Q4_K first, then Q5/Q6/Q8/BF16 by size).
+        let best = candidates.min { lhs, rhs in
+            let lSize = (try? lhs.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            let rSize = (try? rhs.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            return lSize < rSize
+        }
+        return best?.path
+    }
+
+    /// True when speculative decoding can run: a sidecar GGUF exists, or the
+    /// target model carries the built-in NextN head (`load_mtp = true`).
+    private var useSpeculativeDecoding: Bool {
+        guard mtmdCtx == nil, miniCPMText == nil else { return false }
+        return speculativeSidecarPath != nil || speculativeBuiltinMTP
+    }
+
+    /// Builds the draft-mtp driver for one generation. `draftPath == nil`
+    /// uses the target model's built-in MTP head (an MTP-only context over
+    /// the same weights; requires `load_mtp = true` at load time).
+    private static func initSpeculativeMTP(
+        model: OpaquePointer,
+        context: OpaquePointer,
+        draftPath: String?,
+        nThreads: Int32,
+        nThreadsBatch: Int32,
+        contextSize: UInt32
+    ) -> OpaquePointer? {
+        func run(_ path: UnsafePointer<CChar>?) -> OpaquePointer? {
+            var params = tokai_spec_params()
+            params.model_tgt = model
+            params.ctx_tgt = context
+            params.draft_path = path
+            params.n_gpu_layers = -1
+            params.n_threads = nThreads
+            params.n_threads_batch = nThreadsBatch
+            params.n_ctx = contextSize
+            params.n_ubatch = 512
+            params.draft_n_max = 3
+            params.builtin_mtp = path == nil ? 1 : 0
+            return tokai_spec_init(&params)
+        }
+        if let draftPath {
+            return draftPath.withCString { run($0) }
+        }
+        return run(nil)
+    }
+
     /// Runs one token through every weight, KV, and compute buffer, which is
     /// when Metal makes them resident, then clears the cache again. Metal
     /// reports a residency failure asynchronously: ggml sees it at the next
@@ -512,6 +589,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         moeExpertsOnCPU: Bool = false,
         moeCacheBytes: Int = 0,
         quantizedKV: Bool = false,
+        speculativeMTP: Bool = false,
         allowMiniCPMStreamingText: Bool = false,
         miniCPMTextCacheSlots: UInt32 = 16
     ) throws {
@@ -528,6 +606,11 @@ final class LlamaCppVLM: @unchecked Sendable {
         let supportsHybridMoE = isQwen4Model || isMiniCPM5Model
         self.usesQwen4VisionTemplate = isQwen4Model
         self.usesStateCheckpoints = isQwen4Model
+        // Speculative MTP: a standalone `mtp-*.gguf` sidecar wins over the
+        // built-in NextN head (the loader strips `mtp-…` tensors unless the
+        // model itself was loaded with `load_mtp`).
+        self.speculativeSidecarPath = Self.resolveMTPSidecar(near: llmPath)
+        self.speculativeBuiltinMTP = isQwen4Model
         if MiniCPMV47Catalog.is35B(llmPath)
             || MiniCPMV47Catalog.embeddedRuntimeIdentity(modelPath: llmPath) == MiniCPMV47Catalog.thirtyFiveBRepoID {
             guard allowMiniCPMStreamingText else {
@@ -575,6 +658,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         var activeMoECacheBytes = (supportsHybridMoE && hybridMoE && layers > 0) ? max(0, moeCacheBytes) : 0
         var activeQuantizedKV = quantizedKV && layers > 0
         var activeContextBatch = max(512, UInt32(max(64, prefillBatchSize)))
+        var activeLoadMTP = speculativeMTP && speculativeSidecarPath == nil
         var loaded: (OpaquePointer, OpaquePointer, UInt32)?
         while true {
             do {
@@ -588,6 +672,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                     moeExpertsOnCPU: hybridMoE,
                     moeCacheBytes: activeMoECacheBytes,
                     quantizedKV: activeQuantizedKV,
+                    loadMTP: activeLoadMTP,
                     growth: growth
                 )
                 if layers == 0 || Self.decodesOneToken(ctx: candidate.1, model: candidate.0) {
@@ -634,7 +719,11 @@ final class LlamaCppVLM: @unchecked Sendable {
                     throw LlamaCppError.contextInitFailed
                 }
             } catch LlamaCppError.modelLoadFailed(let reason) {
-                if layers > 0 && supportsHybridMoE && !hybridMoE {
+                if activeLoadMTP {
+                    // No built-in MTP tensors in this GGUF: shed and retry
+                    // (a standalone sidecar still enables spec later).
+                    activeLoadMTP = false
+                } else if layers > 0 && supportsHybridMoE && !hybridMoE {
                     hybridMoE = true
                     activeMoECacheBytes = 0
                 } else if layers > 0 {
@@ -987,6 +1076,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         sampler spec: GGUFSamplerSpec = .init(),
         reuseContext: Bool = false,
         checkpointBeforeCue: Bool = false,
+        speculativeMTP: Bool = false,
         miniCPMMaximumMicrobatch: UInt32 = 128,
         miniCPMAllowPrefixCache: Bool = false,
         onToken: @escaping (String) -> Void
@@ -1264,12 +1354,214 @@ final class LlamaCppVLM: @unchecked Sendable {
         var batch = llama_batch_init(1, 0, 1)
         defer { llama_batch_free(batch) }
 
+        // --- Speculative MTP decoding (lossless, greedy drafting) ---
+        // The shim drives llama.cpp's draft-mtp driver against a sidecar
+        // `mtp-*.gguf` (or the model's built-in NextN head) and proposes
+        // up to `spec.nMax` tokens per verify step; the target samples and
+        // accepts the matching prefix, so output is bit-identical to
+        // standard decoding. Disabled cleanly at any step that fails.
+        var spec: OpaquePointer?
+        var specDraft: [llama_token] = []
+        var specDraftPos0: llama_pos = 0
+        var specDraftMax = 0
+        var specAcceptedTotal = 0
+        var specSteps = 0
+        defer {
+            if let spec { tokai_spec_free(spec) }
+        }
+        if speculativeMTP, let modelHandle = model, useSpeculativeDecoding {
+            spec = try? Self.initSpeculativeMTP(
+                model: modelHandle, context: c, draftPath: speculativeSidecarPath,
+                nThreads: configuredThreads, nThreadsBatch: configuredThreadsBatch,
+                contextSize: configuredContextSize
+            )
+            if let specHandle = spec {
+                specDraftMax = Int(tokai_spec_n_max(specHandle))
+                if specDraftMax <= 0 {
+                    tokai_spec_free(specHandle)
+                    spec = nil
+                } else {
+                    tokens.withUnsafeBufferPointer { pBuf in
+                        tokai_spec_begin(specHandle, pBuf.baseAddress, Int32(tokens.count))
+                    }
+                    Diagnostics.shared.breadcrumb(
+                        "GGUF MTP spec enabled · draft_n_max=\(specDraftMax) · sidecar=\(speculativeSidecarPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "builtin")",
+                        category: "assistant"
+                    )
+                }
+            }
+        }
+        func specProcess(_ batchTokens: [llama_token], _ batchPos: [llama_pos]) {
+            guard let specHandle = spec else { return }
+            batchTokens.withUnsafeBufferPointer { tBuf in
+                batchPos.withUnsafeBufferPointer { pBuf in
+                    if tokai_spec_process(specHandle, tBuf.baseAddress, pBuf.baseAddress, Int32(batchTokens.count)) != 0 {
+                        tokai_spec_free(specHandle)
+                        spec = nil
+                        Diagnostics.shared.breadcrumb("GGUF MTP spec disabled · process failed", category: "assistant")
+                    }
+                }
+            }
+            if let specHandle = spec, tokai_spec_n_max(specHandle) <= 0 { spec = nil }
+        }
+        // Feed the prompt through the drafter so its KV mirrors the target.
+        if spec != nil {
+            var pos = [llama_pos](repeating: 0, count: tokens.count)
+            for i in 0..<tokens.count { pos[i] = llama_pos(i) }
+            specProcess(tokens, pos)
+        }
+
         var hitTokenLimit = true
         for _ in 0..<generationLimit {
             if cancelFlag.withLock({ $0 }) {
                 invalidateTokenCache()
                 throw LlamaCppError.cancelled
             }
+
+            // Draft-and-verify: only when a full step can fit in the window.
+            if let spec, specDraft.isEmpty, specDraftMax > 0,
+               tokens.count + tokensGenerated + specDraftMax + 1 < Int(configuredContextSize) {
+                let lastID: llama_token
+                let lastPos: llama_pos
+                if let prev = generatedIDs.last {
+                    lastID = prev
+                    lastPos = llama_pos(tokens.count + tokensGenerated - 1)
+                } else {
+                    lastID = tokens[tokens.count - 1]
+                    lastPos = llama_pos(tokens.count - 1)
+                }
+                var draft = [llama_token](repeating: 0, count: specDraftMax)
+                let nDraft = tokai_spec_draft(spec, lastID, llama_pos(lastPos + 1), &draft)
+                if nDraft > 0 {
+                    specDraft = Array(draft[0..<Int(nDraft)])
+                    specDraftPos0 = llama_pos(lastPos + 1)
+                }
+            }
+
+            if !specDraft.isEmpty {
+                // Append [id_last, draft...] to one batch and sample/accept.
+                var batchTokens: [llama_token] = []
+                var batchPos: [llama_pos] = []
+                let lastID: llama_token = generatedIDs.last ?? tokens[tokens.count - 1]
+                let lastPos: llama_pos = generatedIDs.last == nil
+                    ? llama_pos(tokens.count - 1)
+                    : llama_pos(tokens.count + tokensGenerated - 1)
+                batchTokens.append(lastID)
+                batchPos.append(lastPos)
+                for (i, d) in specDraft.enumerated() {
+                    batchTokens.append(d)
+                    batchPos.append(llama_pos(specDraftPos0 + llama_pos(i)))
+                }
+                // Verify through the target: sample with the app sampler at
+                // each index and accept the matching prefix.
+                var accepted: [llama_token] = []
+                var mismatchAccepted = false
+                var verifyBatch = llama_batch_init(Int32(batchTokens.count), 0, 1)
+                defer { llama_batch_free(verifyBatch) }
+                verifyBatch.n_tokens = Int32(batchTokens.count)
+                for (i, t) in batchTokens.enumerated() {
+                    verifyBatch.token[i] = t
+                    verifyBatch.pos[i] = batchPos[i]
+                    verifyBatch.n_seq_id[i] = 1
+                    verifyBatch.seq_id[i]?.pointee = 0
+                    verifyBatch.logits[i] = 1
+                }
+                let status = llama_decode(c, verifyBatch)
+                guard status == 0 else {
+                    specDraft.removeAll()
+                    invalidateTokenCache()
+                    throw LlamaCppError.decodeFailed(status)
+                }
+                specProcess(batchTokens, batchPos)
+                specSteps += 1
+                // Sample each verify position against the target logits and
+                // stop at the first mismatch (greedy app sampler semantics:
+                // penalties → top-k → top-p → temp → dist are already in `samp`).
+                // Logits index i predicts the token FOLLOWING batchTokens[i],
+                // so the draft token d_i (index i+1) is verified by sampling
+                // logits[i]. Index 0 (lastID) re-confirms the anchor and is
+                // skipped as a comparison.
+                for (i, _) in batchTokens.enumerated() {
+                    if i + 1 >= batchTokens.count { break }
+                    let target = llama_sampler_sample(samp, c, Int32(i))
+                    let expected = batchTokens[i + 1]
+                    if target == expected {
+                        accepted.append(target)
+                        llama_sampler_accept(samp, target)
+                    } else {
+                        // Mismatch at index i: the draft token was rejected,
+                        // but `target` is the true sample from the target's
+                        // logits at this position (context = lastID + the i
+                        // verified tokens before it). Keep KV for positions
+                        // < this one (the verified prefix), drop this and
+                        // beyond, emit `target` as the normal next token and
+                        // tell the drafter the i verified tokens. Mirrors
+                        // llama.cpp common/speculative.cpp loop behavior.
+                        llama_memory_seq_rm(llama_get_memory(c), 0, batchPos[i + 1], -1)
+                        llama_sampler_accept(samp, target)
+                        accepted.append(target)
+                        tokai_spec_accept(spec, UInt16(i))
+                        specAcceptedTotal += i
+                        mismatchAccepted = true
+                        if let bytes = Self.tokenPieceBytes(vocab: vocab, token: target, special: true) {
+                            pendingUTF8.append(contentsOf: bytes)
+                            let (piece, tail) = Self.splitCompleteUTF8Prefix(pendingUTF8)
+                            pendingUTF8 = tail
+                            if !piece.isEmpty { onToken(piece) }
+                        }
+                        tokensGenerated += 1
+                        generatedIDs.append(target)
+                        // Mirror the target's KV rollback in the drafter so
+                        // its positions stay aligned (keep everything before
+                        // the rejected position).
+                        _ = tokai_spec_seq_rm(spec, batchPos[i + 1])
+                        specDraft.removeAll()
+                        if llama_vocab_is_eog(vocab, target) {
+                            hitTokenLimit = false
+                        }
+                        break
+                    }
+                    if llama_vocab_is_eog(vocab, target) {
+                        accepted.append(target)
+                        break
+                    }
+                }
+                // Drop EOG tail if the loop closed on it.
+                if let last = accepted.last, llama_vocab_is_eog(vocab, last) {
+                    accepted.removeLast()
+                }
+                // Accept into the drafter (all verified, none drafted past
+                // a mismatch — the mismatch branch already told the drafter)
+                // and stream the accepted tokens.
+                if !mismatchAccepted {
+                    // accepted holds exactly the verified draft tokens here.
+                    tokai_spec_accept(spec, UInt16(max(0, accepted.count)))
+                    specAcceptedTotal += max(0, accepted.count)
+                }
+                var emittedEOG = false
+                for t in accepted {
+                    if llama_vocab_is_eog(vocab, t) { emittedEOG = true; break }
+                    if let bytes = Self.tokenPieceBytes(vocab: vocab, token: t, special: true) {
+                        pendingUTF8.append(contentsOf: bytes)
+                        let (piece, tail) = Self.splitCompleteUTF8Prefix(pendingUTF8)
+                        pendingUTF8 = tail
+                        if !piece.isEmpty { onToken(piece) }
+                    }
+                    tokensGenerated += 1
+                    generatedIDs.append(t)
+                }
+                if emittedEOG { hitTokenLimit = false; specDraft.removeAll(); break }
+                // Keep only the still-unverified tail of the draft for the
+                // next step (the app re-drafts from the accepted state).
+                specDraft.removeAll()
+                if accepted.isEmpty {
+                    // Mismatch at position 0: nothing accepted; the target
+                    // KV was rolled back above. Sample normally this step.
+                    continue
+                }
+                continue
+            }
+
             let tokenID = llama_sampler_sample(samp, c, -1)
             llama_sampler_accept(samp, tokenID)
             if llama_vocab_is_eog(vocab, tokenID) {
@@ -1297,6 +1589,13 @@ final class LlamaCppVLM: @unchecked Sendable {
                 invalidateTokenCache()
                 throw LlamaCppError.decodeFailed(status)
             }
+            specProcess([tokenID], [llama_pos(tokens.count + tokensGenerated - 1)])
+        }
+        if spec != nil {
+            Diagnostics.shared.breadcrumb(
+                "GGUF MTP spec stats · steps=\(specSteps) · accepted=\(specAcceptedTotal) · tokens=\(tokensGenerated)",
+                category: "assistant"
+            )
         }
 
         if !pendingUTF8.isEmpty {

@@ -436,10 +436,15 @@ enum GGUFPerformanceTuning {
         let minUseful: Int64 = 256 * 1_024 * 1_024
         guard rawBudget >= minUseful else { return 0 }
         let cap: Int64
-        if physicalRAM >= 16_000_000_000 {
+        if physicalRAM >= 24_000_000_000 {
+            cap = 8_192 * 1_024 * 1_024
+        } else if physicalRAM >= 16_000_000_000 {
             cap = 4_096 * 1_024 * 1_024
         } else if physicalRAM >= 11_000_000_000 {
-            cap = 2_048 * 1_024 * 1_024
+            // 12 GB iPhone measured 2.9 GB peak footprint with a 2 GiB
+            // cache (~3.5 GB free of the 6.44 GB limit); 3.25 GiB keeps
+            // ~2.2+ GB jetsam headroom while pushing expert hit rate up.
+            cap = 3_328 * 1_024 * 1_024
         } else {
             cap = 1_024 * 1_024 * 1_024
         }
@@ -454,6 +459,53 @@ enum GGUFPerformanceTuning {
         gpuLayers: Int32
     ) -> Bool {
         profile == .qwen4 && gpuLayers > 0
+    }
+
+    /// Multi-token-prediction (MTP) speculative decoding policy.
+    /// Lossless (the target verifies every drafted token) but each verify
+    /// pass runs the routed experts again, so it only pays off when the
+    /// expert cache keeps ~all active experts in Metal RAM.
+    struct MTPPolicy: Equatable, Sendable {
+        let enabled: Bool
+        let reason: String
+    }
+
+    static func speculativeMTP(
+        profile: GGUFGenerationProfile,
+        gpuLayers: Int32,
+        moeExpertsOnCPU: Bool,
+        moeCacheBytes: Int,
+        availableMemory: Int64,
+        hasSidecar: Bool,
+        thermalState: ProcessInfo.ThermalState,
+        lowPowerMode: Bool
+    ) -> MTPPolicy {
+        guard gpuLayers > 0 else {
+            return .init(enabled: false, reason: "cpu")
+        }
+        guard profile == .qwen4 || profile == .minicpm5 else {
+            return .init(enabled: false, reason: "unsupported-profile")
+        }
+        guard thermalState != .critical, !lowPowerMode else {
+            return .init(enabled: false, reason: "thermal")
+        }
+        // A standalone sidecar drafter is tiny for the target (the app runs
+        // it on the same weights, or loads a small mtp- GGUF) — safe when
+        // there is headroom for one extra MTP context KV (~1 layer).
+        if hasSidecar {
+            guard availableMemory > 800_000_000 else {
+                return .init(enabled: false, reason: "memory")
+            }
+            return .init(enabled: true, reason: "sidecar")
+        }
+        // Built-in head: only on full-Metal loads (no CPU expert streaming).
+        guard !moeExpertsOnCPU else {
+            return .init(enabled: false, reason: "hybrid-moe")
+        }
+        guard moeCacheBytes > 0 || availableMemory > 4_000_000_000 else {
+            return .init(enabled: false, reason: "memory")
+        }
+        return .init(enabled: true, reason: "builtin")
     }
 }
 
@@ -1119,6 +1171,9 @@ final class CodingAssistantService: ObservableObject {
     /// (for example the attached GitHub repository tool catalog) so idle
     /// system-prompt prewarm matches Turn 1 verbatim.
     var ggufSystemPromptAddendumProvider: (() -> String)?
+    /// Set at load time from the MTP policy; drives lossless speculative
+    /// decoding when the runtime and memory envelope allow it.
+    private var speculativeMTPEnabled = false
     /// A cosmetic title must not queue another storage-heavy 35B inference.
     var usesMiniCPMStreamingText: Bool { ggufModel?.usesMiniCPMStreamingText == true }
     private var generateTask: Task<Void, Never>?
@@ -2376,6 +2431,16 @@ final class CodingAssistantService: ObservableObject {
                     profile: ggufProfile,
                     gpuLayers: gpuLayers
                 )
+                let mtpPolicy = GGUFPerformanceTuning.speculativeMTP(
+                    profile: ggufProfile,
+                    gpuLayers: gpuLayers,
+                    moeExpertsOnCPU: moeExpertsOnCPU,
+                    moeCacheBytes: moeCacheBytes,
+                    availableMemory: available,
+                    hasSidecar: LlamaCppVLM.hasMTPSidecar(near: modelURL.path),
+                    thermalState: DeviceSafetyMonitor.shared.effectiveThermalState,
+                    lowPowerMode: DeviceSafetyMonitor.shared.lowPowerMode
+                )
                 let contextGrowth: LlamaCppVLM.ContextGrowth? = (ggufProfile == .standard || ggufProfile == .qwen4 || ggufProfile == .minicpm5)
                     ? .init(
                         ceiling: UInt32(DeviceTierAdvisor.contextCap),
@@ -2384,7 +2449,7 @@ final class CodingAssistantService: ObservableObject {
                             spareMetal: gpuLayers > 0 ? spareMetal - Int64(moeCacheBytes) : nil))
                     : nil
                 Diagnostics.shared.breadcrumb(
-                    "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · lazy=\(lazyBytes) · available=\(available) · gpuLayers=\(gpuLayers) · hybridMoE=\(moeExpertsOnCPU) · storageBacked=\(loadPolicy.storageBacked) · prefillBatch=\(prefillBatchSize) · threads=\(decodeThreads)/\(batchThreads) · moeCacheMB=\(moeCacheBytes / 1_048_576) · q8KV=\(quantizedKV) · kvGrowthBudget=\(contextGrowth?.kvBudgetBytes ?? 0)",
+                    "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · lazy=\(lazyBytes) · available=\(available) · gpuLayers=\(gpuLayers) · hybridMoE=\(moeExpertsOnCPU) · storageBacked=\(loadPolicy.storageBacked) · prefillBatch=\(prefillBatchSize) · threads=\(decodeThreads)/\(batchThreads) · moeCacheMB=\(moeCacheBytes / 1_048_576) · q8KV=\(quantizedKV) · mtp=\(mtpPolicy.enabled ? mtpPolicy.reason : "off") · kvGrowthBudget=\(contextGrowth?.kvBudgetBytes ?? 0)",
                     category: "assistant"
                 )
                 let loaded = try await Task.detached(priority: .userInitiated) {
@@ -2399,6 +2464,7 @@ final class CodingAssistantService: ObservableObject {
                         moeExpertsOnCPU: moeExpertsOnCPU,
                         moeCacheBytes: moeCacheBytes,
                         quantizedKV: quantizedKV,
+                        speculativeMTP: mtpPolicy.enabled,
                         allowMiniCPMStreamingText: usesMiniCPM35B,
                         miniCPMTextCacheSlots: miniCPMTextProfile.cacheSlots
                     )
@@ -2432,6 +2498,7 @@ final class CodingAssistantService: ObservableObject {
                     category: "assistant"
                 )
                 state = .ready
+                speculativeMTPEnabled = mtpPolicy.enabled
                 refreshVisionChatCapability()
                 let elapsedMs = Date().timeIntervalSince(loadStart) * 1_000
                 ModelUsageTracker.shared.recordLoadTime(modelID: activeModel.id, ms: elapsedMs)
@@ -3368,6 +3435,7 @@ final class CodingAssistantService: ObservableObject {
                     let resumeFromCache = resumeTruncatedReply
                         && reuseGGUFContext
                         && ggufModel.hasContinuableCache
+                    let mtpFlag = await MainActor.run { self.speculativeMTPEnabled }
                     let result = try {
                         if resumeFromCache {
                             return try ggufModel.continueText(
@@ -3382,6 +3450,7 @@ final class CodingAssistantService: ObservableObject {
                             sampler: ggufSampler,
                             reuseContext: reuseGGUFContext,
                             checkpointBeforeCue: shouldCheckpointBeforeCue,
+                            speculativeMTP: mtpFlag,
                             miniCPMMaximumMicrobatch: miniCPMMaximumMicrobatch,
                             miniCPMAllowPrefixCache: miniCPMAllowPrefixCache,
                             onToken: emitToken

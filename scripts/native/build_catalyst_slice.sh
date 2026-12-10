@@ -55,7 +55,9 @@ cmake_args=(
 if [[ "$framework_name" == llama ]]; then
   cmake_args+=(
     -DLLAMA_BUILD_APP=OFF
-    -DLLAMA_BUILD_COMMON=OFF
+    # TokenAI: llama-common provides the MTP/speculative driver; the
+    # tokai-spec-shim (tools/mtmd) is compiled into the framework below.
+    -DLLAMA_BUILD_COMMON=ON
     -DLLAMA_BUILD_EXAMPLES=OFF
     -DLLAMA_BUILD_TOOLS=OFF
     -DLLAMA_BUILD_TESTS=OFF
@@ -76,6 +78,14 @@ fi
 echo "==> Configuring ${framework_name} for ${target_triple}"
 cmake -B "$build_dir" -G "Unix Makefiles" "${cmake_args[@]}" -S .
 cmake --build "$build_dir" --config Release -j"$(sysctl -n hw.ncpu)"
+
+if [[ "$framework_name" == llama && -f tools/mtmd/tokai-spec-shim.mm ]]; then
+  echo "==> Compiling tokai-spec-shim for Catalyst"
+  xcrun clang++ -std=c++17 -stdlib=libc++ ${triple_flags} \
+    -Iinclude -Iggml/include -Icommon -Ivendor -Itools/mtmd \
+    -fobjc-arc -g \
+    -c tools/mtmd/tokai-spec-shim.mm -o "${build_dir}/tokai-spec-shim.o"
+fi
 
 framework="${build_dir}/framework/${framework_name}.framework"
 mkdir -p \
@@ -115,6 +125,20 @@ if [[ "$framework_name" == llama ]]; then
   # Newer mtmd releases share the SHA-256 helper with vendor-hash.
   if [[ -f "${build_dir}/vendor/hash/libvendor-hash.a" ]]; then
     static_libraries+=("${build_dir}/vendor/hash/libvendor-hash.a")
+  fi
+  # TokenAI MTP/speculative driver + shim + cpp-httplib.
+  if [[ -f "${build_dir}/common/libllama-common.a" ]]; then
+    static_libraries+=("${build_dir}/common/libllama-common.a")
+  fi
+  if [[ -f "${build_dir}/common/libllama-common-base.a" ]]; then
+    static_libraries+=("${build_dir}/common/libllama-common-base.a")
+  fi
+  shim_obj="${build_dir}/tokai-spec-shim.o"
+  if [[ -f "$shim_obj" ]]; then
+    static_libraries+=("$shim_obj")
+  fi
+  if [[ -f "${build_dir}/vendor/cpp-httplib/libcpp-httplib.a" ]]; then
+    static_libraries+=("${build_dir}/vendor/cpp-httplib/libcpp-httplib.a")
   fi
 else
   header_sources=(

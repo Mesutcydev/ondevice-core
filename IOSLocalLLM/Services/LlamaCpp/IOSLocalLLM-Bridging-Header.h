@@ -42,6 +42,11 @@
 // and explicitly track upstream changes via LENS_PIPELINE.md.
 #import "mtmd.h"
 
+// TokenAI MTP speculative-decoding shim (compiled into llama.xcframework,
+// sources in build/qwen4-port/llama.cpp/tools/mtmd/tokai-spec-shim.mm).
+// Symbols exist only in the b13145+ common-enabled runtime build.
+#import "tokai-spec-shim.h"
+
 // mtmd-helper — high-level convenience wrappers. Lets us avoid
 // hand-managing batch / token-counting / non-causal-attention setup.
 // Key symbol: mtmd_helper_eval_chunks() runs the entire text+image
