@@ -5,6 +5,15 @@ and intends to use semantic version tags for source releases.
 
 ## [Unreleased]
 
+## [2.6.1] - 2026-12-11
+
+- Native iPad support: Token AI now ships as a universal app. The app launches
+  upright on iPad in every orientation instead of the iPhone compatibility
+  window that started rotated 90°, with the conversation sidebar pinned beside
+  the workspace at regular widths and the same adaptive layouts for landscape,
+  portrait, and Split View. iPhone presentation is unchanged (portrait only),
+  and the share extension is presented on iPad the same as on iPhone.
+
 ## [2.6] - 2026-12-10
 
 - Cards in answers: ask for a table, chart, diagram, checklist, timeline, or

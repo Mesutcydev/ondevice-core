@@ -54,7 +54,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "2.6"
+    MARKETING_VERSION: "2.6.1"
     # Restored product owner's team. Release packaging can override this value
     # with its explicit TEAM_ID argument; forks must select their own team.
     DEVELOPMENT_TEAM: PUH4GMFV56
@@ -224,8 +224,17 @@ targets:
         # The share sheet's "Save Image" action (Image studio results) runs in
         # this process; without this key iOS terminates the app on that tap.
         NSPhotoLibraryAddUsageDescription: "Token AI saves images you create to your photo library when you choose Save Image."
+        # iPhone stays portrait-only. iPad runs the universal build and must
+        # accept all four orientations — with family 1,2 in effect, a
+        # portrait-only iPad whitelist makes iPadOS show the app sideways
+        # (rotated 90°) in landscape and breaks Split View.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UILaunchScreen:
           UIColorName: "LaunchBackground"
         UIApplicationSceneManifest:
@@ -249,7 +258,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLM/IOSLocalLLM.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "133"
+        CURRENT_PROJECT_VERSION: "134"
         # Release uses public-distribution entitlements. PCC is optional and
         # requires Apple's managed grant; the App Store script can select the
         # PCC variant without overriding the share extension's entitlements.
@@ -265,11 +274,14 @@ targets:
         "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG) $(ONDEVICE_QWEN4_SWIFT_FLAG)"
         "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=macosx27.*]": "$(inherited) FM_PCC $(ONDEVICE_LFM3_SWIFT_FLAG) $(ONDEVICE_LFM3_OMNI_SWIFT_FLAG) $(ONDEVICE_BONSAI25_SWIFT_FLAG) $(ONDEVICE_QWEN4_SWIFT_FLAG)"
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos27.*]": IOSLocalLLM/IOSLocalLLM-PCC.entitlements
-        # iOS stays iPhone-only (family 1) so the iPhone app is unchanged.
+        # Universal build: iPhone (1) + native iPad (2). OnDeviceWorkbench
+        # already pins the conversation sidebar at regular width, so iPad
+        # gets the same adaptive layout instead of the scaled iPhone
+        # compatibility window (which launched rotated 90° on iPad Pro).
         # Mac Catalyst is built against the macosx SDK and *requires* the
         # iPad idiom (family 2) plus Mac (6); scope that to the macOS SDK
         # only via a conditional setting so it never affects the iOS build.
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         "TARGETED_DEVICE_FAMILY[sdk=macosx*]": "2,6"
         # ── Mac Catalyst ────────────────────────────────────────
         # Adds a native Mac (Catalyst) build of this same target. The
@@ -610,9 +622,11 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "133"
+        CURRENT_PROJECT_VERSION: "134"
         APPLICATION_EXTENSION_API_ONLY: YES
-        TARGETED_DEVICE_FAMILY: "1"
+        # Follows the main target so the share sheet presents the same
+        # extension on iPad as on iPhone.
+        TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_EMIT_LOC_STRINGS: YES
 
   DownloadActivityExtension:
@@ -645,7 +659,7 @@ targets:
         INFOPLIST_FILE: DownloadActivityExtension/Info.plist
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "133"
+        CURRENT_PROJECT_VERSION: "134"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1"
@@ -697,7 +711,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.token.TokenAIUITests
         CODE_SIGN_STYLE: Automatic
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_EMIT_LOC_STRINGS: NO
 
