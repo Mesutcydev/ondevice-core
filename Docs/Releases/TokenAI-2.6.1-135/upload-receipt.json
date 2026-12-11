@@ -1,0 +1,24 @@
+{
+  "app": "TokenAI",
+  "appId": "6774354746",
+  "version": "2.6.1",
+  "build": "135",
+  "uploadedAt": "2026-12-11",
+  "ipa": "export/TokenAI.ipa",
+  "ipaSha256": "751930ffa909491417e74abe23b9b5cdbbec61b2c41cb24a0254d7ce32dbbc16",
+  "fileSize": 98006332,
+  "buildId": "1ab0716d-241d-4742-a8da-9dd07b465bfe",
+  "processingState": "VALID",
+  "internalBuildState": "IN_BETA_TESTING",
+  "testflightLocalesUpdated": 15,
+  "appStoreVersionId": "7d4194a6-28a3-4aa2-840a-4614ed0e45e2",
+  "appStoreLocalesUpdated": 0,
+  "appStoreLocalesNote": "2.6.1 train unchanged: the version was already WAITING_FOR_REVIEW with build 134 attached; only TestFlight What to Test was updated for build 135.",
+  "validate": {
+    "entitlementsDiff": "byte-identical to 2.6.1-134 for TokenAI, TokenAIDownloads.appex, TokenAIShare.appex",
+    "pccEntitlement": "present",
+    "getTaskAllow": false,
+    "bundleVersion": "2.6.1 (135)",
+    "llamaRuntime": "Metal device-event wait timeout made non-fatal (Patches/llama.cpp-b13145-metal-event-timeout.patch); verified in exported IPA by disassembly"
+  }
+}
