@@ -258,7 +258,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLM/IOSLocalLLM.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "134"
+        CURRENT_PROJECT_VERSION: "135"
         # Release uses public-distribution entitlements. PCC is optional and
         # requires Apple's managed grant; the App Store script can select the
         # PCC variant without overriding the share extension's entitlements.
@@ -622,7 +622,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "134"
+        CURRENT_PROJECT_VERSION: "135"
         APPLICATION_EXTENSION_API_ONLY: YES
         # Follows the main target so the share sheet presents the same
         # extension on iPad as on iPhone.
@@ -659,7 +659,7 @@ targets:
         INFOPLIST_FILE: DownloadActivityExtension/Info.plist
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "134"
+        CURRENT_PROJECT_VERSION: "135"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1"
