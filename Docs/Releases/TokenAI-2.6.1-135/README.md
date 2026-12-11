@@ -30,6 +30,10 @@ models:
   SHA-256 `751930ffa909491417e74abe23b9b5cdbbec61b2c41cb24a0254d7ce32dbbc16`
 - `processingState: VALID`, `internalBuildState: IN_BETA_TESTING`
   (external `READY_FOR_BETA_SUBMISSION`, auto-notify enabled)
+- App Store submission: build 135 attached to the 2.6.1 version
+  (`7d4194a6-28a3-4aa2-840a-4614ed0e45e2`), `asc validate` 0 errors / 0
+  blocking, review submission `c53b4ddc-8634-45e6-b23c-5b1134dd8e0a` on
+  2026-12-11 — `WAITING_FOR_REVIEW`, `submission.inFlight: true`.
 
 ## Checks
 
