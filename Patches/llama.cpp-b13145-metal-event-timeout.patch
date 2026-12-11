@@ -1,0 +1,20 @@
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
+index fcec73f..de38ef3 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.m
++++ b/ggml/src/ggml-metal/ggml-metal-device.m
+@@ -1508,7 +1508,14 @@ void ggml_metal_device_event_synchronize(ggml_metal_device_t dev, ggml_metal_eve
+     id<MTLSharedEvent> event = ev->obj;
+     const bool res = [event waitUntilSignaledValue:atomic_load_explicit(&ev->value, memory_order_relaxed) timeoutMS:60000];
+     if (!res) {
+-        GGML_ABORT("%s: failed to wait for event\n", __func__);
++        // The event belongs to a command buffer that failed (e.g. Metal
++        // residency error) or wedged, so it will never signal and the 60 s
++        // wait times out. That is a recoverable error, not a process-fatal
++        // condition: the caller proceeds and the next operation (typically a
++        // decode) surfaces the failure. Aborting here killed the iOS app in
++        // the middle of llama_context teardown while MoE cache slots were
++        // still marked busy after a failed residency probe.
++        GGML_LOG_ERROR("%s: failed to wait for event\n", __func__);
+     }
+ 
+     GGML_UNUSED(dev);

@@ -31,6 +31,9 @@ set -euo pipefail
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 patch="${repository_root}/Patches/llama.cpp-b13032-ptq1_0.patch"
 perf_patch="${repository_root}/Patches/llama.cpp-b13145-apple-moe-prefill.patch"
+# Non-fatal Metal device-event wait timeout (TestFlight 2.6.1-134 SIGABRT in
+# ggml_metal_device_event_synchronize during llama_context teardown).
+wait_patch="${repository_root}/Patches/llama.cpp-b13145-metal-event-timeout.patch"
 commit="efa8709c5421c9c9303aeab8e3a30efa5534c118"
 release="b13145+ptq1_0+apple-moe-prefill"
 source_sha256="af90706edad17f268e2213bd59de7ac8de953df4fde6f8755ef217f13d36ced4"
@@ -51,6 +54,10 @@ check_tree() {
   }
   git -C "$tree" apply --reverse --check "$perf_patch" >/dev/null 2>&1 || {
     echo "error: $tree does not carry the b13145 Apple MoE/prefill patch; run with --from-scratch" >&2
+    exit 1
+  }
+  git -C "$tree" apply --reverse --check "$wait_patch" >/dev/null 2>&1 || {
+    echo "error: $tree does not carry the Metal event-wait patch; run with --from-scratch" >&2
     exit 1
   }
   grep -q 'GGML_TYPE_PTQ1_0' "${tree}/ggml/include/ggml.h" || {
@@ -113,9 +120,10 @@ check_artifact() {
 }
 
 write_stamp() {
-  local sha perf_sha
+  local sha perf_sha wait_sha
   sha="$(shasum -a 256 "$patch" | cut -d' ' -f1)"
   perf_sha="$(shasum -a 256 "$perf_patch" | cut -d' ' -f1)"
+  wait_sha="$(shasum -a 256 "$wait_patch" | cut -d' ' -f1)"
   mkdir -p "$dest"
   cat > "${dest}/runtime-version.json" <<EOF
 {
@@ -126,7 +134,9 @@ write_stamp() {
   "patch": "Patches/llama.cpp-b13032-ptq1_0.patch",
   "patch_sha256": "${sha}",
   "perf_patch": "Patches/llama.cpp-b13145-apple-moe-prefill.patch",
-  "perf_patch_sha256": "${perf_sha}"
+  "perf_patch_sha256": "${perf_sha}",
+  "wait_patch": "Patches/llama.cpp-b13145-metal-event-timeout.patch",
+  "wait_patch_sha256": "${wait_sha}"
 }
 EOF
 }
@@ -163,6 +173,8 @@ fresh_tree() {
   git -C "$tree" apply "$patch"
   echo "==> Applying b13145 Apple MoE/prefill patch (#34226, #34165, #34015)"
   git -C "$tree" apply "$perf_patch"
+  echo "==> Applying non-fatal Metal event-wait patch"
+  git -C "$tree" apply "$wait_patch"
 }
 
 case "${1:-}" in
@@ -182,6 +194,7 @@ esac
 check_tree
 [[ -f "$patch" ]] || { echo "error: patch is missing: $patch" >&2; exit 1; }
 [[ -f "$perf_patch" ]] || { echo "error: perf patch is missing: $perf_patch" >&2; exit 1; }
+[[ -f "$wait_patch" ]] || { echo "error: patch is missing: $wait_patch" >&2; exit 1; }
 
 echo "==> Building iOS device and simulator slices"
 (cd "$tree" && ./build-xcframework.sh ios-sim ios-device)
