@@ -1,0 +1,7 @@
+What to test in this build (2.6.2, build 140), on top of build 139:
+
+RELIABILITY — Hardened native model loader: a damaged or malformed model file now fails the load with a clean error instead of quitting the app, and the layout size checks can no longer wrap on hostile metadata. Valid models load exactly as before.
+
+LES — This build carries the hardened streamed-experts runtime for the Qwen4 35B LES tier. On a device: stage the 43.9 GB Qwen4 35B NVFP4 Q8T LES model on Wi-Fi, load it, and check first-token time and tok/s in the Runtime details sheet. This tier is still under device validation.
+
+Everything else is unchanged from 139.
