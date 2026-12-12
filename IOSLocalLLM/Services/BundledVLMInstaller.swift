@@ -92,7 +92,12 @@ enum BundledVLMInstaller {
             return false
         }
         guard FileManager.default.fileExists(atPath: bundleRoot.path) else {
-            Diagnostics.shared.error("Bundle directory missing at \(bundleRoot.path) — lens tab will need network download of the GGUF pair", category: "bundledvlminstaller")
+            // Expected state: the VLM is intentionally not bundled; it
+            // downloads on demand via the Download Center's curated row.
+            Diagnostics.shared.breadcrumb(
+                "bundled VLM not present (by design) — SmolVLM2 installs from the Download Center on first use",
+                category: "bundledvlminstaller"
+            )
             return false
         }
 

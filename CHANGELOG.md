@@ -5,14 +5,22 @@ and intends to use semantic version tags for source releases.
 
 ## [Unreleased]
 
-- Opted the app into iOS Game Mode (`LSSupportsGameMode`, iOS 18.6+): iOS
-  suppresses background activity and prioritizes CPU time while the app runs,
-  for steadier on-device inference throughput.
+- Removed the experimental Game Mode opt-in (`LSSupportsGameMode`, shipped in
+  TestFlight build 137): on-device verification showed iOS only activates
+  Game Mode for Games-category apps, and enabling it in a non-game app risks
+  App Review rejection — removed for guideline compliance. TestFlight build
+  137 remains untouched; builds 138+ ship without the key.
 - Runtime details sheet gains competitor-parity controls: live Expert cache
   and available-memory readouts, a manual Expert cache size override
   (Auto / 256 MB … 3 GB, clamped into the same Jetsam-safe envelope as the
   auto budget), and a Fast mode toggle that swaps the Qwen4 35B selection
   between the NVFP4 Q8-trunk tier and the UD-IQ1_S speed tier.
+- SmolVLM2 is no longer bundled in the app (−520 MB): it installs on demand
+  from the Download Center's curated row on first Lens use.
+- Fixed the prefill chunk log counter (it ran across checkpoint-split
+  ranges while the start line reported a per-range estimate) and added a
+  10 s cooldown to model-switch retries so a stale saved default can't
+  trigger multi-observer rollback loops.
 
 ## [2.6.2] - 2026-12-12
 

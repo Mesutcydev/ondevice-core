@@ -141,11 +141,10 @@ targets:
           # mesut.uk at runtime (see BridgePairingView), it must NOT ship
           # inside the iOS bundle (dead weight + odd for App Review).
           - "**/*.pkg"
-          # SmolVLM GGUF weights ship as a folder reference under the
-          # postCompileScript below — exclude from the implicit source
-          # scan so Xcode doesn't try to compile the .gguf files as
-          # Swift inputs. Same pattern as the old MLX SmolVLM bundle
-          # this replaced; see BundledVLMInstaller for the rationale.
+          # SmolVLM GGUF weights are NOT bundled — they download on demand
+          # via the Download Center's curated VLM row (keeps ~520 MB out of
+          # the app bundle). The exclude below only keeps Xcode from trying
+          # to compile stray .gguf files under Resources as Swift inputs.
           - "Resources/BundledVLM/**"
           # KittenTTS + Kokoro CoreML voice models. Same rationale as
           # BundledVLM: they're shipped via a postCompileScript rsync
@@ -206,10 +205,6 @@ targets:
         # Standard HTTPS only — answers the ASC export-compliance question
         # automatically so review submission doesn't stall on it.
         ITSAppUsesNonExemptEncryption: false
-        # Opt into iOS Game Mode (18.6+): when the app runs, iOS suppresses
-        # background activity and prioritizes CPU time — steadier local
-        # inference tok/s on-device. Plain Info.plist key, no entitlement.
-        LSSupportsGameMode: true
         NSCameraUsageDescription: "Token AI uses the camera so Lens can read text and describe objects, documents, and scenes you choose to capture."
         NSPhotoLibraryUsageDescription: "Token AI uses photos you select for image understanding and conversations with compatible vision models."
         NSMicrophoneUsageDescription: "Token AI uses the microphone for voice conversations and dictation. Recording starts when you choose a voice or microphone control."
@@ -262,7 +257,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLM/IOSLocalLLM.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "137"
+        CURRENT_PROJECT_VERSION: "138"
         # Release uses public-distribution entitlements. PCC is optional and
         # requires Apple's managed grant; the App Store script can select the
         # PCC variant without overriding the share extension's entitlements.
@@ -488,27 +483,8 @@ targets:
         runOnlyWhenInstalling: false
         basedOnDependencyAnalysis: false
 
-      - name: Copy bundled VLM (SmolVLM2 GGUF)
-        script: |
-          set -e
-          SRC="${SRCROOT}/IOSLocalLLM/Resources/BundledVLM"
-          DEST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/BundledVLM"
-          if [ ! -d "$SRC" ]; then
-            echo "warning: BundledVLM source not found at $SRC — skipping (lens tab will fall back to network download of SmolVLM2 GGUF, ~520 MB on first launch)"
-            exit 0
-          fi
-          mkdir -p "$DEST"
-          # rsync with --delete keeps the bundled copy in sync if files
-          # are added/removed in source between builds. -a preserves
-          # times so incremental builds skip unchanged files. The
-          # bundle folder contains the GGUF pair:
-          #   ggml-org_SmolVLM2-500M-Video-Instruct-GGUF/
-          #     SmolVLM2-500M-Video-Instruct-Q8_0.gguf       (~417 MB)
-          #     mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf (~104 MB)
-          rsync -a --delete "$SRC/" "$DEST/"
-          echo "Copied bundled VLM (SmolVLM2 GGUF Q8) to $DEST"
-        runOnlyWhenInstalling: false
-        basedOnDependencyAnalysis: false
+      # Bundled VLM copy removed: SmolVLM2 is a Download Center row and
+      # downloads on demand (~520 MB stays out of the app bundle).
 
       - name: Bundle App Store dependency notices before signing
         script: |
@@ -626,7 +602,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "137"
+        CURRENT_PROJECT_VERSION: "138"
         APPLICATION_EXTENSION_API_ONLY: YES
         # Follows the main target so the share sheet presents the same
         # extension on iPad as on iPhone.
@@ -663,7 +639,7 @@ targets:
         INFOPLIST_FILE: DownloadActivityExtension/Info.plist
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "137"
+        CURRENT_PROJECT_VERSION: "138"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1"

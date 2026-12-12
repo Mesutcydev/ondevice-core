@@ -1,0 +1,6 @@
+What to test in this build (2.6.2, build 138), on top of build 137:
+
+- Fixes from the first on-device runs: prefill chunk logging now reports the real per-prefill chunk count, and model switching gained a cooldown so a stale saved model can no longer trigger rapid rollback loops.
+- SmolVLM2 is no longer shipped inside the app (−520 MB download size): Lens installs it on demand from the Download Center on first use.
+- Carried from 137: the Runtime details sheet (tap the status bar) with live Expert cache and Memory available readouts, a manual Expert cache size override (Auto / 256 MB – 3 GB, clamped to the same safe envelope), and the Fast mode toggle on the Qwen4 35B rows.
+- Try: load the Qwen4 35B NVFP4 tier, set Expert cache to 3 GB, reload, and compare tok/s against Auto — ideally after a reboot with the device thermally cool.

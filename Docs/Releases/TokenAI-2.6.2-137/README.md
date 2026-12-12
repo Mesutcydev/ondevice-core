@@ -50,3 +50,26 @@ Not submitted. 2.6.1 (135) remains `PENDING_DEVELOPER_RELEASE` (approved,
 awaiting the developer's manual release); 2.6.2 (136/137) are TestFlight
 only. When 2.6.1 is released, a 2.6.2 App Store version can be created and
 submitted for review.
+
+### 2026-12-12 — App Store version 2.6.2 created, copy set, NOT submitted
+
+After 2.6.1 went READY_FOR_SALE, App Store version 2.6.2
+(`57eae280-b497-4759-9ff2-0f55b5fcb1d4`, PREPARE_FOR_SUBMISSION, manual
+release) was created/updated copying base metadata from 2.6.1 in 11 locales
+and attaching build 137 (read back: attached build 137, VALID).
+
+What's New + Promotional Text were set in all 11 App Store locales
+(en-US, tr, de-DE, es-ES, pt-PT, ro, el, ru, hi, ar-SA, ja) and verified by
+read-back (byte-identical to the payload in all 11, every promo ≤ 170 chars):
+- Qwen4 35B A3B in NVFP4 — two bullets sourced from the catalog constants
+  (`Qwen4Catalog.nvfp4Q8T*`: 43.87 GB download, ~4.6 GB resident Q8-trunk
+  hybrid, 12 GB+ iPhone & Mac, 8,192/4,096 tokens, thinking + tools, Metal
+  NVFP4 verified ≈1 % vs the F32 reference).
+- Game Mode, the runtime Performance section (live Expert cache +
+  Memory available, manual Expert cache size), and the Qwen4 35B Fast mode
+  toggle — adapted from this build's translated TestFlight notes.
+Stale version-2.3 staging bullets (Bonsai 2.5) were dropped from the copy.
+
+The staged copy now lives in `AppStoreMetadata/TokenAI-2.6.2/` (moved from
+`TokenAI-2.3/` via `git mv`; content matches the pushed copy). The version
+waits for the owner to submit for review.
