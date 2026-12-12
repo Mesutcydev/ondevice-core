@@ -2461,7 +2461,10 @@ final class CodingAssistantService: ObservableObject {
                 let prefillBatchSize = GGUFPerformanceTuning.prefillBatchSize(profile: ggufProfile)
                 let decodeThreads = GGUFPerformanceTuning.decodeThreads()
                 let batchThreads = GGUFPerformanceTuning.batchThreads()
-                let moeCacheBytes = GGUFPerformanceTuning.moeCacheBytes(
+                // LES in-place files page their experts in on demand — the
+                // Metal LRU cache would duplicate that and crowd the budget.
+                let lesLayout = LESLayoutProbe.declaresLESLayout(at: modelURL)
+                var moeCacheBytes = GGUFPerformanceTuning.moeCacheBytes(
                     isHybridMoE: isQwen4MoE || isMiniCPM5MoE,
                     moeExpertsOnCPU: moeExpertsOnCPU,
                     availableMemory: available,
@@ -2469,6 +2472,15 @@ final class CodingAssistantService: ObservableObject {
                     spareMetal: spareMetal,
                     overrideMiB: Int64(AppSettings.shared.assistantExpertCacheOverrideMiB)
                 )
+                if lesLayout {
+                    if moeCacheBytes > 0 {
+                        Diagnostics.shared.breadcrumb(
+                            "LES layout detected · expert cache disabled (experts page in on demand)",
+                            category: "assistant"
+                        )
+                    }
+                    moeCacheBytes = 0
+                }
                 let quantizedKV = GGUFPerformanceTuning.usesQuantizedKV(
                     profile: ggufProfile,
                     gpuLayers: gpuLayers
@@ -4993,16 +5005,19 @@ final class CodingAssistantService: ObservableObject {
     // MARK: - Switch model
 
     /// Competitor-parity "Fast mode" toggle for the Qwen4 35B tiers: swaps the
-    /// active selection between the NVFP4 Q8-trunk preset (quality) and the
-    /// UD-IQ1_S preset (speed, 2-bit-class experts) and reloads, mirroring the
-    /// reference app's in-chat Fast mode switch. No-op unless one of the two
-    /// Qwen4 35B quants is the active model.
+    /// active selection between the NVFP4 Q8-trunk preset (quality), its LES
+    /// streamed-experts variant, and the UD-IQ1_S preset (speed, 2-bit-class
+    /// experts) and reloads, mirroring the reference app's in-chat Fast mode
+    /// switch. No-op unless a Qwen4 35B quant is the active model.
     @MainActor
     func toggleQwen4FastMode() async {
         let qualityID = Qwen4Catalog.nvfp4Q8TPresetID
+        let lesID = Qwen4Catalog.nvfp4Q8TLESPresetID
         let fastID = Qwen4Catalog.udIQ1SPresetID
-        guard activeModel.id == qualityID || activeModel.id == fastID else { return }
-        let targetID = activeModel.id == qualityID ? fastID : qualityID
+        guard activeModel.id == qualityID || activeModel.id == lesID || activeModel.id == fastID else { return }
+        let targetID = activeModel.id == qualityID ? fastID
+            : activeModel.id == lesID ? fastID
+            : qualityID
         guard let target = AssistantModelCatalog.presets.first(where: { $0.id == targetID }) else {
             ToastCenter.shared.error("Qwen4 tier not available",
                                      detail: "The other Qwen4 35B quantization is not in the catalog.")

@@ -940,11 +940,13 @@ final class ModelDownloadCenter: ObservableObject {
                                         // repo (coordinated with the sibling
                                         // app's catalog pin).
                                         ? Qwen4Catalog.nvfp4Q8TRevision
-                                        : (preset.id == Qwen4Catalog.udIQ1SPresetID
+                                        : (preset.id == Qwen4Catalog.nvfp4Q8TLESPresetID
+                                            ? Qwen4Catalog.nvfp4Q8TLESRevision
+                                            : (preset.id == Qwen4Catalog.udIQ1SPresetID
                                             ? Qwen4Catalog.udIQ1SRevision
                                             : (preset.repoID == MiniCPM5Catalog.repoID
                                                 ? MiniCPM5Catalog.revision
-                                                : (Edge0ModelFamily.resolve(repoID: preset.repoID)?.pinnedRevision ?? "main"))))))
+                                                : (Edge0ModelFamily.resolve(repoID: preset.repoID)?.pinnedRevision ?? "main")))))))
                     )
                     if preset.repoID == LFM3Catalog.text.repoID {
                         downloader.fileAllowlist = LFM3Catalog.text.fileAllowlist
@@ -969,6 +971,9 @@ final class ModelDownloadCenter: ObservableObject {
                     // six coordinated shards; skip license/README noise.
                     if preset.id == Qwen4Catalog.nvfp4Q8TPresetID {
                         downloader.fileAllowlist = Qwen4Catalog.nvfp4Q8TFileAllowlist
+                    }
+                    if preset.id == Qwen4Catalog.nvfp4Q8TLESPresetID {
+                        downloader.fileAllowlist = Qwen4Catalog.nvfp4Q8TLESFileAllowlist
                     }
                     // Fetch only the official Q4_K_M quant (9.12 GB) instead of
                     // the 30 GB BF16 and 16 GB Q8_0 files in the same repo.

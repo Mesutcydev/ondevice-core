@@ -103,6 +103,33 @@ enum Qwen4Catalog {
     static let nvfp4Q8TBytes: Int64 = 43_873_845_440
     static let nvfp4Q8TFileAllowlist = nvfp4Q8TFilenames + ["LICENSE", "README.md"]
 
+    // ── LES in-place variant ────────────────────────────────────────────────
+    // Same weights, byte-moved into the LES expert-major layout (per-layer I8
+    // carrier + per-family strided views). Filled in after the packed shards
+    // are published; until then the preset stays hidden behind the revision
+    // pin resolution (an unfilled revision falls back to "main" and the
+    // download list simply matches nothing).
+    static let nvfp4Q8TLESPresetID = "qwen4-35b-a3b-nvfp4-q8t-les"
+    static let nvfp4Q8TLESStorageDirectoryName = "Qwen4-35B-A3B-NVFP4-Q8T-LES-GGUF"
+    // Shards 1-4 are LES-packed expert-major; shards 5-6 (the SSD-lazy PLE
+    // table and the remainder) carry no routed experts and ship byte-identical
+    // to the plain Q8T set. Published revision of the LES upload.
+    static let nvfp4Q8TLESPackedRevision: String? = "eb38b555e86eac8b0f30cee5c716397e21029f15"
+    static let nvfp4Q8TLESFilenames: [String] = (1...6).map {
+        String(format: "Qwen4-35B-A3B-NVFP4-Q8T-LES-%05d-of-00006.gguf", $0)
+    }
+    static var nvfp4Q8TLESBytes: Int64 {
+        nvfp4Q8TLESPackedBytes ?? nvfp4Q8TBytes
+    }
+    static var nvfp4Q8TLESRevision: String {
+        nvfp4Q8TLESPackedRevision ?? nvfp4Q8TRevision
+    }
+    static let nvfp4Q8TLESPackedBytesPlaceholder: Int64 = 43_195_579_936
+    static var nvfp4Q8TLESPackedBytes: Int64? {
+        nvfp4Q8TLESPackedBytesPlaceholder > 0 ? nvfp4Q8TLESPackedBytesPlaceholder : nil
+    }
+    static let nvfp4Q8TLESFileAllowlist = nvfp4Q8TLESFilenames + ["LICENSE", "README.md"]
+
     /// The 12 GB minimum RAM gate applies to the UD-IQ1_S preset row and to
     /// bare custom downloads of the shared repo — but never to the 4-bit
     /// sibling preset, which is gated by `.macOnly` instead.
@@ -225,6 +252,26 @@ enum Qwen4Catalog {
                 capabilities: [.best, .newRelease, .thinking, .multilingual],
                 supportsTools: true,
                 runtime: .llamaCpp
+            ),
+            AssistantModel(
+                id: nvfp4Q8TLESPresetID,
+                repoID: nvfp4Q8TRepoID,
+                displayName: "Qwen4 35B A3B (NVFP4 · LES stream)",
+                subtitle: "LES streamed experts · 12 GB+ iOS & Mac",
+                // Same weights as the Q8 trunk preset, byte-moved into the
+                // LES expert-major layout. The runtime pages experts in on
+                // demand (no Metal LRU cache); the MiniCPM5 15B equivalent
+                // measured 8.7-10.3 tok/s where the plain layout could not
+                // even load on a 12 GB iPhone.
+                approxRAMBytes: 4_600_000_000,
+                tags: ["reason", "thinking", "code", "moe", "quality", "new"],
+                contextWindowTokens: defaultContextTokens,
+                downloadSizeBytes: nvfp4Q8TLESBytes,
+                platformCompatibility: .highMemoryMobileAndMac,
+                capabilities: [.best, .newRelease, .thinking, .multilingual],
+                supportsTools: true,
+                runtime: .llamaCpp,
+                storageDirectoryName: nvfp4Q8TLESStorageDirectoryName
             ),
         ]
     }

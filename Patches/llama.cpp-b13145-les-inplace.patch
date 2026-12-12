@@ -1,0 +1,946 @@
+diff --git a/include/llama.h b/include/llama.h
+index b4a6ee6..8db30a7 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -159,6 +159,7 @@ extern "C" {
+         LLAMA_FTYPE_MOSTLY_Q1_0          = 40, // except 1d tensors
+         LLAMA_FTYPE_MOSTLY_Q2_0          = 41, // except 1d tensors
+         LLAMA_FTYPE_MOSTLY_F8_E4M3       = 42, // except 1d tensors
++        LLAMA_FTYPE_MOSTLY_PTQ1_0        = 143, // except 1d tensors
+ 
+         LLAMA_FTYPE_GUESSED = 1024, // not specified in the model file
+     };
+@@ -630,6 +631,23 @@ extern "C" {
+     // Get metadata value as a string by key name
+     LLAMA_API int32_t llama_model_meta_val_str(const struct llama_model * model, const char * key, char * buf, size_t buf_size);
+ 
++    // Geometry of the routed experts declared by a model file, read without loading it.
++    struct llama_moe_experts_geometry {
++        int32_t n_layer;        // number of layers carrying routed experts
++        int32_t n_expert;       // experts per layer
++        int32_t n_expert_used;  // top-k per layer
++        size_t  bytes_per_slot; // bytes of one expert slot, summed over layers
++    };
++
++    // Read the routed-expert geometry out of a model file's metadata, without loading
++    // any weights.
++    //
++    // Returns false when the file declares no routed experts, is unreadable, or the
++    // metadata is malformed. A caller that must size an expert cache before committing
++    // to a multi-gigabyte load runs this first.
++    LLAMA_API bool llama_moe_experts_geometry_from_file(
++            const char * path_model, struct llama_moe_experts_geometry * out);
++
+     // Get the number of metadata key/value pairs
+     LLAMA_API int32_t llama_model_meta_count(const struct llama_model * model);
+ 
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 426c487..82ec4b6 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -29,6 +29,7 @@ set(LLAMA_CORE_SOURCES
+     llama-kv-cache-dsv4.cpp
+     llama-memory.cpp
+     llama-moe-cache.cpp
++    llama-moe-experts.cpp
+     llama-memory-hybrid.cpp
+     llama-memory-hybrid-iswa.cpp
+     llama-memory-hybrid-idx.cpp
+@@ -70,7 +71,7 @@ target_include_directories(llama PUBLIC ../include)
+ target_compile_features   (llama PRIVATE cxx_std_17) # don't bump
+ 
+ find_package(Threads REQUIRED)
+-target_link_libraries(llama PUBLIC ggml PRIVATE Threads::Threads)
++target_link_libraries(llama PUBLIC ggml PRIVATE Threads::Threads vendor::nlohmann)
+ 
+ if (BUILD_SHARED_LIBS)
+     set_target_properties(llama PROPERTIES POSITION_INDEPENDENT_CODE ON)
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index ca75d58..6be9a4a 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -60,6 +60,7 @@ const char * llama_ftype_name(llama_ftype ftype) {
+         case LLAMA_FTYPE_MOSTLY_Q6_K:      name = LLAMA_FTYPE_PREFIX "Q6_K"; break;
+         case LLAMA_FTYPE_MOSTLY_TQ1_0:     name = LLAMA_FTYPE_PREFIX "TQ1_0 - 1.69 bpw ternary"; break;
+         case LLAMA_FTYPE_MOSTLY_TQ2_0:     name = LLAMA_FTYPE_PREFIX "TQ2_0 - 2.06 bpw ternary"; break;
++        case LLAMA_FTYPE_MOSTLY_PTQ1_0:    name = LLAMA_FTYPE_PREFIX "PTQ1_0 - 1.75 bpw ternary"; break;
+         case LLAMA_FTYPE_MOSTLY_IQ2_XXS:   name = LLAMA_FTYPE_PREFIX "IQ2_XXS - 2.0625 bpw"; break;
+         case LLAMA_FTYPE_MOSTLY_IQ2_XS:    name = LLAMA_FTYPE_PREFIX "IQ2_XS - 2.3125 bpw"; break;
+         case LLAMA_FTYPE_MOSTLY_IQ2_S:     name = LLAMA_FTYPE_PREFIX "IQ2_S - 2.5 bpw"; break;
+@@ -854,6 +855,7 @@ llama_model_loader::llama_model_loader(
+             case GGML_TYPE_Q6_K:    ftype = LLAMA_FTYPE_MOSTLY_Q6_K;    break;
+             case GGML_TYPE_TQ1_0:   ftype = LLAMA_FTYPE_MOSTLY_TQ1_0;   break;
+             case GGML_TYPE_TQ2_0:   ftype = LLAMA_FTYPE_MOSTLY_TQ2_0;   break;
++            case GGML_TYPE_PTQ1_0:  ftype = LLAMA_FTYPE_MOSTLY_PTQ1_0;  break;
+             case GGML_TYPE_IQ2_XXS: ftype = LLAMA_FTYPE_MOSTLY_IQ2_XXS; break;
+             case GGML_TYPE_IQ2_XS:  ftype = LLAMA_FTYPE_MOSTLY_IQ2_XS;  break;
+             case GGML_TYPE_IQ2_S:   ftype = LLAMA_FTYPE_MOSTLY_IQ2_S;   break;
+@@ -1225,6 +1227,10 @@ struct ggml_tensor * llama_model_loader::create_tensor(
+             int max_n_tensors = n_tensors;
+             max_n_tensors += 1;                   // duplicated output tensor
+             max_n_tensors += hparams.n_layer()*2; // duplicated rope freq tensors
++            // LES in-place layout: every routed expert tensor becomes a strided
++            // view into its layer's carrier, created after the file tensors —
++            // the same context needs metadata headroom for carrier + views.
++            max_n_tensors += hparams.n_layer()*10;
+             if (files.empty()) {
+                 max_n_tensors += hparams.n_layer()*256; // this should be well above what any model actually uses
+             }
+@@ -1588,7 +1594,7 @@ void llama_model_loader::done_getting_tensors(bool partial) const {
+     }
+ }
+ 
+-void llama_model_loader::init_mappings(bool prefetch, llama_mlocks * mlock_mmaps) {
++void llama_model_loader::init_mappings(bool prefetch, llama_mlocks * mlock_mmaps, size_t prefetch_limit) {
+     // note: read_lazy also requires mmap; this condition make sure it's usable even when --load-mode is not set to mmap
+     if (use_mmap || lazy.any()) {
+         mappings.reserve(files.size());
+@@ -1607,7 +1613,12 @@ void llama_model_loader::init_mappings(bool prefetch, llama_mlocks * mlock_mmaps
+                 }
+             }
+ 
+-            const size_t prefetch_size = prefetch && use_mmap ? -1 : 0;
++            // An LES file declares its routed experts inside the model file; the
++            // caller bounds the load-time prefetch at the first expert carrier so
++            // the multi-GiB expert region never gets touched during load.
++            const size_t prefetch_size = prefetch && use_mmap
++                ? (prefetch_limit == (size_t) -1 ? (size_t) -1 : std::min(prefetch_limit, file->size()))
++                : 0;
+ 
+             std::unique_ptr<llama_mmap> mapping = std::make_unique<llama_mmap>(file.get(), prefetch_size, is_numa,
+                     lazy.for_file(idx));
+@@ -2075,3 +2086,146 @@ void llama_model_loader::print_info() const {
+         LLAMA_LOG_INFO("%s: file size   = %.2f GiB (%.2f BPW) \n", __func__, n_bytes/1024.0/1024.0/1024.0, n_bytes*8.0/n_elements);
+     }
+ }
++
++// ── LES in-place expert layout ──────────────────────────────────────────────
++// An LES file carries its routed experts inside the model file, repacked
++// expert-major into one I8 carrier per layer. The graph never sees raw
++// carrier bytes: every expert family becomes a strided view into the
++// carrier, so one expert read touches expert_stride bytes at a fixed page
++// multiple. The carriers stay in weights_map, which keeps the mmap, the
++// load path and the zero-copy buffer_from_host_ptr flow unchanged.
++
++struct ggml_tensor * llama_model_loader::create_packed_carrier(
++        const llama_hparams & hparams, const buft_list_t * buft_list_layer, const std::string & name,
++        ggml_type expert_type, const std::initializer_list<int64_t> & expert_ne) {
++    ggml_tensor * meta = require_tensor_meta(name);
++    if (meta->type != GGML_TYPE_I8) {
++        throw std::runtime_error(format("expert carrier '%s' is %s, expected i8", name.c_str(), ggml_type_name(meta->type)));
++    }
++    if (!buft_list_layer || buft_list_layer->empty()) {
++        throw std::runtime_error(format("no buffer types for expert carrier '%s'", name.c_str()));
++    }
++
++    // Place it where a standard expert tensor would go: ask the same MUL_MAT_ID question
++    // with a proxy of the expert family's type and shape (the i8 carrier itself is not a
++    // valid mul_mat_id operand).
++    ggml_tensor proxy;
++    memset(&proxy, 0, sizeof(proxy));
++    proxy.type = expert_type;
++    for (int i = 0; i < GGML_MAX_DIMS; ++i) {
++        proxy.ne[i] = i < (int) expert_ne.size() ? expert_ne.begin()[i] : 1;
++    }
++    proxy.nb[0] = ggml_type_size(expert_type);
++    proxy.nb[1] = ggml_row_size(expert_type, proxy.ne[0]);
++    for (int i = 2; i < GGML_MAX_DIMS; ++i) {
++        proxy.nb[i] = proxy.nb[i - 1] * proxy.ne[i - 1];
++    }
++    ggml_backend_buffer_type_t buft = select_weight_buft(hparams, &proxy, nullptr, GGML_OP_MUL_MAT_ID, buft_list_layer);
++    if (!buft) {
++        throw std::runtime_error(format("failed to find a buffer type for expert carrier '%s'", name.c_str()));
++    }
++    // same rule as create_tensor: no host buffer with mmap
++    auto * buft_dev = ggml_backend_buft_get_device(buft);
++    if (use_mmap && buft_dev && buft == ggml_backend_dev_host_buffer_type(buft_dev)) {
++        auto * cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
++        if (!cpu_dev) {
++            throw std::runtime_error("no CPU backend found");
++        }
++        buft = ggml_backend_dev_buffer_type(cpu_dev);
++    }
++    // The experts are strided views into the carrier's raw bytes. An "extra" buffer type
++    // (e.g. CPU_REPACK) would rearrange those bytes on upload, and every view would read
++    // the wrong data, so only a plain buffer type of a device in this list is accepted.
++    bool plain_buft = buft == ggml_backend_cpu_buffer_type();
++    for (const auto & entry : *buft_list_layer) {
++        if (!entry.first) {
++            continue;
++        }
++        if (buft == ggml_backend_dev_buffer_type(entry.first) ||
++                buft == ggml_backend_dev_host_buffer_type(entry.first)) {
++            plain_buft = true;
++            break;
++        }
++    }
++    if (!plain_buft) {
++        throw std::runtime_error(format(
++            "expert carrier '%s': mapping an LES model in place is not supported with buffer type %s",
++            name.c_str(), ggml_backend_buft_name(buft)));
++    }
++
++    ggml_context * ctx = nullptr;
++    {
++        // same per-buffer-type context map create_tensor() uses; the carrier is
++        // never a lazy tensor, so is_lazy = false.
++        const ctx_key key { buft, false };
++        auto it = ctx_map.find(key);
++        if (it == ctx_map.end()) {
++            int max_n_tensors = n_tensors;
++            max_n_tensors += 1;                   // duplicated output tensor
++            max_n_tensors += hparams.n_layer()*2; // duplicated rope freq tensors
++            max_n_tensors += hparams.n_layer()*10; // LES: per-layer carrier + views
++            const size_t ctx_size = ggml_tensor_overhead()*max_n_tensors;
++            ggml_init_params params = {
++                /*.mem_size   =*/ ctx_size,
++                /*.mem_buffer =*/ NULL,
++                /*.no_alloc   =*/ true,
++            };
++            ctx = ggml_init(params);
++            if (!ctx) {
++                throw std::runtime_error(format("failed to create ggml context"));
++            }
++            ctx_map.emplace(key, ctx);
++        } else {
++            ctx = it->second.get();
++        }
++    }
++    if (ggml_tensor * existing = ggml_get_tensor(ctx, name.c_str())) {
++        return existing;
++    }
++    ggml_tensor * carrier = ggml_dup_tensor(ctx, meta);
++    ggml_set_name(carrier, name.c_str());
++    packed_carrier_ctx[carrier] = ctx;
++    n_created++;
++    return carrier;
++}
++
++struct ggml_tensor * llama_model_loader::packed_expert_view(
++        ggml_tensor * carrier, const std::string & name, ggml_type type,
++        const std::initializer_list<int64_t> & ne, size_t offset_in_expert, size_t expert_stride) {
++    const auto it = packed_carrier_ctx.find(carrier);
++    if (it == packed_carrier_ctx.end()) {
++        throw std::runtime_error(format("'%s' is not an expert carrier", carrier ? ggml_get_name(carrier) : "(null)"));
++    }
++    if (ne.size() != 3) {
++        throw std::runtime_error(format("expert view '%s' must be 3-D", name.c_str()));
++    }
++    const int64_t ne0 = ne.begin()[0], ne1 = ne.begin()[1], ne2 = ne.begin()[2];
++    const size_t row = ggml_row_size(type, ne0);
++    if (ne2 != carrier->ne[3] || expert_stride != (size_t) carrier->ne[0] ||
++            offset_in_expert + row * (size_t) ne1 > expert_stride) {
++        throw std::runtime_error(format("expert view '%s' does not fit carrier '%s'", name.c_str(), ggml_get_name(carrier)));
++    }
++
++    // Idempotent: the skip-probe pass and the real pass may both request the
++    // same view. Return the existing one so the tensor-count check stays in
++    // balance (one view per file tensor, one carrier per file carrier).
++    if (ggml_tensor * existing = ggml_get_tensor(it->second, name.c_str())) {
++        if (existing->view_src == carrier) {
++            return existing;
++        }
++        throw std::runtime_error(format("expert view '%s' already exists with a different base", name.c_str()));
++    }
++
++    ggml_tensor * view = ggml_new_tensor_3d(it->second, type, ne0, ne1, ne2);
++    ggml_set_name(view, name.c_str());
++    view->nb[1]     = row;
++    view->nb[2]     = expert_stride;
++    view->nb[3]     = expert_stride * (size_t) ne2;
++    view->view_src  = carrier;
++    view->view_offs = offset_in_expert;
++    view->data      = nullptr;
++    // Views alias the carrier's file bytes: they are not file tensors of
++    // their own, so they must not advance the created-tensor count — the
++    // count balances as direct tensors + the carriers they alias.
++    return view;
++}
+diff --git a/src/llama-model-loader.h b/src/llama-model-loader.h
+index e2db739..d8a4a16 100644
+--- a/src/llama-model-loader.h
++++ b/src/llama-model-loader.h
+@@ -126,6 +126,23 @@ struct llama_model_loader {
+     std::unordered_map<std::string, llama_model_kv_override> kv_overrides;
+     const llama_model_tensor_buft_override * tensor_buft_overrides;
+ 
++    // ── LES in-place expert layout ──────────────────────────────────────────
++    // An LES file declares its routed experts inside the model file, repacked
++    // expert-major. The carriers stay in weights_map (so the mmap and the
++    // load path keep working); the per-expert strided views the graph uses
++    // are created on top of the carrier with packed_expert_view().
++    struct llama_moe_region {
++        uint16_t idx    = 0;   // source file index
++        size_t   offset = 0;   // absolute tensor-data offset in the file
++        size_t   nbytes = 0;
++    };
++    std::map<std::string, llama_moe_region> moe_regions;
++    size_t moe_region_begin = (size_t) -1;
++
++    // expert carrier tensors: the ggml context that owns them, so the views
++    // can be created in the same context the carrier was placed in.
++    std::map<ggml_tensor *, ggml_context *> packed_carrier_ctx;
++
+     gguf_context_ptr metadata_ptr;
+     struct gguf_context * metadata; // either metadata_ptr.get() or externally set
+     llama_model_set_tensor_data_t set_tensor_data;
+@@ -240,9 +257,21 @@ struct llama_model_loader {
+         const llama_hparams & hparams, const buft_list_t * buft_list_cpu, const buft_list_t * buft_list_input, const buft_list_t * buft_list_output,
+         const buft_list_t * buft_list_layer, const LLM_TN_IMPL & tn, const std::initializer_list<int64_t> & ne, int flags);
+ 
++    // ── LES in-place expert layout ──────────────────────────────────────
++    // Create (or reuse) the I8 carrier tensor that holds a layer's packed
++    // expert region, and cut a per-expert-family strided view into it.
++    struct ggml_tensor * create_packed_carrier(
++        const llama_hparams & hparams, const buft_list_t * buft_list_layer, const std::string & name,
++        ggml_type expert_type, const std::initializer_list<int64_t> & expert_ne);
++
++    struct ggml_tensor * packed_expert_view(
++        ggml_tensor * carrier, const std::string & name, ggml_type type,
++        const std::initializer_list<int64_t> & ne, size_t offset_in_expert, size_t expert_stride);
++
+     void done_getting_tensors(bool partial = false) const;
+ 
+-    void init_mappings(bool prefetch = true, llama_mlocks * mlock_mmaps = nullptr);
++    void init_mappings(bool prefetch = true, llama_mlocks * mlock_mmaps = nullptr,
++                       size_t prefetch_limit = (size_t) -1);
+ 
+     // byte range within a mapped file
+     struct mapping_range {
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 992d060..5d4e26b 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -7,6 +7,7 @@
+ #include "llama-mmap.h"
+ #include "llama-cparams.h"
+ #include "llama-model-loader.h"
++#include "llama-moe-experts.h"
+ 
+ #include "llama-kv-cache.h"
+ #include "llama-kv-cache-iswa.h"
+@@ -1484,6 +1485,15 @@ struct llama_model::impl {
+     llama_mlocks mlock_bufs;
+     llama_mlocks mlock_mmaps;
+ 
++    // ── LES in-place expert layout ──────────────────────────────────────
++    // Non-null when the model file declares an `les.moe.layout`: the routed
++    // experts are byte-moved into per-layer I8 carriers inside the file, the
++    // graph reads them as strided views into the mapped carrier, and the OS
++    // pages expert bytes in on demand. `moe_packed_begin` is the earliest
++    // carrier offset — the bound the load-time prefetch must respect.
++    std::unique_ptr<llama_moe_experts> moe_packed;
++    size_t moe_packed_begin = (size_t) -1;
++
+     // contexts where the model tensors metadata is stored as well as the corresponding buffers:
+     std::vector<std::pair<ggml_context_ptr, std::vector<ggml_backend_buffer_ptr>>> ctxs_bufs;
+ 
+@@ -1810,6 +1820,65 @@ void llama_model_base::load_hparams(llama_model_loader & ml) {
+     // per-arch hparams
+     load_arch_hparams(ml);
+ 
++    // ── LES in-place expert layout ──────────────────────────────────────
++    // Same layout, no slot bank: the experts stay in the file and are mapped
++    // with it. Every expert family becomes a strided view into its layer's
++    // carrier (create_packed_expert_view), so one LES file runs either way.
++    // No new flag: the usual mmap switches apply.
++    if (pimpl->moe_packed == nullptr) {
++        const gguf_context * gctx_les = ml.metadata;
++        const int key_layout = gguf_find_key(gctx_les, "les.moe.layout");
++        if (key_layout >= 0) {
++            const llm_arch arch_les = ml.get_arch();
++            if (arch_les != LLM_ARCH_MINICPM5_MOE && arch_les != LLM_ARCH_QWEN4EXP) {
++                throw std::runtime_error(
++                    "an LES expert layout in place is currently supported only for minicpm5_moe and qwen4exp");
++            }
++            // capability gate: refuse a file asking for something this build
++            // cannot do — interpreting a newer field with older semantics
++            // gives a wrong result, silently.
++            {
++                const int key_requires = gguf_find_key(gctx_les, "les.moe.requires");
++                if (key_requires >= 0) {
++                    static const std::unordered_set<std::string> les_known = {
++                        "moe.expert_major_packed_v1",
++                    };
++                    std::string missing;
++                    for (uint32_t i = 0; i < gguf_get_arr_n(gctx_les, key_requires); ++i) {
++                        const std::string capability = gguf_get_arr_str(gctx_les, key_requires, i);
++                        if (!les_known.count(capability)) {
++                            missing += (missing.empty() ? "" : ", ") + capability;
++                        }
++                    }
++                    if (!missing.empty()) {
++                        throw std::runtime_error(format(
++                            "model requires expert-layout capabilities this build does not implement: %s",
++                            missing.c_str()));
++                    }
++                }
++            }
++            pimpl->moe_packed = llama_moe_experts::from_layout(
++                    gguf_get_val_str(gctx_les, key_layout),
++                    ml.files.empty() ? std::string() : ml.files[0]->path());
++            if (pimpl->moe_packed->expert_count() != (int32_t) hparams.n_expert ||
++                pimpl->moe_packed->expert_used_count() != (int32_t) hparams.n_expert_used_max()) {
++                throw std::runtime_error("LES expert layout counts do not match model metadata");
++            }
++            LLAMA_LOG_INFO("%s: LES experts mapped in place (no slot bank): %d layers, %d experts, paged on demand\n",
++                    __func__, pimpl->moe_packed->layer_count(), pimpl->moe_packed->expert_count());
++
++            // The carriers stay in weights_map, so nothing bounds the load-time
++            // prefetch by itself. Bound it at the first carrier: the resident
++            // prefix is read eagerly, the expert bytes page in on demand.
++            for (const auto & name : pimpl->moe_packed->region_names()) {
++                const auto it = ml.weights_map.find(name);
++                if (it != ml.weights_map.end()) {
++                    pimpl->moe_packed_begin = std::min(pimpl->moe_packed_begin, it->second.offs);
++                }
++            }
++        }
++    }
++
+     pimpl->n_bytes = ml.n_bytes;
+ 
+     pimpl->desc_str = arch_name() + " " + type_name() + " " + ml.ftype_name();
+@@ -2024,7 +2093,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+ 
+     load_prec_policy(ml);
+ 
+-    ml.init_mappings(true, use_mlock ? &pimpl->mlock_mmaps : nullptr);
++    ml.init_mappings(true, use_mlock ? &pimpl->mlock_mmaps : nullptr,
++            pimpl->moe_packed_begin);
+     pimpl->mappings.reserve(ml.mappings.size());
+ 
+     // create the backend buffers
+@@ -2530,18 +2600,51 @@ void llama_model_base::load_tensors_hadamard() {
+             __func__, hdmd.rot.size() + hdmd.inv.size(), hdmd.inv.size(), rotations.size(), sign_tensors.size());
+ }
+ 
+-ggml_tensor * llama_model_base::create_tensor(llama_model_loader & ml, const LLM_TN_IMPL & tn, const std::initializer_list<int64_t> & ne, int flags) {
+-    const buft_list_t * buft_list_layer = nullptr;
+-    if (tn.bid != -1) {
+-        // blocks that are not model layers (e.g. the blocks of a head) go with the output
+-        buft_list_layer = (size_t) tn.bid < pimpl->dev_layer.size() ? pimpl->dev_layer.at(tn.bid).buft_list : pimpl->dev_output.buft_list;
++const llama_moe_experts_entry * llama_model_base::moe_packed_entry(const char * tensor_name) const {
++    return pimpl->moe_packed && tensor_name ? pimpl->moe_packed->find(tensor_name) : nullptr;
++}
++
++ggml_tensor * llama_model_base::create_packed_expert_view(llama_model_loader & ml, const LLM_TN_IMPL & tn,
++        const std::initializer_list<int64_t> & ne, const llama_moe_experts_entry & entry) {
++    const buft_list_t * buft_list_layer = tn.bid == -1 ? nullptr
++        : ((size_t) tn.bid < pimpl->dev_layer.size() ? pimpl->dev_layer.at(tn.bid).buft_list : pimpl->dev_output.buft_list);
++    ggml_tensor * carrier = ml.create_packed_carrier(hparams, buft_list_layer, entry.packed_tensor_name, entry.type, ne);
++    if (ggml_nbytes(carrier) != entry.expert_stride * (size_t) entry.expert_count) {
++        throw std::runtime_error(format("expert carrier '%s' size does not match its layout", entry.packed_tensor_name.c_str()));
+     }
+-    ggml_tensor * t = ml.create_tensor(
+-        hparams, &pimpl->cpu_buft_list, pimpl->dev_input.buft_list, pimpl->dev_output.buft_list, buft_list_layer,
+-        tn, ne, flags);
++    return ml.packed_expert_view(carrier, tn.str(), entry.type, ne, entry.offset_in_expert, entry.expert_stride);
++}
+ 
+-    if (tn.suffix == nullptr || strcmp(tn.suffix, "weight") != 0 || (flags & llama_model_loader::TENSOR_NO_SCALE)) {
+-        return t;
++ggml_tensor * llama_model_base::create_tensor(llama_model_loader & ml, const LLM_TN_IMPL & tn, const std::initializer_list<int64_t> & ne, int flags) {
++    // ── LES in-place expert layout ──────────────────────────────────────
++    // If the file declares an `les.moe.layout` and this tensor is one of its
++    // routed expert tensors, cut a strided view into that layer's packed
++    // carrier instead of creating a file-backed tensor. Any other tensor —
++    // and every tensor of a plain file — falls through unchanged.
++    //
++    // The view still falls through to the dequant-scale attachment below:
++    // NVFP4-class experts keep their per-expert `.scale` / `.input_scale`
++    // tensors as ordinary file tensors, and the graph needs them attached
++    // to the view exactly as it would for a plain expert tensor.
++    ggml_tensor * t = nullptr;
++    if (const auto * packed = moe_packed_entry(tn.str().c_str())) {
++        t = create_packed_expert_view(ml, tn, ne, *packed);
++        if (tn.suffix == nullptr || strcmp(tn.suffix, "weight") != 0 || (flags & llama_model_loader::TENSOR_NO_SCALE)) {
++            return t;
++        }
++    } else {
++        const buft_list_t * buft_list_layer = nullptr;
++        if (tn.bid != -1) {
++            // blocks that are not model layers (e.g. the blocks of a head) go with the output
++            buft_list_layer = (size_t) tn.bid < pimpl->dev_layer.size() ? pimpl->dev_layer.at(tn.bid).buft_list : pimpl->dev_output.buft_list;
++        }
++        t = ml.create_tensor(
++            hparams, &pimpl->cpu_buft_list, pimpl->dev_input.buft_list, pimpl->dev_output.buft_list, buft_list_layer,
++            tn, ne, flags);
++
++        if (tn.suffix == nullptr || strcmp(tn.suffix, "weight") != 0 || (flags & llama_model_loader::TENSOR_NO_SCALE)) {
++            return t;
++        }
+     }
+     const ggml_op op = llm_tensor_info_for(tn.tensor).op;
+     if (op != GGML_OP_MUL_MAT && op != GGML_OP_MUL_MAT_ID) {
+@@ -2570,8 +2673,12 @@ ggml_tensor * llama_model_base::create_tensor(llama_model_loader & ml, const LLM
+             }
+             ne = gguf_get_tensor_ne(ml.metadata, tid);
+         }
++        // scale tensors of an LES view are ordinary file tensors, loaded with
++        // the same buffer-type resolution as the plain path.
++        const buft_list_t * scale_buft_list_layer = tn.bid == -1 ? nullptr
++            : ((size_t) tn.bid < pimpl->dev_layer.size() ? pimpl->dev_layer.at(tn.bid).buft_list : pimpl->dev_output.buft_list);
+         ggml_tensor * s = ml.create_tensor(
+-            hparams, &pimpl->cpu_buft_list, pimpl->dev_input.buft_list, pimpl->dev_output.buft_list, buft_list_layer,
++            hparams, &pimpl->cpu_buft_list, pimpl->dev_input.buft_list, pimpl->dev_output.buft_list, scale_buft_list_layer,
+             tn_s, {ne[0], ne[1], ne[2], ne[3]}, scale_flags);
+         if (t != nullptr && s != nullptr) {
+             if (s->type != GGML_TYPE_F32) {
+diff --git a/src/llama-model.h b/src/llama-model.h
+index 56f432f..e337c66 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -5,6 +5,7 @@
+ #include "llama-graph.h"
+ #include "llama-hparams.h"
+ #include "llama-memory.h"
++#include "llama-moe-experts.h"
+ #include "llama-vocab.h"
+ 
+ #include <map>
+@@ -1127,6 +1128,15 @@ struct llama_model_base : public llama_model {
+     // convenience overload of create_tensor that doesn't require llama_model_loader
+     ggml_tensor * create_tensor(const LLM_TN_IMPL & tn, const std::initializer_list<int64_t> & ne, int flags);
+ 
++    // ── LES in-place expert layout ──────────────────────────────────────
++    // If the loaded file declares an `les.moe.layout` and `tn` names one of
++    // its routed expert tensors, return a strided view into that layer's
++    // packed carrier. Returns nullptr otherwise (plain file, or a tensor the
++    // layout does not carry) — the caller falls back to create_tensor.
++    virtual const llama_moe_experts_entry * moe_packed_entry(const char * tensor_name) const;
++    ggml_tensor * create_packed_expert_view(llama_model_loader & ml, const LLM_TN_IMPL & tn,
++                const std::initializer_list<int64_t> & ne, const llama_moe_experts_entry & entry);
++
+     // helper: try merged gate_up_exps first, fall back to separate gate and up
+     void create_tensor_gate_up_exps(llama_layer & layer, int bid, int64_t n_embd_,
+                 int64_t n_ff_, int64_t n_expert_, int flags);
+diff --git a/src/llama-moe-experts.cpp b/src/llama-moe-experts.cpp
+new file mode 100644
+index 0000000..8e88f0f
+--- /dev/null
++++ b/src/llama-moe-experts.cpp
+@@ -0,0 +1,340 @@
++#include "llama-moe-experts.h"
++
++#include "llama-impl.h"
++
++#include "gguf.h"
++#include "llama.h"
++
++#include <nlohmann/json.hpp>
++
++#include <algorithm>
++#include <cctype>
++#include <limits>
++#include <stdexcept>
++#include <unordered_set>
++#include <vector>
++
++namespace {
++
++ggml_type parse_type(std::string name) {
++    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char value) {
++        return (char) std::tolower(value);
++    });
++
++    for (int value = 0; value < GGML_TYPE_COUNT; ++value) {
++        const auto type = (ggml_type) value;
++        const char * type_name = ggml_type_name(type);
++        if (!type_name) {
++            continue;
++        }
++        std::string candidate(type_name);
++        std::transform(candidate.begin(), candidate.end(), candidate.begin(), [](unsigned char item) {
++            return (char) std::tolower(item);
++        });
++        if (candidate == name) {
++            return type;
++        }
++    }
++
++    throw std::runtime_error(format("unknown MoE experts quant type '%s'", name.c_str()));
++}
++
++// ---------------------------------------------------------------------------------------------
++// Source: the layout declared by the model file itself
++// ---------------------------------------------------------------------------------------------
++
++constexpr const char * LES_LAYOUT_KIND   = "expert_major_packed";
++// 一个 family 在一个专家内的对齐。K 量化的 block 是 32 元素，所以字节数天然是 32 的
++// 倍数；引擎侧的 slot 读取（一条 preadv 读一个专家）依赖这个前提。
++constexpr size_t      LES_TENSOR_ALIGN   = 32;
++
++std::string layer_tensor_name(int32_t layer, const std::string & tensor_family) {
++    return format("blk.%d.%s.weight", layer, tensor_family.c_str());
++}
++
++} // namespace
++
++std::unique_ptr<llama_moe_experts> llama_moe_experts::from_layout(
++        const std::string & layout_json, const std::string & path_model) {
++    nlohmann::json layout;
++    try {
++        layout = nlohmann::json::parse(layout_json);
++    } catch (const std::exception & e) {
++        throw std::runtime_error(format("failed to parse the expert layout: %s", e.what()));
++    }
++
++    if (layout.value("layout", std::string()) != LES_LAYOUT_KIND) {
++        throw std::runtime_error(format(
++            "expert layout '%s' is not '%s'",
++            layout.value("layout", std::string()).c_str(), LES_LAYOUT_KIND));
++    }
++    if (!layout.contains("layers") || !layout.at("layers").is_array() || layout.at("layers").empty()) {
++        throw std::runtime_error("expert layout declares no layers");
++    }
++
++    auto out = std::unique_ptr<llama_moe_experts>(new llama_moe_experts());
++
++    // 每一层的声明都是权威；这里只保留一个全局副本，用来给 slot 记账提供单一几何。
++    int32_t n_expert      = -1;
++    int32_t n_expert_used = -1;
++    std::unordered_set<int32_t> layers;
++
++    std::vector<const nlohmann::json *> layer_items;
++    layer_items.reserve(layout.at("layers").size());
++    for (const auto & item : layout.at("layers")) {
++        layer_items.push_back(&item);
++    }
++    std::sort(layer_items.begin(), layer_items.end(),
++              [](const nlohmann::json * a, const nlohmann::json * b) {
++                  return a->at("layer").get<int32_t>() < b->at("layer").get<int32_t>();
++              });
++
++    for (const nlohmann::json * item : layer_items) {
++        const int32_t layer       = item->at("layer").get<int32_t>();
++        const int32_t layer_experts = item->at("n_expert").get<int32_t>();
++        const int32_t layer_used    = item->value("n_expert_used", layer_experts);
++
++        if (layer < 0 || layer_experts <= 0 || layer_used <= 0 || layer_used > layer_experts) {
++            throw std::runtime_error(format(
++                "expert layout: invalid expert counts for layer %d", layer));
++        }
++        if (!layers.insert(layer).second) {
++            throw std::runtime_error(format("expert layout: duplicate layer %d", layer));
++        }
++        if (n_expert < 0) {
++            n_expert      = layer_experts;
++            n_expert_used = layer_used;
++        } else if (layer_experts != n_expert) {
++            // 这个构建要求所有层用同一个专家数：计算图的 expert 轴、slot 记账和预读
++            // 都是按单值分配的。不一致时明确拒绝，而不是静默地算出错的结果。
++            throw std::runtime_error(format(
++                "expert layout: layer %d has %d experts but layer 0 has %d; "
++                "this build requires a uniform expert count across layers",
++                layer, layer_experts, n_expert));
++        }
++
++        if (!item->contains("groups") || !item->at("groups").is_array() ||
++                item->at("groups").empty()) {
++            throw std::runtime_error(format("expert layout: layer %d has no groups", layer));
++        }
++        if (item->at("groups").size() > 1) {
++            // 一个 group 对应一族固定的 slot 张量几何。这个构建只支持每层一个 group。
++            throw std::runtime_error(format(
++                "expert layout: layer %d has %zu groups; this build supports one group per layer",
++                layer, item->at("groups").size()));
++        }
++
++        size_t  layer_slot_bytes = 0;
++        int32_t covered          = 0;
++        for (const auto & group : item->at("groups")) {
++            const int32_t     expert_begin = group.at("expert_begin").get<int32_t>();
++            const int32_t     group_count  = group.at("expert_count").get<int32_t>();
++            const size_t      expert_stride = group.at("expert_stride").get<size_t>();
++            const std::string tensor_name   = group.at("tensor_name").get<std::string>();
++
++            if (expert_begin != covered || group_count <= 0 ||
++                    expert_begin + group_count > layer_experts) {
++                throw std::runtime_error(format(
++                    "expert layout: layer %d group [%d,+%d) does not cover experts contiguously "
++                    "(covered up to %d of %d)",
++                    layer, expert_begin, group_count, covered, layer_experts));
++            }
++            if (expert_stride % LES_TENSOR_ALIGN) {
++                throw std::runtime_error(format(
++                    "expert layout: layer %d expert_stride %zu is not a multiple of %zu",
++                    layer, expert_stride, LES_TENSOR_ALIGN));
++            }
++
++            size_t sum = 0;
++            for (const auto & tensor : group.at("tensors")) {
++                const std::string tensor_family    = tensor.at("tensor_family").get<std::string>();
++                const size_t      offset_in_expert = tensor.at("offset_in_expert").get<size_t>();
++                const size_t      bytes_per_expert = tensor.at("bytes_per_expert").get<size_t>();
++
++                if (offset_in_expert % LES_TENSOR_ALIGN || bytes_per_expert % LES_TENSOR_ALIGN) {
++                    throw std::runtime_error(format(
++                        "expert layout: layer %d tensor '%s' is not %zu-byte aligned",
++                        layer, tensor_family.c_str(), LES_TENSOR_ALIGN));
++                }
++                if (offset_in_expert + bytes_per_expert > expert_stride) {
++                    throw std::runtime_error(format(
++                        "expert layout: layer %d tensor '%s' runs past expert_stride "
++                        "(%zu + %zu > %zu)",
++                        layer, tensor_family.c_str(), offset_in_expert, bytes_per_expert,
++                        expert_stride));
++                }
++
++                llama_moe_experts_entry entry;
++                entry.layer               = layer;
++                entry.tensor_family       = tensor_family;
++                entry.tensor_name         = layer_tensor_name(layer, tensor_family);
++                entry.packed_tensor_name  = tensor_name;
++                entry.offset_in_expert    = offset_in_expert;
++                entry.path                = path_model;
++                entry.type                = parse_type(tensor.at("type").get<std::string>());
++                entry.offset              = offset_in_expert; // bind_region() 之后重定基
++                entry.bytes_per_expert    = bytes_per_expert;
++                entry.expert_stride       = expert_stride;
++                entry.expert_count        = layer_experts;
++                entry.tensor_bytes        = bytes_per_expert * (size_t) layer_experts;
++
++                if (!out->entries.emplace(entry.tensor_name, std::move(entry)).second) {
++                    throw std::runtime_error(format(
++                        "expert layout: duplicate tensor '%s'",
++                        layer_tensor_name(layer, tensor_family).c_str()));
++                }
++                sum += bytes_per_expert;
++            }
++            if (sum != expert_stride) {
++                throw std::runtime_error(format(
++                    "expert layout: layer %d tensors sum to %zu but expert_stride is %zu",
++                    layer, sum, expert_stride));
++            }
++            layer_slot_bytes += expert_stride;
++            covered = expert_begin + group_count;
++        }
++        if (covered != layer_experts) {
++            throw std::runtime_error(format(
++                "expert layout: layer %d groups cover %d of %d experts",
++                layer, covered, layer_experts));
++        }
++
++        if ((int32_t) out->bytes_per_slot_layer.size() <= layer) {
++            out->bytes_per_slot_layer.resize((size_t) layer + 1, 0);
++        }
++        out->bytes_per_slot_layer[(size_t) layer] = layer_slot_bytes;
++    }
++
++    out->n_expert      = n_expert;
++    out->n_expert_used = n_expert_used;
++    out->n_layer       = (int32_t) layers.size();
++    for (size_t bytes : out->bytes_per_slot_layer) {
++        out->bytes_per_slot += bytes;
++    }
++
++    if (out->entries.empty()) {
++        throw std::runtime_error("expert layout declares no expert tensors");
++    }
++    return out;
++}
++
++void llama_moe_experts::bind_region(const std::string & packed_tensor_name,
++                                    size_t tensor_offset,
++                                    const std::string & path) {
++    // 载体张量在文件里的位置一旦解析出来，就可以给引用它的每条 entry 定绝对偏移。
++    // 同一层三个 family 共用一个载体，所以 base 相同、只有 offset_in_expert 不同 ——
++    // `finalize_pack` 要求的「同文件、同 stride、族在 stride 内」由此自动成立。
++    int bound = 0;
++    for (auto & kv : entries) {
++        auto & entry = kv.second;
++        if (entry.packed_tensor_name != packed_tensor_name) {
++            continue;
++        }
++        entry.offset = tensor_offset + entry.offset_in_expert;
++        entry.path   = path;
++        bound++;
++    }
++    if (bound == 0) {
++        throw std::runtime_error(format(
++            "expert layout references tensor '%s' but no entry uses it",
++            packed_tensor_name.c_str()));
++    }
++}
++
++std::vector<std::string> llama_moe_experts::region_names() const {
++    std::vector<std::string> names;
++    names.reserve(entries.size());
++    for (const auto & kv : entries) {
++        const auto & name = kv.second.packed_tensor_name;
++        if (name.empty()) {
++            continue;
++        }
++        if (std::find(names.begin(), names.end(), name) == names.end()) {
++            names.push_back(name);
++        }
++    }
++    std::sort(names.begin(), names.end());
++    return names;
++}
++
++const llama_moe_experts_entry * llama_moe_experts::find(const char * tensor_name) const {    const auto found = entries.find(tensor_name);
++    return found == entries.end() ? nullptr : &found->second;
++}
++
++int32_t llama_moe_experts::expert_count() const {
++    return n_expert;
++}
++
++int32_t llama_moe_experts::expert_used_count() const {
++    return n_expert_used;
++}
++
++int32_t llama_moe_experts::layer_count() const {
++    return n_layer;
++}
++
++size_t llama_moe_experts::bytes_per_slot_all_layers() const {
++    return bytes_per_slot;
++}
++
++const std::vector<size_t> & llama_moe_experts::bytes_per_slot_per_layer() const {
++    return bytes_per_slot_layer;
++}
++
++// ---------------------------------------------------------------------------------------------
++// Reading the geometry without loading the model
++// ---------------------------------------------------------------------------------------------
++
++bool llama_moe_experts_geometry_from_file(const char * path_model,
++                                          struct llama_moe_experts_geometry * out) {
++    if (!path_model || !out) {
++        return false;
++    }
++    // 只要 metadata：no_alloc 让 gguf 不去碰张量数据，所以对十几 GiB 的文件也只是
++    // 一次 header 读。
++    gguf_init_params params = {
++        /*.no_alloc =*/ true,
++        /*.ctx      =*/ nullptr,
++    };
++    gguf_context * ctx = gguf_init_from_file(path_model, params);
++    if (!ctx) {
++        return false;
++    }
++
++    bool ok = false;
++    const int key_layout = gguf_find_key(ctx, "les.moe.layout");
++    if (key_layout >= 0) {
++        try {
++            const auto layout = nlohmann::json::parse(gguf_get_val_str(ctx, key_layout));
++
++            size_t  bytes_per_slot = 0;
++            int32_t n_layer        = 0;
++            int32_t n_expert       = 0;
++            int32_t n_expert_used  = 0;
++
++            for (const auto & layer : layout.at("layers")) {
++                for (const auto & group : layer.at("groups")) {
++                    bytes_per_slot += group.at("expert_stride").get<size_t>();
++                }
++                if (n_layer == 0) {
++                    n_expert      = layer.at("n_expert").get<int32_t>();
++                    n_expert_used = layer.value("n_expert_used", n_expert);
++                }
++                n_layer++;
++            }
++
++            if (n_layer > 0 && bytes_per_slot > 0) {
++                out->n_layer        = n_layer;
++                out->n_expert       = n_expert;
++                out->n_expert_used  = n_expert_used;
++                out->bytes_per_slot = bytes_per_slot;
++                ok = true;
++            }
++        } catch (const std::exception &) {
++            ok = false;
++        }
++    }
++
++    gguf_free(ctx);
++    return ok;
++}
+diff --git a/src/llama-moe-experts.h b/src/llama-moe-experts.h
+new file mode 100644
+index 0000000..4dbc476
+--- /dev/null
++++ b/src/llama-moe-experts.h
+@@ -0,0 +1,76 @@
++#pragma once
++
++#include "ggml.h"
++
++#include <cstddef>
++#include <cstdint>
++#include <memory>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++// One routed tensor family of one layer (e.g. `blk.7.ffn_gate_exps.weight`).
++struct llama_moe_experts_entry {
++    int32_t layer = -1;
++    std::string tensor_name;
++    std::string tensor_family;
++
++    /// Name of the tensor that carries this layer's expert bytes
++    /// (`blk.N.moe_exps_packed.weight`).
++    std::string packed_tensor_name;
++    /// Offset of this family inside one expert. The absolute file offset is
++    /// `packed_tensor_offset + offset_in_expert`.
++    size_t offset_in_expert = 0;
++
++    std::string path;
++    ggml_type type = GGML_TYPE_COUNT;
++    size_t offset = 0;
++    size_t tensor_bytes = 0;
++    size_t bytes_per_expert = 0;
++    size_t expert_stride = 0;
++    int32_t expert_count = 0;
++};
++
++// Routed expert weights for a MoE model.
++//
++// The layout always comes from the model file's own `les.moe.layout` metadata; there is
++// no second source to reconcile. The absolute offsets are unknown until the loader has
++// resolved where the carrier tensors sit, so `bind_region()` has to be called for each.
++class llama_moe_experts {
++public:
++    static std::unique_ptr<llama_moe_experts> from_layout(
++            const std::string & layout_json, const std::string & path_model);
++
++    /// Resolve the absolute offsets of every entry carried by `packed_tensor_name`,
++    /// now that the loader knows where that tensor lives.
++    void bind_region(const std::string & packed_tensor_name,
++                     size_t tensor_offset,
++                     const std::string & path);
++
++    /// Carrier tensor names, deduplicated and sorted.
++    std::vector<std::string> region_names() const;
++
++    const llama_moe_experts_entry * find(const char * tensor_name) const;
++
++    int32_t expert_count() const;
++    int32_t expert_used_count() const;
++    int32_t layer_count() const;
++
++    /// Bytes of one expert slot, summed over all routed layers.
++    size_t bytes_per_slot_all_layers() const;
++
++    /// Bytes of one expert slot, indexed by layer id (0 for non-routed layers).
++    const std::vector<size_t> & bytes_per_slot_per_layer() const;
++
++private:
++    llama_moe_experts() = default;
++
++    int32_t n_expert = 0;
++    int32_t n_expert_used = 0;
++    int32_t n_layer = 0;
++    size_t bytes_per_slot = 0;
++    /// Bytes of one expert slot per layer id. Distinct from `bytes_per_slot`, which is
++    /// the sum over layers; a caller budgeting a per-layer cache needs this one.
++    std::vector<size_t> bytes_per_slot_layer;
++    std::unordered_map<std::string, llama_moe_experts_entry> entries;
++};
+\ No newline at end of file

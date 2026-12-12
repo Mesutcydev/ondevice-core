@@ -81,10 +81,11 @@ struct AssistantRuntimeDetailsSheet: View {
         .presentationDragIndicator(.visible)
     }
 
-    /// Fast mode applies only to the two Qwen4 35B quants; other models keep
-    /// the runtime sheet clean.
+    /// Fast mode applies only to the Qwen4 35B quants; other models keep the
+    /// runtime sheet clean.
     private var showsFastModeToggle: Bool {
-        model.id == Qwen4Catalog.nvfp4Q8TPresetID || model.id == Qwen4Catalog.udIQ1SPresetID
+        model.id == Qwen4Catalog.nvfp4Q8TPresetID || model.id == Qwen4Catalog.nvfp4Q8TLESPresetID
+            || model.id == Qwen4Catalog.udIQ1SPresetID
     }
 
     private var expertCacheSummary: String {

@@ -38,6 +38,10 @@ wait_patch="${repository_root}/Patches/llama.cpp-b13145-metal-event-timeout.patc
 # wiring (llama-common, shim compile/link, header copy). Lives here, not only in
 # the regenerable tree: build/ wipes destroyed the never-committed original.
 shim_patch="${repository_root}/Patches/llama.cpp-b13145-tokai-spec-shim.patch"
+# LES in-place streamed experts (tc-mb/llama.cpp-omni graft): per-layer I8
+# carrier tensors + per-family strided views, bounded load prefetch. Activates
+# only for GGUFs declaring les.moe.layout (minicpm5_moe / qwen4exp).
+les_patch="${repository_root}/Patches/llama.cpp-b13145-les-inplace.patch"
 commit="efa8709c5421c9c9303aeab8e3a30efa5534c118"
 release="b13145+ptq1_0+apple-moe-prefill"
 source_sha256="af90706edad17f268e2213bd59de7ac8de953df4fde6f8755ef217f13d36ced4"
@@ -66,6 +70,14 @@ check_tree() {
   }
   git -C "$tree" apply --reverse --check "$shim_patch" >/dev/null 2>&1 || {
     echo "error: $tree does not carry the tokai-spec-shim patch (or its shim differs from Patches/); run with --from-scratch" >&2
+    exit 1
+  }
+  git -C "$tree" apply --reverse --check "$les_patch" >/dev/null 2>&1 || {
+    echo "error: $tree does not carry the LES in-place patch; run with --from-scratch" >&2
+    exit 1
+  }
+  [[ -f "${tree}/src/llama-moe-experts.cpp" ]] || {
+    echo "error: source tree is missing src/llama-moe-experts.cpp (LES in-place)" >&2
     exit 1
   }
   grep -q 'GGML_TYPE_PTQ1_0' "${tree}/ggml/include/ggml.h" || {
@@ -188,6 +200,8 @@ fresh_tree() {
   git -C "$tree" apply "$wait_patch"
   echo "==> Applying tokai-spec-shim patch"
   git -C "$tree" apply "$shim_patch"
+  echo "==> Applying LES in-place streamed-experts patch"
+  git -C "$tree" apply "$les_patch"
 }
 
 case "${1:-}" in
