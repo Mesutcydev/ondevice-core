@@ -184,6 +184,30 @@ final class LlamaCppVLM: @unchecked Sendable {
     }
     private static let nativeLoadErrorCapture = OSAllocatedUnfairLock(initialState: NativeErrorCapture())
 
+    /// Latest `llama_moe_cache` INFO lines (direct-I/O state, expert cache
+    /// hits/misses/hit rate). These lines contain only memory sizes and
+    /// counters — never prompts or output — and are matched by exact prefix
+    /// so nothing else can enter the buffer. Powers the MoE diagnostics
+    /// breadcrumbs and the runtime sheet without leaking user content.
+    private struct MoECacheLogCapture {
+        var lines: [String] = []
+    }
+    private static let moeCacheLogCapture = OSAllocatedUnfairLock(initialState: MoECacheLogCapture())
+
+    /// Snapshot of the latest MoE cache log lines (newest last), max 4 kept.
+    static var latestMoECacheLines: [String] {
+        moeCacheLogCapture.withLock { $0.lines }
+    }
+
+    private static func recordMoECacheLogLine(_ line: String) {
+        moeCacheLogCapture.withLock { state in
+            state.lines.append(String(line.prefix(300)))
+            if state.lines.count > 4 {
+                state.lines.removeFirst(state.lines.count - 4)
+            }
+        }
+    }
+
     private static func beginLoadErrorCapture() {
         nativeLoadErrorCapture.withLock {
             $0.active = true
@@ -214,6 +238,14 @@ final class LlamaCppVLM: @unchecked Sendable {
             // generation) so diagnostics show exact load failures without
             // ever recording user content.
             llama_log_set({ level, text, _ in
+                if let text {
+                    let line = String(cString: text)
+                    // MoE cache telemetry only: exact-prefix filtered so no
+                    // prompt or model output can ever enter the buffer.
+                    if line.hasPrefix("llama_moe_cache") {
+                        LlamaCppVLM.recordMoECacheLogLine(line)
+                    }
+                }
                 guard level == GGML_LOG_LEVEL_ERROR, let text else { return }
                 let line = String(cString: text)
                 LlamaCppVLM.nativeLoadErrorCapture.withLock { state in

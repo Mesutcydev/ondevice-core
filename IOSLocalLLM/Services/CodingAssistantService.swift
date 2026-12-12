@@ -2519,6 +2519,12 @@ final class CodingAssistantService: ObservableObject {
                 )
                 liveMoECacheBytes = loaded.configuredMoECacheBytes
                 liveAvailableBytes = available
+                for line in LlamaCppVLM.latestMoECacheLines {
+                    Diagnostics.shared.breadcrumb(
+                        "GGUF moe cache · \(line)",
+                        category: "assistant"
+                    )
+                }
                 guard activeLoadID == loadID, activeModel.id == loadingModel.id else {
                     Diagnostics.shared.breadcrumb(
                         "discarded stale GGUF assistant load · \(loadingModel.id)",
