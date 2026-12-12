@@ -113,8 +113,8 @@ enum Qwen4Catalog {
     static let nvfp4Q8TLESStorageDirectoryName = "Qwen4-35B-A3B-NVFP4-Q8T-LES-GGUF"
     // Shards 1-4 are LES-packed expert-major; shards 5-6 (the SSD-lazy PLE
     // table and the remainder) carry no routed experts and ship byte-identical
-    // to the plain Q8T set. Published revision of the LES upload.
-    static let nvfp4Q8TLESPackedRevision: String? = "eb38b555e86eac8b0f30cee5c716397e21029f15"
+    // to the plain Q8T set. Published revision of the full LES upload.
+    static let nvfp4Q8TLESPackedRevision: String? = "b50fdb3f2ae4f188b42e325f92dcd30e642206e6"
     static let nvfp4Q8TLESFilenames: [String] = (1...6).map {
         String(format: "Qwen4-35B-A3B-NVFP4-Q8T-LES-%05d-of-00006.gguf", $0)
     }
