@@ -62,13 +62,15 @@ enum SystemSnapshot {
         lines.append("app: \(appVersion())")
         lines.append("device: \(deviceModelIdentifier()) · iOS \(osVersion())")
         lines.append("memory: \(mem.available.formattedBytes) avail of \(mem.total.formattedBytes) total")
-        // The per-app limit iOS enforces is footprint + available; physical RAM
-        // is not the budget. The raised limit needs the entitlement in BOTH the
-        // signature and the provisioning profile, which re-signers can drop.
+        // The per-app ceiling iOS enforces at admission is the raised
+        // ~8.5 GB (12 GB class) whenever the entitlement is granted; the
+        // instantaneous `footprint + available` fluctuates with system
+        // pressure and with the model resident, so print BOTH — the
+        // admission ceiling is the number that matters for load gating.
         let memoryKey = "com.apple.developer.kernel.increased-memory-limit"
         let signed = (EntitlementsProbe.current[memoryKey] as? Bool) == true
         let profiled = (EntitlementsProbe.profile[memoryKey] as? Bool) == true
-        lines.append("app memory limit: \((MemoryAdvisor.physFootprint + mem.available).formattedBytes) (footprint \(MemoryAdvisor.physFootprint.formattedBytes)) · increased-memory-limit: signature \(signed ? "yes" : "no"), profile \(profiled ? "yes" : "no")")
+        lines.append("app memory limit: admission ceiling \(MemoryAdvisor.maximumHighMemoryIPhoneProcessCeiling.formattedBytes) · instantaneous \(mem.available.formattedBytes) available (footprint \(MemoryAdvisor.physFootprint.formattedBytes)) · increased-memory-limit: signature \(signed ? "yes" : "no"), profile \(profiled ? "yes" : "no")")
         lines.append("thermal: \(thermalState()) · low-power: \(lowPowerMode())")
         return lines.joined(separator: "\n")
     }
