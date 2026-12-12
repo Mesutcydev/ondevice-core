@@ -423,7 +423,7 @@ enum GGUFPerformanceTuning {
     /// 0 automatically if context init or warm-up decode refuses it.
     ///
     /// `overrideMiB > 0` is the user's manual Expert cache choice. It is
-    /// clamped into the same safety envelope as the auto path (at most half
+    /// clamped into the same safety envelope as the auto path (at most 3/4
     /// of spare RAM / spare Metal, never below the 256 MiB useful minimum) so
     /// an aggressive pick can lower the expert hit rate but can never crowd
     /// Jetsam or Metal residency.
@@ -2463,7 +2463,10 @@ final class CodingAssistantService: ObservableObject {
                 let batchThreads = GGUFPerformanceTuning.batchThreads()
                 // LES in-place files page their experts in on demand — the
                 // Metal LRU cache would duplicate that and crowd the budget.
-                let lesLayout = LESLayoutProbe.declaresLESLayout(at: modelURL)
+                // Reads up to 32 MiB of header: keep it off the main actor.
+                let lesLayout = await Task.detached(priority: .userInitiated) {
+                    LESLayoutProbe.declaresLESLayout(at: modelURL)
+                }.value
                 var moeCacheBytes = GGUFPerformanceTuning.moeCacheBytes(
                     isHybridMoE: isQwen4MoE || isMiniCPM5MoE,
                     moeExpertsOnCPU: moeExpertsOnCPU,

@@ -15,7 +15,7 @@ the **full regression suite** before any TestFlight upload.
 | xcframework `build/Qwen4PrismNative/llama.xcframework` | ✅ rebuilt with graft (symbols verified via `nm`) |
 | `ODMiniCPM.xcframework` | ✅ regenerated via `scripts/bootstrap_minicpm_v47_runtime.py` |
 | App builds | ✅ `xcodebuild build` exit 0; focused device suite 35/35 |
-| LES GGUF published | ✅ `Hugme06/Qwen4-35B-A3B-NVFP4-GGUF` — `Qwen4-35B-A3B-NVFP4-Q8T-LES-0000{1..6}-of-00006.gguf`, total 43,195,579,936 B. Final commit `b50fdb3f2ae4f188b42e325f92dcd30e642206e6` |
+| LES GGUF published | ✅ `Hugme06/Qwen4-35B-A3B-NVFP4-GGUF` — `Qwen4-35B-A3B-NVFP4-Q8T-LES-0000{1..6}-of-00006.gguf`, total 43,874,603,712 B. Final commit `b50fdb3f2ae4f188b42e325f92dcd30e642206e6` |
 | Catalog pin | ✅ `nvfp4Q8TLESPackedRevision = "b50fdb3f…"` (committed `ef3dcc4`) |
 | Mac copies of the LES set | ✅ `build/les-pack/les-hf/` (all 6 shards, exact sizes verified) |
 
@@ -33,6 +33,10 @@ xcrun devicectl device copy to \
   --source /Users/m/Desktop/OnDeviceMax/build/les-pack/les-hf
 ```
 
+- **Blocked 2026-12-12:** the phone (256 GB) had 2.8 GB free (+~12.9 GB purgeable).
+  The LES set needs 43.9 GB. The user chose to KEEP the plain Qwen4 NVFP4 set (41 GB),
+  so free ~44 GB elsewhere on the phone first. Check with
+  `ideviceinfo -n -u <udid> -q com.apple.disk_usage` (`AmountDataAvailable`).
 - The phone must be connected + unlocked (UDID above = xoxo7, iPhone 18 Pro Max 12 GB).
 - `devicectl` global flags must come BEFORE the subcommand; app args need `--`.
 - Right syntax: `xcrun devicectl device info files --device <id> --domain-type appDataContainer --domain-identifier com.token.TokenAI --subdirectory "Documents/LLMModels/Qwen4-35B-A3B-NVFP4-Q8T-LES-GGUF"` to verify sizes after the copy.

@@ -29,7 +29,7 @@ final class Qwen4SupportTests: XCTestCase {
         #if QWEN4_RUNTIME
         XCTAssertTrue(Qwen4Catalog.isEnabled)
         XCTAssertNil(Qwen4Catalog.unavailableReason(for: Qwen4Catalog.udIQ1SRepoID))
-        XCTAssertEqual(Qwen4Catalog.presets.count, 3)
+        XCTAssertEqual(Qwen4Catalog.presets.count, 4)
         XCTAssertEqual(Qwen4Catalog.presets.first?.runtime, .llamaCpp)
         XCTAssertTrue(AssistantModelCatalog.presets.contains { $0.repoID == Qwen4Catalog.udIQ1SRepoID })
         #endif

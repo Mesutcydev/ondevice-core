@@ -111,7 +111,7 @@ the shim patch, `check_tree` reverse-checks it).
   `*.weight` family tensors.
 - **Published:** `Qwen4-35B-A3B-NVFP4-Q8T-LES-0000{1..6}-of-00006.gguf` in the same
   repo. Shards 1–4 = packed (18,131,357,696 B); shards 5–6 = pass-through.
-  Total set: 43,195,579,936 B. **LES revision pin:
+  Total set: 43,874,603,712 B. **LES revision pin:
   `b50fdb3f2ae4f188b42e325f92dcd30e642206e6`** (final commit; shards 1–4 landed in
   `eb38b555…`, 5–6 added in `2f5784c2…`, HEAD of the upload `b50fdb3f…`).
 

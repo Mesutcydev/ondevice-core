@@ -94,9 +94,14 @@ enum Qwen4Catalog {
     // Revision and filenames are coordinated with the sibling app's
     // catalog (same published repo); re-uploading to the repo invalidates
     // the pin for both apps.
+    //
+    // ONE revision for the whole repo: public builds replace any per-preset
+    // pin with the single AuditedModelRevisions.json entry for the repo
+    // (HFModelDownloadManager.init). b50fdb3f carries the plain Q8T shards
+    // byte-identical to the earlier 5199bf8c pin, plus the LES set.
     static let nvfp4Q8TPresetID = "qwen4-35b-a3b-nvfp4-q8t"
     static let nvfp4Q8TRepoID = "Hugme06/Qwen4-35B-A3B-NVFP4-GGUF"
-    static let nvfp4Q8TRevision = "5199bf8c4228cda730d5dc10a5708c53498ecb23"
+    static let nvfp4Q8TRevision = "b50fdb3f2ae4f188b42e325f92dcd30e642206e6"
     static let nvfp4Q8TFilenames: [String] = (1...6).map {
         String(format: "Qwen4-35B-A3B-NVFP4-Q8T-%05d-of-00006.gguf", $0)
     }
@@ -105,29 +110,19 @@ enum Qwen4Catalog {
 
     // ── LES in-place variant ────────────────────────────────────────────────
     // Same weights, byte-moved into the LES expert-major layout (per-layer I8
-    // carrier + per-family strided views). Filled in after the packed shards
-    // are published; until then the preset stays hidden behind the revision
-    // pin resolution (an unfilled revision falls back to "main" and the
-    // download list simply matches nothing).
+    // carrier + per-family strided views). Published at the same revision as
+    // the plain Q8T set (see nvfp4Q8TRevision).
     static let nvfp4Q8TLESPresetID = "qwen4-35b-a3b-nvfp4-q8t-les"
     static let nvfp4Q8TLESStorageDirectoryName = "Qwen4-35B-A3B-NVFP4-Q8T-LES-GGUF"
     // Shards 1-4 are LES-packed expert-major; shards 5-6 (the SSD-lazy PLE
     // table and the remainder) carry no routed experts and ship byte-identical
-    // to the plain Q8T set. Published revision of the full LES upload.
-    static let nvfp4Q8TLESPackedRevision: String? = "b50fdb3f2ae4f188b42e325f92dcd30e642206e6"
+    // to the plain Q8T set.
+    static let nvfp4Q8TLESRevision = nvfp4Q8TRevision
     static let nvfp4Q8TLESFilenames: [String] = (1...6).map {
         String(format: "Qwen4-35B-A3B-NVFP4-Q8T-LES-%05d-of-00006.gguf", $0)
     }
-    static var nvfp4Q8TLESBytes: Int64 {
-        nvfp4Q8TLESPackedBytes ?? nvfp4Q8TBytes
-    }
-    static var nvfp4Q8TLESRevision: String {
-        nvfp4Q8TLESPackedRevision ?? nvfp4Q8TRevision
-    }
-    static let nvfp4Q8TLESPackedBytesPlaceholder: Int64 = 43_195_579_936
-    static var nvfp4Q8TLESPackedBytes: Int64? {
-        nvfp4Q8TLESPackedBytesPlaceholder > 0 ? nvfp4Q8TLESPackedBytesPlaceholder : nil
-    }
+    // Sum of the six published shard sizes at b50fdb3f.
+    static let nvfp4Q8TLESBytes: Int64 = 43_874_603_712
     static let nvfp4Q8TLESFileAllowlist = nvfp4Q8TLESFilenames + ["LICENSE", "README.md"]
 
     /// The 12 GB minimum RAM gate applies to the UD-IQ1_S preset row and to

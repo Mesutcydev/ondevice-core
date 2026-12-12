@@ -28,19 +28,9 @@ enum LESLayoutProbe {
         let version = magicData.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }
         guard version == 3 || version == 2 else { return false }
 
-        var nTensors: UInt64 = 0
-        var nKVs: UInt64 = 0
-        if version == 3 {
-            magicData.withUnsafeBytes { raw in
-                nTensors = raw.loadUnaligned(fromByteOffset: 8, as: UInt64.self)
-                nKVs = raw.loadUnaligned(fromByteOffset: 16, as: UInt64.self)
-            }
-        } else {
-            magicData.withUnsafeBytes { raw in
-                nTensors = UInt64(raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self))
-                nKVs = UInt64(raw.loadUnaligned(fromByteOffset: 12, as: UInt32.self))
-            }
-        }
+        // GGUF v2 and v3 share the header: 64-bit tensor and KV counts
+        // (only v1 used 32-bit counts).
+        let nKVs = magicData.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 16, as: UInt64.self) }
 
         // The KV section is dominated by the tokenizer vocab/merges arrays; a
         // single bounded window (32 MiB) covers realistic GGUFs without
@@ -59,7 +49,7 @@ enum LESLayoutProbe {
             return buffer.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: o, as: UInt32.self) }
         }
         func string(_ o: Int) -> (String, Int)? {
-            guard let n = u64(o), o + 8 + Int(n) <= buffer.count, n < (1 << 22) else { return nil }
+            guard let n = u64(o), n < (1 << 22), o + 8 + Int(n) <= buffer.count else { return nil }
             let bytes = buffer.subdata(in: (o + 8)..<(o + 8 + Int(n)))
             return (String(decoding: bytes, as: UTF8.self), o + 8 + Int(n))
         }
@@ -103,7 +93,6 @@ enum LESLayoutProbe {
                 return found
             }
         }
-        _ = nTensors
         return found
     }
 
