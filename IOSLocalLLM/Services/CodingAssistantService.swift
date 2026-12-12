@@ -441,14 +441,19 @@ enum GGUFPerformanceTuning {
         guard spareRAM > 0, spareMetal > 0 else { return 0 }
         let minUseful: Int64 = 256 * 1_024 * 1_024
         if overrideMiB > 0 {
-            let envelope = min(spareRAM, spareMetal) / 2
+            let envelope = min(spareRAM * 3 / 4, spareMetal * 3 / 4)
             guard envelope >= minUseful else { return 0 }
             let clamped = min(Int64(overrideMiB) * 1_024 * 1_024, envelope)
             let alignedMiB = (max(clamped, minUseful) / (64 * 1_024 * 1_024)) * (64 * 1_024 * 1_024)
             return Int(alignedMiB)
         }
-        let rawBudget = min(spareRAM / 2, spareMetal / 2)
+        // 3/4 of spare (floor 1 GiB) — the sibling app's measured sweet spot
+        // on this same model (2.88 GiB cache → 10.29 tok/s on a 12 GB
+        // iPhone). The bridge still drops to 0 automatically if context
+        // init or the warm-up decode refuses the budget.
+        let rawBudget = min(spareRAM * 3 / 4, spareMetal * 3 / 4)
         guard rawBudget >= minUseful else { return 0 }
+        let budget = max(rawBudget, 1_024 * 1_024 * 1_024)
         let cap: Int64
         if physicalRAM >= 24_000_000_000 {
             cap = 8_192 * 1_024 * 1_024
@@ -462,7 +467,7 @@ enum GGUFPerformanceTuning {
         } else {
             cap = 1_024 * 1_024 * 1_024
         }
-        let alignedMiB = (min(rawBudget, cap) / (64 * 1_024 * 1_024)) * (64 * 1_024 * 1_024)
+        let alignedMiB = (min(budget, cap) / (64 * 1_024 * 1_024)) * (64 * 1_024 * 1_024)
         return Int(max(minUseful, alignedMiB))
     }
 

@@ -500,7 +500,8 @@ final class Qwen4SupportTests: XCTestCase {
             0
         )
 
-        // 12 GB iPhone with comfortable headroom -> bounded <= 3.25 GiB, >= 256 MiB, 64 MiB aligned.
+        // 12 GB iPhone with comfortable headroom -> 3/4 of spare, bounded
+        // <= 3.25 GiB, >= 256 MiB, 64 MiB aligned.
         let iphoneBudget = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: 6_350_000_000, minimumHeadroom: 2_200_000_000,
@@ -523,7 +524,7 @@ final class Qwen4SupportTests: XCTestCase {
 
     func test_ggufPerformanceTuningMoECacheOverrideClampedToSafeEnvelope() {
         // Manual 3 GB with an envelope big enough -> honored up to 64 MiB
-        // alignment (envelope = half of the smaller spare).
+        // alignment (envelope = 3/4 of the smaller spare).
         let override3GB = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: 8_500_000_000, minimumHeadroom: 2_200_000_000,
@@ -531,11 +532,11 @@ final class Qwen4SupportTests: XCTestCase {
             overrideMiB: 3_072
         )
         XCTAssertGreaterThanOrEqual(override3GB, 2_700 * 1_024 * 1_024)
-        XCTAssertLessThanOrEqual(override3GB, 3_000_000_000)
-        XCTAssertEqual(override3GB % (64 * 1_024 * 1_024), 0)
+        XCTAssertLessThanOrEqual(override3GB, 3_072 * 1_024 * 1_024)
+        XCTAssertEqual(override3GB, 3_072 * 1_024 * 1_024)
 
         // Manual 3 GB with tight headroom -> clamped into the same envelope
-        // the auto path uses (<= half of the smaller spare), never below the
+        // the auto path uses (<= 3/4 of the smaller spare), never below the
         // 256 MiB useful minimum, still 64 MiB aligned.
         let clamped = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
@@ -544,7 +545,7 @@ final class Qwen4SupportTests: XCTestCase {
             overrideMiB: 3_072
         )
         XCTAssertGreaterThan(clamped, 0)
-        XCTAssertLessThanOrEqual(clamped, (4_500_000_000 - 2_200_000_000) / 2)
+        XCTAssertLessThanOrEqual(clamped, (4_500_000_000 - 2_200_000_000) * 3 / 4)
         XCTAssertEqual(clamped % (64 * 1_024 * 1_024), 0)
 
         // Aggressive manual pick with almost no spare -> disabled cleanly,
