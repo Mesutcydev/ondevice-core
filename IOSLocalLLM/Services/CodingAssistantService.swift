@@ -906,6 +906,9 @@ final class CodingAssistantService: ObservableObject {
     /// the competitor's engine prints in its status line.
     @Published private(set) var liveMoECacheBytes: Int = 0
     @Published private(set) var liveAvailableBytes: Int64 = 0
+    /// Last switch target that failed and rolled back, for the retry cooldown
+    /// in `switchTo` (guards against multi-observer retry loops).
+    private var lastFailedSwitch: (modelID: String, at: Date)?
     /// Estimated token count of the trimmed input sent on the last generate().
     /// Used by the UI to render a context-window progress bar.
     @Published private(set) var estimatedInputTokens: Int = 0
@@ -5070,6 +5073,20 @@ final class CodingAssistantService: ObservableObject {
         let previousExecutionLocation = activeExecutionLocation
         let previousDefaultModelID = AppSettings.shared.assistantModelID
         let previouslyPickedDefault = AppSettings.shared.hasPickedAssistantModel
+        // Cooldown against re-trigger loops: when the same target just failed
+        // and rolled back (a stale saved default, an unavailable runtime, a
+        // dropped registry record), multiple UI observers can each retry the
+        // identical switch within milliseconds — the 05:50 trail showed three
+        // rollbacks in 1.5 s. Skip identical retries inside the window; a
+        // genuine user retry after the window still works.
+        if let last = lastFailedSwitch, last.modelID == model.id,
+           Date().timeIntervalSince(last.at) < 10 {
+            Diagnostics.shared.breadcrumb(
+                "assistant switch skipped · \(model.id) failed \(String(format: "%.1f", Date().timeIntervalSince(last.at)))s ago — cooldown",
+                category: "assistant"
+            )
+            return
+        }
         let previousModelWasResident: Bool = {
             guard !previousExecutionLocation.isCloud else { return false }
             switch previousModel.runtime {
@@ -5124,6 +5141,7 @@ final class CodingAssistantService: ObservableObject {
                 "assistant switch rollback · \(model.id) → \(previousModel.id)",
                 category: "assistant"
             )
+            lastFailedSwitch = (modelID: model.id, at: Date())
             if persistAsDefault {
                 AppSettings.shared.assistantModelID = previousDefaultModelID
                 AppSettings.shared.hasPickedAssistantModel = previouslyPickedDefault

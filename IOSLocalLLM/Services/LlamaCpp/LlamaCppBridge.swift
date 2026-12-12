@@ -1328,8 +1328,11 @@ final class LlamaCppVLM: @unchecked Sendable {
                         promptBatch.logits[localIndex] = (computeFinalLogit && globalIndex == tokens.count - 1) ? 1 : 0
                     }
                     chunkIndex += 1
+                    // chunkIndex runs across all checkpoint-split ranges of
+                    // this prefill; the per-range estimate is only the
+                    // "chunks=" on the start line, so don't pair them.
                     Diagnostics.shared.breadcrumb(
-                        "GGUF prefill chunk · index=\(chunkIndex)/\(chunkCount) · tokens=\(count) · offset=\(promptOffset)",
+                        "GGUF prefill chunk · index=\(chunkIndex) · tokens=\(count) · offset=\(promptOffset)",
                         category: "assistant"
                     )
                     let promptStatus = llama_decode(c, promptBatch)
@@ -1348,7 +1351,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             try prefillRange(upTo: tokens.count, computeFinalLogit: true)
 
             Diagnostics.shared.breadcrumb(
-                "GGUF prefill complete · tokens=\(tokens.count) · reused=\(decodeFrom) · chunks=\(chunkCount)",
+                "GGUF prefill complete · tokens=\(tokens.count) · reused=\(decodeFrom) · chunks=\(chunkIndex)",
                 category: "assistant"
             )
         } else {

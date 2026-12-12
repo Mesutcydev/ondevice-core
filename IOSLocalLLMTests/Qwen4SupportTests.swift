@@ -521,6 +521,45 @@ final class Qwen4SupportTests: XCTestCase {
         )
     }
 
+    func test_ggufPerformanceTuningMoECacheOverrideClampedToSafeEnvelope() {
+        // Manual 3 GB with an envelope big enough -> honored up to 64 MiB
+        // alignment (envelope = half of the smaller spare).
+        let override3GB = GGUFPerformanceTuning.moeCacheBytes(
+            isHybridMoE: true, moeExpertsOnCPU: true,
+            availableMemory: 8_500_000_000, minimumHeadroom: 2_200_000_000,
+            spareMetal: 6_000_000_000, physicalRAM: 12_000_000_000,
+            overrideMiB: 3_072
+        )
+        XCTAssertGreaterThanOrEqual(override3GB, 2_700 * 1_024 * 1_024)
+        XCTAssertLessThanOrEqual(override3GB, 3_000_000_000)
+        XCTAssertEqual(override3GB % (64 * 1_024 * 1_024), 0)
+
+        // Manual 3 GB with tight headroom -> clamped into the same envelope
+        // the auto path uses (<= half of the smaller spare), never below the
+        // 256 MiB useful minimum, still 64 MiB aligned.
+        let clamped = GGUFPerformanceTuning.moeCacheBytes(
+            isHybridMoE: true, moeExpertsOnCPU: true,
+            availableMemory: 4_500_000_000, minimumHeadroom: 2_200_000_000,
+            spareMetal: 4_800_000_000, physicalRAM: 12_000_000_000,
+            overrideMiB: 3_072
+        )
+        XCTAssertGreaterThan(clamped, 0)
+        XCTAssertLessThanOrEqual(clamped, (4_500_000_000 - 2_200_000_000) / 2)
+        XCTAssertEqual(clamped % (64 * 1_024 * 1_024), 0)
+
+        // Aggressive manual pick with almost no spare -> disabled cleanly,
+        // never a Jetsam-crowding budget.
+        XCTAssertEqual(
+            GGUFPerformanceTuning.moeCacheBytes(
+                isHybridMoE: true, moeExpertsOnCPU: true,
+                availableMemory: 2_500_000_000, minimumHeadroom: 2_200_000_000,
+                spareMetal: 4_800_000_000, physicalRAM: 12_000_000_000,
+                overrideMiB: 3_072
+            ),
+            0
+        )
+    }
+
     func test_prefixCacheCheckpointsSelectDeepestStrictPrefixAndBoundaries() {
         let sys = [248044, 1, 2, 3, 248045, 198]
         let turn1 = sys + [10, 11, 12, 248045, 198]
