@@ -24,15 +24,20 @@ private struct AssistantRuntimeDetailsSheetHost: View {
     let model: AssistantModel
     let status: String
     let onSwitchModel: () -> Void
+    let onToggleFastMode: () -> Void
 
     @ObservedObject private var safety = DeviceSafetyMonitor.shared
+    @ObservedObject private var assistant = CodingAssistantService.shared
 
     var body: some View {
         AssistantRuntimeDetailsSheet(
             model: model,
             status: status,
             thermalStatus: safety.statusLabel ?? "Nominal",
-            onSwitchModel: onSwitchModel
+            liveMoECacheBytes: assistant.liveMoECacheBytes,
+            liveAvailableBytes: assistant.liveAvailableBytes,
+            onSwitchModel: onSwitchModel,
+            onToggleFastMode: onToggleFastMode
         )
     }
 }
@@ -594,7 +599,11 @@ struct CodingAssistantView: View {
                 AssistantRuntimeDetailsSheetHost(
                     model: assistant.activeModel,
                     status: modelStatusDescriptor.title,
-                    onSwitchModel: { showModelPicker = true }
+                    onSwitchModel: { showModelPicker = true },
+                    onToggleFastMode: {
+                        HapticManager.impact(.medium)
+                        Task { await assistant.toggleQwen4FastMode() }
+                    }
                 )
                 }
             }

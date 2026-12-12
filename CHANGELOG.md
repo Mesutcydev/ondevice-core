@@ -5,6 +5,15 @@ and intends to use semantic version tags for source releases.
 
 ## [Unreleased]
 
+- Opted the app into iOS Game Mode (`LSSupportsGameMode`, iOS 18.6+): iOS
+  suppresses background activity and prioritizes CPU time while the app runs,
+  for steadier on-device inference throughput.
+- Runtime details sheet gains competitor-parity controls: live Expert cache
+  and available-memory readouts, a manual Expert cache size override
+  (Auto / 256 MB … 3 GB, clamped into the same Jetsam-safe envelope as the
+  auto budget), and a Fast mode toggle that swaps the Qwen4 35B selection
+  between the NVFP4 Q8-trunk tier and the UD-IQ1_S speed tier.
+
 ## [2.6.2] - 2026-12-12
 
 - Added the NVFP4 Q8-trunk Qwen4 35B tier to the Download Center — 43.9 GB,

@@ -4,9 +4,13 @@ struct AssistantRuntimeDetailsSheet: View {
     let model: AssistantModel
     let status: String
     let thermalStatus: String
+    let liveMoECacheBytes: Int
+    let liveAvailableBytes: Int64
     let onSwitchModel: () -> Void
+    let onToggleFastMode: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var appSettings = AppSettings.shared
 
     var body: some View {
         NavigationStack {
@@ -22,6 +26,39 @@ struct AssistantRuntimeDetailsSheet: View {
                     LabeledContent("Quantization", value: quantization)
                     LabeledContent("Context window", value: model.contextWindowTokens.formatted() + " tokens")
                     LabeledContent("Thermal", value: thermalStatus)
+                }
+                Section {
+                    LabeledContent("Expert cache", value: expertCacheSummary)
+                    LabeledContent("Memory available", value: liveAvailableBytes.formattedBytes)
+                    Picker("Expert cache size", selection: $appSettings.assistantExpertCacheOverrideMiB) {
+                        Text("Auto").tag(0)
+                        Text("256 MB").tag(256)
+                        Text("512 MB").tag(512)
+                        Text("1 GB").tag(1024)
+                        Text("1.5 GB").tag(1536)
+                        Text("2 GB").tag(2048)
+                        Text("3 GB").tag(3072)
+                    }
+                    .accessibilityLabel("Expert cache size override")
+                } header: {
+                    Text("Performance")
+                } footer: {
+                    Text("Expert cache keeps hot MoE experts in Metal RAM so streamed experts load faster. Auto picks the largest Jetsam-safe budget; a manual size is clamped into the same safe envelope. Reload the model to apply.")
+                }
+                if showsFastModeToggle {
+                    Section {
+                        Toggle(isOn: Binding(
+                            get: { appSettings.assistantModelID == Qwen4Catalog.udIQ1SPresetID },
+                            set: { _ in onToggleFastMode() }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label("Fast mode", systemImage: "hare")
+                                Text("4-bit class experts, less exact — swaps between the Qwen4 35B quants")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 }
                 Section {
                     Button {
@@ -42,6 +79,19 @@ struct AssistantRuntimeDetailsSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    /// Fast mode applies only to the two Qwen4 35B quants; other models keep
+    /// the runtime sheet clean.
+    private var showsFastModeToggle: Bool {
+        model.id == Qwen4Catalog.nvfp4Q8TPresetID || model.id == Qwen4Catalog.udIQ1SPresetID
+    }
+
+    private var expertCacheSummary: String {
+        guard liveMoECacheBytes > 0 else { return "Not active" }
+        let override = appSettings.assistantExpertCacheOverrideMiB
+        let mode = override > 0 ? "Manual" : "Auto"
+        return "\(mode) · \(liveMoECacheBytes / 1_048_576) MB"
     }
 
     private var modelFamily: String {

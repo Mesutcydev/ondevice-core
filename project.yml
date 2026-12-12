@@ -206,6 +206,10 @@ targets:
         # Standard HTTPS only — answers the ASC export-compliance question
         # automatically so review submission doesn't stall on it.
         ITSAppUsesNonExemptEncryption: false
+        # Opt into iOS Game Mode (18.6+): when the app runs, iOS suppresses
+        # background activity and prioritizes CPU time — steadier local
+        # inference tok/s on-device. Plain Info.plist key, no entitlement.
+        LSSupportsGameMode: true
         NSCameraUsageDescription: "Token AI uses the camera so Lens can read text and describe objects, documents, and scenes you choose to capture."
         NSPhotoLibraryUsageDescription: "Token AI uses photos you select for image understanding and conversations with compatible vision models."
         NSMicrophoneUsageDescription: "Token AI uses the microphone for voice conversations and dictation. Recording starts when you choose a voice or microphone control."

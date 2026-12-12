@@ -104,6 +104,12 @@ final class AppSettings: ObservableObject {
     /// launches start here; an individual conversation may temporarily use a
     /// different model without overwriting this preference.
     @AppStorage("assistantModelID")        var assistantModelID: String = "qwen2.5-coder-1.5b"
+    /// Manual Expert cache override for hybrid Metal + CPU MoE loads, in MiB.
+    /// 0 = Auto (GGUFPerformanceTuning picks the jetsam-safe budget). Manual
+    /// picks are clamped into the same safety envelope by the tuner, so an
+    /// aggressive value reduces the expert hit rate but never crashes.
+    @AppStorage("assistantExpertCacheOverrideMiB")
+    var assistantExpertCacheOverrideMiB: Int = 0
     /// Versioned consent for sending assistant conversation content to Apple
     /// Private Cloud Compute. A disclosure wording change increments the
     /// required version and asks again before the next cloud request.

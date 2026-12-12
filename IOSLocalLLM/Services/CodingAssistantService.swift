@@ -421,19 +421,33 @@ enum GGUFPerformanceTuning {
     /// Metal + CPU MoE loads. Conservatively leaves headroom so iOS Jetsam and
     /// Metal residency limits are never crowded; the bridge also drops back to
     /// 0 automatically if context init or warm-up decode refuses it.
+    ///
+    /// `overrideMiB > 0` is the user's manual Expert cache choice. It is
+    /// clamped into the same safety envelope as the auto path (at most half
+    /// of spare RAM / spare Metal, never below the 256 MiB useful minimum) so
+    /// an aggressive pick can lower the expert hit rate but can never crowd
+    /// Jetsam or Metal residency.
     static func moeCacheBytes(
         isHybridMoE: Bool,
         moeExpertsOnCPU: Bool,
         availableMemory: Int64,
         minimumHeadroom: Int64,
         spareMetal: Int64,
-        physicalRAM: Int64 = MemoryAdvisor.deviceTotalRAM
+        physicalRAM: Int64 = MemoryAdvisor.deviceTotalRAM,
+        overrideMiB: Int64 = 0
     ) -> Int {
         guard isHybridMoE, moeExpertsOnCPU else { return 0 }
         let spareRAM = availableMemory - minimumHeadroom
         guard spareRAM > 0, spareMetal > 0 else { return 0 }
-        let rawBudget = min(spareRAM / 2, spareMetal / 2)
         let minUseful: Int64 = 256 * 1_024 * 1_024
+        if overrideMiB > 0 {
+            let envelope = min(spareRAM, spareMetal) / 2
+            guard envelope >= minUseful else { return 0 }
+            let clamped = min(Int64(overrideMiB) * 1_024 * 1_024, envelope)
+            let alignedMiB = (max(clamped, minUseful) / (64 * 1_024 * 1_024)) * (64 * 1_024 * 1_024)
+            return Int(alignedMiB)
+        }
+        let rawBudget = min(spareRAM / 2, spareMetal / 2)
         guard rawBudget >= minUseful else { return 0 }
         let cap: Int64
         if physicalRAM >= 24_000_000_000 {
@@ -885,6 +899,13 @@ final class CodingAssistantService: ObservableObject {
 
     @Published private(set) var state: ServiceState = .unloaded
     @Published private(set) var tokenRate: Double = 0
+    /// Live load facts for the runtime-details sheet: the tuned Metal LRU
+    /// expert cache (0 when the load is not a hybrid MoE one) and the
+    /// process-available memory at load time, both in bytes. Mirror of the
+    /// "GGUF context ·" breadcrumb so the chat UI can show the same numbers
+    /// the competitor's engine prints in its status line.
+    @Published private(set) var liveMoECacheBytes: Int = 0
+    @Published private(set) var liveAvailableBytes: Int64 = 0
     /// Estimated token count of the trimmed input sent on the last generate().
     /// Used by the UI to render a context-window progress bar.
     @Published private(set) var estimatedInputTokens: Int = 0
@@ -2206,7 +2227,11 @@ final class CodingAssistantService: ObservableObject {
             ? ggufModel != nil
             : resolvedMLXContainer != nil
         if case .ready = state, runtimeIsResident { return }
-        if case .ready = state { state = .unloaded }
+        if case .ready = state {
+            state = .unloaded
+            liveMoECacheBytes = 0
+            liveAvailableBytes = 0
+        }
 
         if let compatibility = activeModel.platformCompatibility,
            !compatibility.supportsCurrentPlatform {
@@ -2433,7 +2458,8 @@ final class CodingAssistantService: ObservableObject {
                     moeExpertsOnCPU: moeExpertsOnCPU,
                     availableMemory: available,
                     minimumHeadroom: minimumNeeded,
-                    spareMetal: spareMetal
+                    spareMetal: spareMetal,
+                    overrideMiB: Int64(AppSettings.shared.assistantExpertCacheOverrideMiB)
                 )
                 let quantizedKV = GGUFPerformanceTuning.usesQuantizedKV(
                     profile: ggufProfile,
@@ -2483,6 +2509,8 @@ final class CodingAssistantService: ObservableObject {
                     "GGUF context · tokens=\(loaded.contextSize) · baseline=\(context) · gpu=\(loaded.usesGPU) · hybridMoE=\(loaded.usesHybridMoEOffload) · moeCacheMB=\(loaded.configuredMoECacheBytes / 1_048_576) · q8KV=\(loaded.usesQuantizedKV)",
                     category: "assistant"
                 )
+                liveMoECacheBytes = loaded.configuredMoECacheBytes
+                liveAvailableBytes = available
                 guard activeLoadID == loadID, activeModel.id == loadingModel.id else {
                     Diagnostics.shared.breadcrumb(
                         "discarded stale GGUF assistant load · \(loadingModel.id)",
@@ -4949,6 +4977,25 @@ final class CodingAssistantService: ObservableObject {
     }
 
     // MARK: - Switch model
+
+    /// Competitor-parity "Fast mode" toggle for the Qwen4 35B tiers: swaps the
+    /// active selection between the NVFP4 Q8-trunk preset (quality) and the
+    /// UD-IQ1_S preset (speed, 2-bit-class experts) and reloads, mirroring the
+    /// reference app's in-chat Fast mode switch. No-op unless one of the two
+    /// Qwen4 35B quants is the active model.
+    @MainActor
+    func toggleQwen4FastMode() async {
+        let qualityID = Qwen4Catalog.nvfp4Q8TPresetID
+        let fastID = Qwen4Catalog.udIQ1SPresetID
+        guard activeModel.id == qualityID || activeModel.id == fastID else { return }
+        let targetID = activeModel.id == qualityID ? fastID : qualityID
+        guard let target = AssistantModelCatalog.presets.first(where: { $0.id == targetID }) else {
+            ToastCenter.shared.error("Qwen4 tier not available",
+                                     detail: "The other Qwen4 35B quantization is not in the catalog.")
+            return
+        }
+        await switchTo(target, persistAsDefault: true)
+    }
 
     /// Hot-swap the active model. Conversation-level switches leave the
     /// user's saved default unchanged; settings/model-management callers can
