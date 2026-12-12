@@ -493,6 +493,13 @@ final class LlamaCppVLM: @unchecked Sendable {
 
     // MARK: - Speculative MTP (multi-token prediction)
 
+    /// Off until the verify step in `generateText` stops re-decoding the
+    /// anchor position, which b13145 rejects (KV positions must stay
+    /// consecutive). While off, loads skip the NextN head (`load_mtp`) so its
+    /// weights are never mapped. Enable together with the shim's
+    /// `k_tokai_spec_enabled` (Docs/HANDOFF-QWEN4-Q4KXL-2026-12-11.md §6).
+    static let speculativeVerifyLoopReady = false
+
     /// True when a standalone `mtp-*.gguf` drafter sits beside the model.
     static func hasMTPSidecar(near llmPath: String) -> Bool {
         resolveMTPSidecar(near: llmPath) != nil

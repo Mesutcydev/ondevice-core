@@ -242,9 +242,12 @@ final class CoreAIZooCatalogTests: XCTestCase {
     }
 
     func testJuliaRemainsMacOnlyAndClassifiersNeverClaimChat() {
-        XCTAssertEqual(CoreAIZooCatalog.macOnlyClassifierModels.map(\.id), ["zoo-julia-1"])
-        XCTAssertFalse(catalog.contains { $0.id == "zoo-julia-1" })
-        XCTAssertEqual(CoreAIZooCatalog.model(id: "zoo-julia-1")?.category, .classifier)
+        let juliaIDs = ["zoo-julia-1-512", "zoo-julia-1"]
+        XCTAssertEqual(CoreAIZooCatalog.macOnlyClassifierModels.map(\.id), juliaIDs)
+        for id in juliaIDs {
+            XCTAssertFalse(catalog.contains { $0.id == id })
+            XCTAssertEqual(CoreAIZooCatalog.model(id: id)?.category, .classifier)
+        }
         for model in CoreAIZooCatalog.models(in: .classifier) + CoreAIZooCatalog.macOnlyClassifierModels {
             XCTAssertFalse(model.supportsTools)
             XCTAssertFalse(model.supportsThinking)

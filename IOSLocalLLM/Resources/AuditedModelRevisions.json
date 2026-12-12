@@ -4,6 +4,7 @@
   "FluidInference/laya-coreml": "7b8d7a2b7e28e746c6ecaad44bbcd5cf251a4fcc",
   "FluidInference/laya-english-coreml": "78c0b0e5054eb5804c72080016227d4f3b0bd08d",
   "FluidInference/silero-vad-coreml": "b419383c55c110e2c9271fa6ee0ea83d03c70d96",
+  "Hugme06/Qwen4-35B-A3B-NVFP4-GGUF": "5199bf8c4228cda730d5dc10a5708c53498ecb23",
   "KittenML/kitten-tts-micro-0.8": "1ccf72b2c2048fd17efac7de2fab32d10e225084",
   "KittenML/kitten-tts-mini-0.8": "c02725660cea441db4c383af69f1f26f5cd00947",
   "KittenML/kitten-tts-nano-0.8-int8": "84781d74e29ee25217551556398b42f80593a813",

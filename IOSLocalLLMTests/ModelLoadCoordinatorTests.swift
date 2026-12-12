@@ -205,6 +205,10 @@ final class ModelLoadCoordinatorTests: XCTestCase {
 
     private final class Weights {}
 
+    // Nested types don't inherit the class's @MainActor. Without it, async
+    // wait() ran on the global executor and raced open(): a waiter appended
+    // after the flush was never resumed (hang + leaked continuation).
+    @MainActor
     private final class Latch {
         private var isOpen = false
         private var waiters: [CheckedContinuation<Void, Never>] = []

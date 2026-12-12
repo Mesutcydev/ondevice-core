@@ -68,6 +68,7 @@ final class Edge0ModelArtifactsTests: XCTestCase {
         )
         object["architectures"] = ["SomethingElseForCausalLM"]
         try writeArtifacts(config: object, includeWeights: true)
+        try writeLoRAPlaceholder()
         XCTAssertThrowsError(try Edge0ModelArtifacts.validate(directory: directory)) { error in
             guard case .unsupportedArchitecture? =
                 error as? Edge0ModelArtifactError else {
@@ -84,6 +85,7 @@ final class Edge0ModelArtifactsTests: XCTestCase {
         )
         object["num_experts"] = 64
         try writeArtifacts(config: object, includeWeights: true)
+        try writeLoRAPlaceholder()
         XCTAssertThrowsError(try Edge0ModelArtifacts.validate(directory: directory)) { error in
             guard case .invalidConfiguration? =
                 error as? Edge0ModelArtifactError else {
@@ -190,6 +192,13 @@ final class Edge0ModelArtifactsTests: XCTestCase {
             name: name, shard: "fixture.safetensors", payloadOffset: 0,
             byteCount: UInt64(shape.reduce(1, *) * dtype.byteWidth),
             dtype: dtype, shape: shape
+        )
+    }
+
+    /// Config is checked before weights are parsed, so presence is enough.
+    private func writeLoRAPlaceholder() throws {
+        try Data(count: 1).write(
+            to: directory.appendingPathComponent("lora_edge0_8b.safetensors")
         )
     }
 

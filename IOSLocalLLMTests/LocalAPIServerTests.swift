@@ -771,11 +771,11 @@ final class LocalAPIServerTests: XCTestCase {
     }
 
     func testHTTPRequestIdentifiesUnsupportedChunkedBody() throws {
-        let request = try XCTUnwrap(HTTPRequest(data: Data("""
-        POST /api/chat HTTP/1.1\r
-        Transfer-Encoding:chunked\r
-        \r
-        """.utf8)))
+        // A multi-line literal drops the final newline, which would cut the
+        // header terminator to "\r\n\r"; spell the bytes out.
+        let request = try XCTUnwrap(HTTPRequest(data: Data(
+            "POST /api/chat HTTP/1.1\r\nTransfer-Encoding:chunked\r\n\r\n".utf8
+        )))
         XCTAssertTrue(request.declaresChunkedBody)
         XCTAssertNil(request.body)
     }

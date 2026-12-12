@@ -356,6 +356,12 @@ use restrictions remain release checks described in the App Store audit.
   tracked `Patches/llama.cpp-b13032-ptq1_0.patch` and
   `Patches/llama.cpp-b13145-apple-moe-prefill.patch`
   (`scripts/build_qwen4_runtime.sh`); no publisher Python code is shipped.
+- NVFP4 Q8-trunk variant (optional download): the project maintainer's GGUF
+  conversion, https://huggingface.co/Hugme06/Qwen4-35B-A3B-NVFP4-GGUF, of
+  RadixArk/Qwen4-35B-A3B-NVFP4 (NVIDIA Model Optimizer NVFP4, Apache-2.0). Audited
+  revision `5199bf8c4228cda730d5dc10a5708c53498ecb23`; the downloader fetches
+  only the six `Qwen4-35B-A3B-NVFP4-Q8T-*-of-00006.gguf` shards and `README.md`.
+  Same base model and license as above.
 
 ### MiniCPM5-15B-A2.5B (optional download, GGUF)
 

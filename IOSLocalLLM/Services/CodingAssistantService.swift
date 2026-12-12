@@ -2439,16 +2439,18 @@ final class CodingAssistantService: ObservableObject {
                     profile: ggufProfile,
                     gpuLayers: gpuLayers
                 )
-                let mtpPolicy = GGUFPerformanceTuning.speculativeMTP(
-                    profile: ggufProfile,
-                    gpuLayers: gpuLayers,
-                    moeExpertsOnCPU: moeExpertsOnCPU,
-                    moeCacheBytes: moeCacheBytes,
-                    availableMemory: available,
-                    hasSidecar: LlamaCppVLM.hasMTPSidecar(near: modelURL.path),
-                    thermalState: DeviceSafetyMonitor.shared.effectiveThermalState,
-                    lowPowerMode: DeviceSafetyMonitor.shared.lowPowerMode
-                )
+                let mtpPolicy = LlamaCppVLM.speculativeVerifyLoopReady
+                    ? GGUFPerformanceTuning.speculativeMTP(
+                        profile: ggufProfile,
+                        gpuLayers: gpuLayers,
+                        moeExpertsOnCPU: moeExpertsOnCPU,
+                        moeCacheBytes: moeCacheBytes,
+                        availableMemory: available,
+                        hasSidecar: LlamaCppVLM.hasMTPSidecar(near: modelURL.path),
+                        thermalState: DeviceSafetyMonitor.shared.effectiveThermalState,
+                        lowPowerMode: DeviceSafetyMonitor.shared.lowPowerMode
+                    )
+                    : GGUFPerformanceTuning.MTPPolicy(enabled: false, reason: "verify-loop")
                 let contextGrowth: LlamaCppVLM.ContextGrowth? = (ggufProfile == .standard || ggufProfile == .qwen4 || ggufProfile == .minicpm5)
                     ? .init(
                         ceiling: UInt32(DeviceTierAdvisor.contextCap),
