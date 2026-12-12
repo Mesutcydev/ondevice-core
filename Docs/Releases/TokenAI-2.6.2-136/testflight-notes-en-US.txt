@@ -1,0 +1,8 @@
+Adds a higher-fidelity Qwen4 35B tier for iPhone and Mac, plus reliability fixes for large model downloads.
+
+What to test:
+1. Download Center → new row "Qwen4 35B A3B (NVFP4 Q8 trunk)" — 43.9 GB, 12 GB+ iPhone and Mac. Verify the 6-part download resumes cleanly if interrupted, and that generation runs with the hybrid Metal + streamed-MoE residency (diagnostics should show ~3.7 GB Metal trunk + NVFP4 experts on CPU).
+2. The Mac row "Qwen4 35B A3B (UD-Q4_K_XL)" (36.2 GB) is unchanged from the last build but shares the new download-validation fixes.
+3. Downloads of large multi-shard repos (UD-IQ1_S, Q4_K_XL, NVFP4) — validation of subdirectory file paths was fixed; downloads that previously failed at job start should now validate.
+4. Symlink handling inside the model storage sandbox is now actually enforced; no user-visible change is expected.
+5. Existing models: reload and confirm nothing regressed (UD-IQ1_S iPhone tier is untouched).
