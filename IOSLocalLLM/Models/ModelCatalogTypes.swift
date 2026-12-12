@@ -498,9 +498,7 @@ enum LocalModelRegistry {
     }
 
     static func assistantSelectionID(for model: DownloadableModel) -> String {
-        if let preset = AssistantModelCatalog.presets.first(where: {
-            $0.id == model.id || $0.repoID == model.sourceRepoID
-        }) {
+        if let preset = AssistantModelCatalog.preset(id: model.id, repoID: model.sourceRepoID) {
             return preset.id
         }
         return assistantSelectionID(for: model.sourceRepoID, origin: origin(for: model))
@@ -1303,9 +1301,24 @@ final class InstalledModelRegistry: ObservableObject {
 
     // MARK: - CRUD
 
+    /// Record identity: one record per repo, except presets that share one HF
+    /// repo with their own storage folder (Qwen4 UD-IQ1_S / UD-Q4_K_XL), which
+    /// keep one record per quant folder so both can be installed at once.
+    static func slot(repoID: String, directory: URL) -> String {
+        let repo = repoID.lowercased()
+        guard let folder = AssistantModelCatalog.preset(repoID: repoID, directory: directory)?
+            .storageDirectoryName else { return repo }
+        return repo + "#" + folder
+    }
+
+    private static func slot(_ record: InstalledModelRecord) -> String {
+        slot(repoID: record.repoID, directory: record.localURL)
+    }
+
     func register(_ record: InstalledModelRecord) {
-        // Upsert: replace any existing record with the same repoID.
-        records.removeAll { $0.repoID.caseInsensitiveCompare(record.repoID) == .orderedSame }
+        // Upsert: replace any existing record in the same slot.
+        let slot = Self.slot(record)
+        records.removeAll { Self.slot($0) == slot }
         records.append(record)
         saveToDisk()
         Diagnostics.shared.breadcrumb(
@@ -1314,8 +1327,15 @@ final class InstalledModelRegistry: ObservableObject {
         )
     }
 
-    func remove(repoID: String) {
-        records.removeAll { $0.repoID.caseInsensitiveCompare(repoID) == .orderedSame }
+    /// Drops the repo's records; with `directory`, only the record in that
+    /// folder's slot, so deleting one Qwen4 quant keeps the other installed.
+    func remove(repoID: String, directory: URL? = nil) {
+        if let directory {
+            let slot = Self.slot(repoID: repoID, directory: directory)
+            records.removeAll { Self.slot($0) == slot }
+        } else {
+            records.removeAll { $0.repoID.caseInsensitiveCompare(repoID) == .orderedSame }
+        }
         saveToDisk()
     }
 
@@ -1332,21 +1352,21 @@ final class InstalledModelRegistry: ObservableObject {
     /// Does NOT delete existing records that still validate — it's a
     /// reconciliation, not a wipe-and-rebuild.
     func reconcileWithDisk() {
-        let existingByRepo = Dictionary(grouping: records, by: { $0.repoID.lowercased() })
+        let existingBySlot = Dictionary(grouping: records) { Self.slot($0) }
         var updated = records
 
         // 1. Rescan LLMModels directory (catalog presets)
         let fm = FileManager.default
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let llmRoot = ModelStoragePaths.llmModels
-        reconcileDirectory(llmRoot, existing: existingByRepo, into: &updated, fm: fm)
+        reconcileDirectory(llmRoot, existing: existingBySlot, into: &updated, fm: fm)
 
         // 2. Rescan HFModels directory (custom downloads)
         let hfRoot = docs.appendingPathComponent("HFModels")
-        reconcileDirectory(hfRoot, existing: existingByRepo, into: &updated, fm: fm)
+        reconcileDirectory(hfRoot, existing: existingBySlot, into: &updated, fm: fm)
 
         let ggufRoot = docs.appendingPathComponent("GGUFModels")
-        reconcileDirectory(ggufRoot, existing: existingByRepo, into: &updated, fm: fm)
+        reconcileDirectory(ggufRoot, existing: existingBySlot, into: &updated, fm: fm)
 
         updated.removeAll { record in
             var isDir: ObjCBool = false
@@ -1380,14 +1400,15 @@ final class InstalledModelRegistry: ObservableObject {
                   !repoID.isEmpty else { continue }
 
             // Skip if already registered and directory still exists
-            if let existingRecords = existing[repoID.lowercased()],
+            let slot = Self.slot(repoID: repoID, directory: dir)
+            if let existingRecords = existing[slot],
                existingRecords.contains(where: { $0.validationState == .valid }) {
                 continue
             }
 
             // Validate and create a new record
             if let record = Self.validateDirectory(dir, repoID: repoID) {
-                updated.removeAll { $0.repoID.caseInsensitiveCompare(repoID) == .orderedSame }
+                updated.removeAll { Self.slot($0) == slot }
                 updated.append(record)
             }
         }

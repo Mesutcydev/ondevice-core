@@ -166,9 +166,7 @@ enum RuntimeEngineFactory {
     /// downloaded/imported models keep working unchanged.
     @MainActor
     static func resolvedAssistantModel(for model: LocalModel) -> AssistantModel {
-        if let preset = AssistantModelCatalog.presets.first(where: {
-            $0.id == model.id || $0.repoID == model.repoID
-        }) {
+        if let preset = AssistantModelCatalog.preset(id: model.id, repoID: model.repoID) {
             return preset
         }
         return AssistantModel(

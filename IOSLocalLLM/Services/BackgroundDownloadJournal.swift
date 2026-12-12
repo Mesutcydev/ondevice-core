@@ -79,15 +79,20 @@ struct BackgroundDownloadJob: Codable, Equatable, Sendable, Identifiable {
             // leaves `/var` unexpanded when intermediate subdirectories (such as
             // `UD-IQ1_S/`) have not been created yet, breaking prefix checks against
             // an already-created `/private/var/...` root.
+            // Compare in the canonical form: on iOS 27 Foundation the cursor's
+            // `.path` is the resolved `/private/var/...` alias while `home`
+            // keeps `/var/...`, so raw prefix checks never matched and the
+            // symlink walk below silently never ran.
+            let canonical = ModelStoragePaths.normalizedComparisonPath
             let fileDestination = destination(for: file, home: home)
-            let resolved = Self.resolvingExistingPrefix(of: fileDestination)
-            let resolvedRoot = Self.resolvingExistingPrefix(of: root(in: home))
-            let resolvedHome = Self.resolvingExistingPrefix(of: home)
-            guard resolved.hasPrefix(resolvedRoot + "/"),
-                  resolved.hasPrefix(resolvedHome + "/")
+            let resolved = canonical(Self.resolvingExistingPrefix(of: fileDestination))
+            let resolvedRoot = canonical(Self.resolvingExistingPrefix(of: root(in: home)))
+            let resolvedHome = canonical(Self.resolvingExistingPrefix(of: home))
+            guard resolved.hasPrefix(resolvedRoot + "/"), resolved.hasPrefix(resolvedHome + "/")
             else { throw CocoaError(.fileReadCorruptFile) }
+            let homePrefix = canonical(home.path) + "/"
             var cursor = fileDestination
-            while cursor.path.hasPrefix(home.standardizedFileURL.path + "/") {
+            while canonical(cursor.path).hasPrefix(homePrefix) {
                 guard (try? FileManager.default.destinationOfSymbolicLink(atPath: cursor.path)) == nil
                 else { throw CocoaError(.fileReadCorruptFile) }
                 cursor.deleteLastPathComponent()

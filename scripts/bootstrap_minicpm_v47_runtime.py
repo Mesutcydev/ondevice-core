@@ -118,7 +118,10 @@ def main():
     slices = [("macos", "macosx", "arm64-apple-macos15.0")]
     if not mac_only:
         slices += [("ios", "iphoneos", "arm64-apple-ios27.0"),
-                   ("catalyst", "macosx", "arm64-apple-ios27.0-macabi")]
+                   ("catalyst", "macosx", "arm64-apple-ios27.0-macabi"),
+                   # Simulator slice so the app also builds for iPad Pro
+                   # simulators (App Store screenshot captures).
+                   ("simulator", "iphonesimulator", "arm64-apple-ios27.0-simulator")]
     frameworks = []
     for name, sdk, triple in slices:
         build = CACHE / ("build-" + name)
@@ -130,7 +133,7 @@ def main():
                 "-DLLAMA_BUILD_COMMON=OFF", "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_EXAMPLES=OFF",
                 "-DLLAMA_BUILD_TOOLS=OFF", "-DLLAMA_BUILD_MTMD=ON", "-DLLAMA_BUILD_SERVER=OFF",
                 "-DGGML_METAL=ON", "-DGGML_METAL_EMBED_LIBRARY=ON", "-DGGML_ACCELERATE=ON", "-DGGML_OPENMP=OFF", "-DMTMD_VIDEO=OFF"]
-        if name == "ios":
+        if name in ("ios", "simulator"):
             args += ["-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_DEPLOYMENT_TARGET=27.0"]
         elif name == "catalyst":
             flags = "-target " + triple + " -isysroot " + sdk_path

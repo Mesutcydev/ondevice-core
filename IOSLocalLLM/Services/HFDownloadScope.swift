@@ -6,9 +6,13 @@ struct HFDownloadScope: Sendable {
     let destination: URL
     let fileAllowlist: [String]?
 
+    /// Comparison goes through the canonical form (dot-segments removed,
+    /// `/private/var` mount alias collapsed — see
+    /// `ModelStoragePaths.normalizedComparisonPath`). Component-level
+    /// symlink containment is enforced separately in BackgroundDownloadJob.
     func contains(path: String) -> Bool {
-        let root = destination.standardizedFileURL.path
-        let candidate = URL(fileURLWithPath: path).standardizedFileURL.path
+        let root = ModelStoragePaths.normalizedComparisonPath(destination.path)
+        let candidate = ModelStoragePaths.normalizedComparisonPath(path)
         guard candidate.hasPrefix(root + "/") else { return false }
         let relative = String(candidate.dropFirst(root.count + 1))
         return fileAllowlist?.contains { rule in

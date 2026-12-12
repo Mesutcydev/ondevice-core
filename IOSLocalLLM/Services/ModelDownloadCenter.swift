@@ -172,9 +172,7 @@ final class DownloadableModel: ObservableObject, Identifiable {
         // Merge explicit capabilities with auto-detected gated flag —
         // this way curated entries don't have to remember to add .gated
         // by hand for `meta-llama/...` repos.
-        let assistantPreset = AssistantModelCatalog.presets.first {
-            $0.repoID.caseInsensitiveCompare(inferenceSource) == .orderedSame
-        }
+        let assistantPreset = AssistantModelCatalog.preset(id: id, repoID: inferenceSource)
         var caps = capabilities
         caps.formUnion(assistantPreset?.capabilities ?? [])
         if KnownGatedRepos.isGated(repoID: inferenceSource) {
@@ -213,7 +211,11 @@ final class DownloadableModel: ObservableObject, Identifiable {
             ToastCenter.shared.error("Model needs more memory", detail: Bonsai25Catalog.ptq1MemoryRequirement)
             return
         }
-        if Qwen4Catalog.isUDIQ1S(sourceRepoID),
+        // The 12 GB gate covers the UD-IQ1_S preset row and bare custom
+        // downloads of the shared Qwen4 repo. The UD-Q4_K_XL preset is a
+        // `.macOnly` sibling — the platformCompatibility gate below is its
+        // refusal path, and MemoryAdvisor.fit judges Mac admission.
+        if Qwen4Catalog.isIQ1SPresetDownload(id: id, repoID: sourceRepoID),
            MemoryAdvisor.deviceTotalRAM < Qwen4Catalog.minimumPhysicalMemory {
             ToastCenter.shared.error("Model needs more memory", detail: Qwen4Catalog.memoryRequirement)
             return
@@ -630,10 +632,19 @@ final class ModelDownloadCenter: ObservableObject {
         for record in records where record.validationState.isActivatable {
             guard AppStoreModelPolicy.restriction(for: record.repoID) == nil else { continue }
             if MiniCPMV47Catalog.is35B(record.repoID), !MiniCPMV47Artifacts.isPrepared(in: record.localURL) { continue }
-            let existingIndex = updated.firstIndex {
+            let sameRepo: (DownloadableModel) -> Bool = {
                 $0.sourceRepoID.caseInsensitiveCompare(record.repoID) == .orderedSame
                     || $0.id.caseInsensitiveCompare(record.repoID) == .orderedSame
             }
+            // Presets sharing one repo (Qwen4 UD-IQ1_S / UD-Q4_K_XL): the row
+            // that already owns this folder wins over the first repo match,
+            // or one quant's record would take over the sibling's row.
+            let recordPath = ModelStoragePaths.normalizedComparisonPath(record.localURL.path)
+            let existingIndex = updated.firstIndex {
+                sameRepo($0) && $0.downloader.map {
+                    ModelStoragePaths.normalizedComparisonPath($0.destination.path) == recordPath
+                } == true
+            } ?? updated.firstIndex(where: sameRepo)
             if let existingIndex, updated[existingIndex].isReady {
                 continue
             }
@@ -883,7 +894,11 @@ final class ModelDownloadCenter: ObservableObject {
         // Qwen2.5-Coder, etc.) had no way to pre-stage their model —
         // every cold launch re-downloaded silently via HubApi.
         for preset in AssistantModelCatalog.presets {
-            let dirName = preset.repoID.split(separator: "/").last.map(String.init)
+            // Presets that share one HF repo with a sibling quantization
+            // (Qwen4 UD-IQ1_S vs UD-Q4_K_XL) declare an isolated directory so
+            // their shard sets never mix and ggufLLM(in:) picks the right one.
+            let dirName = preset.storageDirectoryName
+                ?? preset.repoID.split(separator: "/").last.map(String.init)
                 ?? preset.repoID
             let dest = ModelStoragePaths.llmModelDirectory(named: dirName)
             // Prefer a preset's published package size. Conventional 4-bit
@@ -914,11 +929,22 @@ final class ModelDownloadCenter: ObservableObject {
                             ? LFM3Catalog.text.revision
                             : (preset.repoID == Bonsai25Catalog.ptq1RepoID
                                 ? Bonsai25Catalog.ptq1Revision
-                                : (preset.repoID == Qwen4Catalog.udIQ1SRepoID
-                                    ? Qwen4Catalog.udIQ1SRevision
-                                    : (preset.repoID == MiniCPM5Catalog.repoID
-                                        ? MiniCPM5Catalog.revision
-                                        : (Edge0ModelFamily.resolve(repoID: preset.repoID)?.pinnedRevision ?? "main"))))
+                                : (preset.id == Qwen4Catalog.udQ4KXLPresetID
+                                    // The 4-bit shards only exist from the
+                                    // MTP-update commit onward; the shared
+                                    // repo's UD-IQ1_S pin predates them.
+                                    ? Qwen4Catalog.udQ4KXLRevision
+                                    : (preset.id == Qwen4Catalog.nvfp4Q8TPresetID
+                                        // The Q8_0-trunk export is its own
+                                        // published revision of the Hugme06
+                                        // repo (coordinated with the sibling
+                                        // app's catalog pin).
+                                        ? Qwen4Catalog.nvfp4Q8TRevision
+                                        : (preset.id == Qwen4Catalog.udIQ1SPresetID
+                                            ? Qwen4Catalog.udIQ1SRevision
+                                            : (preset.repoID == MiniCPM5Catalog.repoID
+                                                ? MiniCPM5Catalog.revision
+                                                : (Edge0ModelFamily.resolve(repoID: preset.repoID)?.pinnedRevision ?? "main"))))))
                     )
                     if preset.repoID == LFM3Catalog.text.repoID {
                         downloader.fileAllowlist = LFM3Catalog.text.fileAllowlist
@@ -931,8 +957,18 @@ final class ModelDownloadCenter: ObservableObject {
                     }
                     // Fetch only the two UD-IQ1_S shards (9.75 GB decoder +
                     // 11.52 GB SSD-lazy PLE) instead of the entire GGUF repo.
-                    if preset.repoID == Qwen4Catalog.udIQ1SRepoID {
+                    // Keyed on the preset id: the UD-Q4_K_XL sibling shares
+                    // this repoID but must fetch its own shard directory.
+                    if preset.id == Qwen4Catalog.udIQ1SPresetID {
                         downloader.fileAllowlist = Qwen4Catalog.udIQ1SFileAllowlist
+                    }
+                    if preset.id == Qwen4Catalog.udQ4KXLPresetID {
+                        downloader.fileAllowlist = Qwen4Catalog.udQ4KXLFileAllowlist
+                    }
+                    // The published NVFP4 Q8-trunk revision carries only the
+                    // six coordinated shards; skip license/README noise.
+                    if preset.id == Qwen4Catalog.nvfp4Q8TPresetID {
+                        downloader.fileAllowlist = Qwen4Catalog.nvfp4Q8TFileAllowlist
                     }
                     // Fetch only the official Q4_K_M quant (9.12 GB) instead of
                     // the 30 GB BF16 and 16 GB Q8_0 files in the same repo.
@@ -977,11 +1013,13 @@ final class ModelDownloadCenter: ObservableObject {
                     ? "Liquid AI's compact local text model. LFM Open License v1.0 applies, including a commercial revenue threshold."
                     : (preset.repoID == Bonsai25Catalog.ptq1RepoID
                         ? "PrismML's ternary 27B at 1.75 bits per weight, text only. Runs through the app's patched llama.cpp runtime with a 4K window; the 6 GB file fits the Metal budget on 12 GB phones. Apache-2.0, based on Qwen3.8-27B."
-                        : (preset.repoID == Qwen4Catalog.udIQ1SRepoID
-                            ? "Alibaba's Qwen4-35B-A3B hybrid MoE (3.8B active) in Unsloth's Dynamic UD-IQ1_S GGUF. Streams the 11.5 GB per-layer n-gram table lazily from SSD and offloads routed experts on 12 GB iPhones while keeping attention and shared experts on Metal; runs full Metal on high-memory Macs. Apache-2.0."
-                            : (preset.repoID == MiniCPM5Catalog.repoID
-                                ? "OpenBMB's MiniCPM5-15B-A2.5B sparse MoE (2.5B active) in official Q4_K_M GGUF. Runs hybrid Metal + CPU MoE on 8 GB+ and 12 GB+ iPhones with ~1.2 GB Metal residency and full Metal on 16 GB+ Apple Silicon Macs, with native reasoning and tool-use support. Apache-2.0."
-                                : nil))),
+                        : (preset.id == Qwen4Catalog.udQ4KXLPresetID
+                            ? "Alibaba's Qwen4-35B-A3B hybrid MoE (3.8B active) in Unsloth's Dynamic UD-Q4_K_XL GGUF — 4-bit experts, the same quality tier as the NVFP4 W4A4 + FP8 checkpoint recipes, with the 11.5 GB per-layer n-gram table streamed lazily from SSD. Resident budget (~10.5 GB) exceeds every iPhone per-app memory limit, so it runs on Apple silicon Macs; routed experts fall back to CPU streaming when the decoder exceeds the Metal working set. Apache-2.0."
+                            : (preset.id == Qwen4Catalog.udIQ1SPresetID
+                                ? "Alibaba's Qwen4-35B-A3B hybrid MoE (3.8B active) in Unsloth's Dynamic UD-IQ1_S GGUF. Streams the 11.5 GB per-layer n-gram table lazily from SSD and offloads routed experts on 12 GB iPhones while keeping attention and shared experts on Metal; runs full Metal on high-memory Macs. Apache-2.0."
+                                : (preset.repoID == MiniCPM5Catalog.repoID
+                                    ? "OpenBMB's MiniCPM5-15B-A2.5B sparse MoE (2.5B active) in official Q4_K_M GGUF. Runs hybrid Metal + CPU MoE on 8 GB+ and 12 GB+ iPhones with ~1.2 GB Metal residency and full Metal on 16 GB+ Apple Silicon Macs, with native reasoning and tool-use support. Apache-2.0."
+                                    : nil)))),
                 runtime: preset.runtime,
                 approxRAMBytes: preset.approxRAMBytes,
                 contextWindowTokens: preset.contextWindowTokens,
@@ -1447,7 +1485,7 @@ final class ModelDownloadCenter: ObservableObject {
             return
         }
         resetActiveSelections(for: model)
-        InstalledModelRegistry.shared.remove(repoID: model.sourceRepoID)
+        InstalledModelRegistry.shared.remove(repoID: model.sourceRepoID, directory: model.downloader?.destination)
         LocalModelRegistry.invalidateMemoryMetadataCache()
         // Custom (HF-searched / imported) models also leave the catalog —
         // built-in entries stay so the user can re-download.

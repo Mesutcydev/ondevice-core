@@ -5,6 +5,18 @@ and intends to use semantic version tags for source releases.
 
 ## [Unreleased]
 
+## [2.6.2] - 2026-12-12
+
+- Added the NVFP4 Q8-trunk Qwen4 35B tier to the Download Center — 43.9 GB,
+  12 GB+ iPhone and Mac: RadixArk's NVFP4 W4A4 checkpoint with the non-expert
+  trunk requantized to Q8_0 so the hybrid Metal + streamed-MoE residency fits
+  the 12 GB iPhone budget, pinned to the published coordinated revision.
+- Fixed three pre-existing iOS 27 Foundation path-form bugs that broke large
+  multi-shard downloads: mixed `/var` vs `/private/var` path comparisons now
+  use one canonical form in the download-scope check and the model-storage
+  containment check, and the sandbox symlink-escape walk in the background
+  download journal is actually enforced (it silently passed before).
+
 ## [2.6.1] - 2026-12-11
 
 - Native iPad support: Token AI now ships as a universal app. The app launches

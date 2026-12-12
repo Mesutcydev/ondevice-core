@@ -42,8 +42,9 @@
 // and explicitly track upstream changes via LENS_PIPELINE.md.
 #import "mtmd.h"
 
-// TokenAI MTP speculative-decoding shim (compiled into llama.xcframework,
-// sources in build/qwen4-port/llama.cpp/tools/mtmd/tokai-spec-shim.mm).
+// TokenAI MTP speculative-decoding shim (compiled into llama.xcframework;
+// source of truth Patches/llama.cpp-b13145-tokai-spec-shim.patch, applied
+// into build/qwen4-port/llama.cpp by scripts/build_qwen4_runtime.sh).
 // Symbols exist only in the b13145+ common-enabled runtime build.
 #import "tokai-spec-shim.h"
 

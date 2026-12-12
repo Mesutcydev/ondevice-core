@@ -56,6 +56,15 @@ struct AssistantModel: Identifiable, Hashable, Codable {
     /// future GGUF text path slots in without a model-shape change.
     var runtime: ModelRuntime = .mlx
 
+    /// Dedicated `ModelStoragePaths.llmModels` directory name for this
+    /// preset's weights. Nil keeps the historical repo-tail directory.
+    /// Two presets can share one HF repository (e.g. the Qwen4-35B-A3B
+    /// UD-IQ1_S and UD-Q4_K_XL GGUF quantizations); without an isolated
+    /// directory both variants' shards would mix in one folder and the
+    /// llama.cpp loader's `ggufLLM(in:)` would always pick the higher-bit
+    /// quant regardless of the user's selection.
+    var storageDirectoryName: String? = nil
+
     // MARK: - Derived conveniences
 
     /// The model accepts image input. Assistant enables direct image analysis
@@ -606,6 +615,21 @@ enum AssistantModelCatalog {
     static func model(forID id: String) -> AssistantModel? {
         presets.first { $0.id == id }
             ?? CoreAIZooCatalog.assistantModel(forSelectionID: id)
+    }
+
+    /// The preset behind a catalog row or an installed folder. Two presets
+    /// can share one HF repo (Qwen4 UD-IQ1_S / UD-Q4_K_XL), so a matching
+    /// preset id wins, then the preset that owns `directory`, then the
+    /// repo's default-storage preset. Never match on repoID alone.
+    static func preset(id: String? = nil, repoID: String, directory: URL? = nil) -> AssistantModel? {
+        let all = presets
+        if let id, let byID = all.first(where: { $0.id == id }) { return byID }
+        let sameRepo = all.filter { $0.repoID.caseInsensitiveCompare(repoID) == .orderedSame }
+        if let folder = directory?.lastPathComponent,
+           let byFolder = sameRepo.first(where: { $0.storageDirectoryName == folder }) {
+            return byFolder
+        }
+        return sameRepo.first { $0.storageDirectoryName == nil } ?? sameRepo.first
     }
 
     // MARK: - Non-preset resolution

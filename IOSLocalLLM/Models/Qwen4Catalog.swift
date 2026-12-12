@@ -37,6 +37,85 @@ enum Qwen4Catalog {
         "LICENSE",
         "README.md",
     ]
+    static let udIQ1SPresetID = "qwen4-35b-a3b-ud-iq1-s"
+
+    // MARK: - UD-Q4_K_XL (4-bit Mac tier)
+    //
+    // Unsloth's Dynamic 4-bit quantization of the same model. The routed
+    // experts carry ~4.8 effective bits per weight instead of IQ1_S's ~1.7,
+    // which is the same quality tier as the NVFP4 W4A4 + FP8 checkpoint
+    // recipes (NVIDIA Model Optimizer) that SGLang-class runtimes ship.
+    // The shards only exist from the 2026-12 "official Qwen4 MTP" update
+    // onward — UD-IQ1_S's original pin predates them — so this preset pins
+    // the verified commit that carries BOTH quant directories. The optional
+    // `engram/` replacement tables stay out of the allowlist: each quant
+    // directory's shard 2 already embeds the complete per-layer n-gram
+    // table that `LLAMA_LAZY_MODE_ON` streams from SSD.
+    //
+    // Resident budget: the non-expert decoder half is ~7.2 GB in Q4_K
+    // (attention, shared experts, routers, embeddings, output), plus the
+    // 2.2 GB hybrid-load headroom and bounded KV — hence ~10.5 GB
+    // approxRAMBytes, above every iPhone per-app budget (Mac-only, like
+    // Bonsai 27B ternary).
+    static let udQ4KXLPresetID = "qwen4-35b-a3b-ud-q4-k-xl"
+    static let udQ4KXLRevision = "3260a77d6f04ad2a5b227b1915b6a1d148140fad"
+    static let udQ4KXLDecoderFilename = "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
+    static let udQ4KXLPLEFilename = "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"
+    static let udQ4KXLDecoderBytes: Int64 = 24_719_106_144
+    static let udQ4KXLPLEBytes: Int64 = 11_520_258_240
+    static let udQ4KXLTotalBytes: Int64 = udQ4KXLDecoderBytes + udQ4KXLPLEBytes
+    static let udQ4KXLFileAllowlist = [
+        udQ4KXLDecoderFilename,
+        udQ4KXLPLEFilename,
+        "LICENSE",
+        "README.md",
+    ]
+    /// Dedicated `LLMModels/` directory. Both quants share one HF repo, so
+    /// the default repo-tail destination would mix two quantizations in one
+    /// directory and `ggufLLM(in:)` would always load the higher-bit one.
+    static let udQ4KXLStorageDirectoryName = "Qwen4-35B-A3B-GGUF-UD-Q4_K_XL"
+
+    // MARK: - NVFP4 Q8-trunk (4-bit W4A4 iPhone & Mac tier)
+    //
+    // RadixArk's Model Optimizer NVFP4 checkpoint (routed experts NVFP4
+    // W4A4 with FP8-E4M3 scales, FP8 per-layer embedding table) exported as
+    // a self-hosted GGUF with the non-expert trunk requantized to Q8_0.
+    // The original BF16 trunk (~7.4 GB resident) sits above the ~7.3 GB
+    // Metal budget of a 12 GB iPhone, which forces the CPU-only ladder;
+    // with the Q8_0 trunk the hybrid load fits (~3.7 GB Metal trunk +
+    // hybrid headroom + KV). Shards 1–5 carry the original NVFP4 experts
+    // and FP8 PLE; the tail shard carries the requantized trunk.
+    //
+    // Runtime verification (this repo's llama.cpp, M4): ggml mul_mat_ext
+    // with NVFP4 weights + F32 activations + the checkpoint's input scale
+    // reproduces the F32 reference at rel-RMS ≈ 1.01 on both the CPU and
+    // Metal backends.
+    //
+    // Revision and filenames are coordinated with the sibling app's
+    // catalog (same published repo); re-uploading to the repo invalidates
+    // the pin for both apps.
+    static let nvfp4Q8TPresetID = "qwen4-35b-a3b-nvfp4-q8t"
+    static let nvfp4Q8TRepoID = "Hugme06/Qwen4-35B-A3B-NVFP4-GGUF"
+    static let nvfp4Q8TRevision = "5199bf8c4228cda730d5dc10a5708c53498ecb23"
+    static let nvfp4Q8TFilenames: [String] = (1...6).map {
+        String(format: "Qwen4-35B-A3B-NVFP4-Q8T-%05d-of-00006.gguf", $0)
+    }
+    static let nvfp4Q8TBytes: Int64 = 43_873_845_440
+    static let nvfp4Q8TFileAllowlist = nvfp4Q8TFilenames + ["LICENSE", "README.md"]
+
+    /// The 12 GB minimum RAM gate applies to the UD-IQ1_S preset row and to
+    /// bare custom downloads of the shared repo — but never to the 4-bit
+    /// sibling preset, which is gated by `.macOnly` instead.
+    static func isIQ1SPresetDownload(id: String, repoID: String) -> Bool {
+        id == udIQ1SPresetID || (isUDIQ1S(repoID) && id != udQ4KXLPresetID)
+    }
+
+    /// True for the published NVFP4 Q8-trunk repo (a different repo from
+    /// unsloth's multi-quantization GGUF collection).
+    static func isNVFP4Q8T(_ identity: String) -> Bool {
+        identity.lowercased().contains("hugme06/qwen4-35b-a3b-nvfp4-gguf")
+            || identity.lowercased().contains("qwen4-35b-a3b-nvfp4-q8t")
+    }
 
     /// Bounded baseline context window; adaptive growth widens it on Macs or
     /// devices with spare memory using Qwen4's compact 20.5 KB/token KV cache.
@@ -107,6 +186,41 @@ enum Qwen4Catalog {
                 tags: ["reason", "thinking", "code", "moe", "quality"],
                 contextWindowTokens: defaultContextTokens,
                 downloadSizeBytes: udIQ1STotalBytes,
+                platformCompatibility: .highMemoryMobileAndMac,
+                capabilities: [.best, .newRelease, .thinking, .multilingual],
+                supportsTools: true,
+                runtime: .llamaCpp
+            ),
+            AssistantModel(
+                id: udQ4KXLPresetID,
+                repoID: udIQ1SRepoID,
+                displayName: "Qwen4 35B A3B (UD-Q4_K_XL)",
+                subtitle: "4-bit MoE · 36.2 GB · SSD-streamed PLE · Mac",
+                // Resident non-expert decoder (~7.2 GB) + hybrid load
+                // headroom + bounded KV. Refuses on every iPhone per-app
+                // budget; the `.macOnly` badge matches.
+                approxRAMBytes: 10_500_000_000,
+                tags: ["reason", "thinking", "code", "moe", "quality"],
+                contextWindowTokens: defaultContextTokens,
+                downloadSizeBytes: udQ4KXLTotalBytes,
+                platformCompatibility: .macOnly,
+                capabilities: [.best, .newRelease, .thinking, .multilingual],
+                supportsTools: true,
+                runtime: .llamaCpp,
+                storageDirectoryName: udQ4KXLStorageDirectoryName
+            ),
+            AssistantModel(
+                id: nvfp4Q8TPresetID,
+                repoID: nvfp4Q8TRepoID,
+                displayName: "Qwen4 35B A3B (NVFP4 Q8 trunk)",
+                subtitle: "NVFP4 experts · Q8_0 trunk · 43.9 GB · SSD MoE · 12 GB+ iOS & Mac",
+                // Q8_0 non-expert trunk (~3.7 GB Metal residency) + hybrid
+                // load headroom + bounded KV — inside the 12 GB iPhone
+                // budget, unlike the BF16-trunk export this replaces.
+                approxRAMBytes: 4_600_000_000,
+                tags: ["reason", "thinking", "code", "moe", "quality"],
+                contextWindowTokens: defaultContextTokens,
+                downloadSizeBytes: nvfp4Q8TBytes,
                 platformCompatibility: .highMemoryMobileAndMac,
                 capabilities: [.best, .newRelease, .thinking, .multilingual],
                 supportsTools: true,

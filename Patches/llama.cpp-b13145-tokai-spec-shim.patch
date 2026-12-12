@@ -1,0 +1,378 @@
+diff --git a/build-xcframework.sh b/build-xcframework.sh
+index e2a2684..7b7769a 100755
+--- a/build-xcframework.sh
++++ b/build-xcframework.sh
+@@ -11,7 +11,7 @@ TVOS_MIN_OS_VERSION=16.4
+ 
+ BUILD_SHARED_LIBS=OFF
+ LLAMA_BUILD_APP=OFF
+-LLAMA_BUILD_COMMON=OFF
++LLAMA_BUILD_COMMON=ON
+ LLAMA_BUILD_EXAMPLES=OFF
+ LLAMA_BUILD_TOOLS=OFF
+ LLAMA_BUILD_TESTS=OFF
+@@ -168,6 +168,10 @@ setup_framework_structure() {
+     cp ggml/include/gguf.h         ${header_path}
+     cp tools/mtmd/mtmd.h           ${header_path}
+     cp tools/mtmd/mtmd-helper.h    ${header_path}
++    # TokenAI MTP/speculative driver shim (Swift: LlamaCppBridge tokai_spec_*)
++    if [[ -f "tools/mtmd/tokai-spec-shim.h" ]]; then
++        cp tools/mtmd/tokai-spec-shim.h ${header_path}
++    fi
+ 
+     if [[ "$GGML_METAL_EMBED_LIBRARY" == "OFF" ]]; then
+         if [[ "$platform" == "macos" ]]; then
+@@ -300,6 +304,20 @@ combine_static_libraries() {
+         "${base_dir}/${build_dir}/tools/mtmd/${release_dir}/libmtmd.a"
+         "${base_dir}/${build_dir}/vendor/hash/${release_dir}/libvendor-hash.a"
+     )
++    # TokenAI MTP/speculative driver: llama-common (the common/speculative
++    # implementation the shim wraps) is linked alongside the core libs.
++    for common_lib in \
++        "${base_dir}/${build_dir}/common/${release_dir}/libllama-common.a" \
++        "${base_dir}/${build_dir}/common/${release_dir}/libllama-common-base.a"
++    do
++        if [[ -f "$common_lib" ]]; then
++            libs+=("$common_lib")
++        fi
++    done
++    # llama-common's download/hf-cache code pulls in cpp-httplib.
++    if [[ -f "${base_dir}/${build_dir}/vendor/cpp-httplib/${release_dir}/libcpp-httplib.a" ]]; then
++        libs+=("${base_dir}/${build_dir}/vendor/cpp-httplib/${release_dir}/libcpp-httplib.a")
++    fi
+ 
+     # Create temporary directory for processing
+     local temp_dir="${base_dir}/${build_dir}/temp"
+@@ -367,13 +385,34 @@ combine_static_libraries() {
+         arch_flags+=" -arch $arch"
+     done
+ 
++    # TokenAI MTP/speculative driver shim: compiled for this slice with the
++    # same SDK/arch flags, then linked alongside the core libs below.
++    local shim_src="${base_dir}/tools/mtmd/tokai-spec-shim.mm"
++    local shim_obj="${base_dir}/${build_dir}/tokai-spec-shim.o"
++    if [[ -f "$shim_src" ]]; then
++        echo "Compiling tokai-spec-shim for ${platform}..."
++        xcrun -sdk $sdk clang++ -std=c++17 -stdlib=libc++ \
++            $arch_flags $min_version_flag \
++            -I"${base_dir}/include" -I"${base_dir}/ggml/include" \
++            -I"${base_dir}/common" -I"${base_dir}/vendor" -I"${base_dir}/tools/mtmd" \
++            -fobjc-arc -g \
++            -c "$shim_src" -o "$shim_obj"
++        libs+=("$shim_obj")
++    fi
++
+     # Create dynamic library
+     echo "Creating dynamic library for ${platform}."
++    local force_load_args=(-Wl,-force_load,"${temp_dir}/combined.a")
++    # The shim object is compiled after the static-lib archive above; load
++    # it explicitly so the tokai_spec_* exports reach the framework binary.
++    if [[ -f "$shim_obj" ]]; then
++        force_load_args+=(-Wl,-force_load,"$shim_obj")
++    fi
+     xcrun -sdk $sdk clang++ -dynamiclib \
+         -isysroot $(xcrun --sdk $sdk --show-sdk-path) \
+         $arch_flags \
+         $min_version_flag \
+-        -Wl,-force_load,"${temp_dir}/combined.a" \
++        "${force_load_args[@]}" \
+         -framework Foundation -framework Metal -framework Accelerate \
+         -install_name "$install_name" \
+         -o "${base_dir}/${output_lib}"
+diff --git a/tools/mtmd/tokai-spec-shim.h b/tools/mtmd/tokai-spec-shim.h
+new file mode 100644
+index 0000000..d837039
+--- /dev/null
++++ b/tools/mtmd/tokai-spec-shim.h
+@@ -0,0 +1,66 @@
++// tokai-spec-shim — C bridge over llama.cpp's common/speculative driver
++// for the TokenAI app's Swift speculative-MTP decoding loop
++// (IOSLocalLLM/Services/LlamaCpp/LlamaCppBridge.swift).
++//
++// The struct layout below is part of the app contract: the Swift side
++// default-initializes `tokai_spec_params()` and assigns the fields by name.
++// Every failure path degrades to plain decoding — init returns NULL, and
++// process()/seq_rm() return nonzero to mark the driver unusable.
++
++#ifndef TOKAI_SPEC_SHIM_H
++#define TOKAI_SPEC_SHIM_H
++
++#include "llama.h"
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct tokai_spec_params {
++    struct llama_model   * model_tgt;    // target weights (required)
++    struct llama_context * ctx_tgt;      // target context (required)
++    const char           * draft_path;   // optional standalone mtp-*.gguf; NULL = built-in NextN head
++    int32_t   n_gpu_layers;              // draft model offload (-1 = all layers)
++    int32_t   n_threads;
++    int32_t   n_threads_batch;
++    uint32_t  n_ctx;                     // mirrored from the target context by the driver
++    uint32_t  n_ubatch;                  // draft context physical batch (0 = 512)
++    int32_t   draft_n_max;               // max drafted tokens per verify step
++    int32_t   builtin_mtp;               // 1 = use the target's built-in NextN head
++};
++
++// Returns NULL on failure; the caller then decodes plainly.
++LLAMA_API struct tokai_spec * tokai_spec_init(const struct tokai_spec_params * params);
++LLAMA_API void tokai_spec_free(struct tokai_spec * spec);
++
++// Max drafted tokens per verify step after init (<= 0 = speculative off).
++LLAMA_API int32_t tokai_spec_n_max(struct tokai_spec * spec);
++
++// Prime the drafter with a full prompt (positions 0..n_prompt-1).
++LLAMA_API void tokai_spec_begin(struct tokai_spec * spec, const llama_token * prompt, int32_t n_prompt);
++
++// Keep the drafter aligned with the target after a target decode. The token
++// batch must not exceed the target context's n_batch (the driver pairs each
++// token with the target's h_nextn rows of the last decode). Returns 0 on
++// success; nonzero marks the driver unusable (the caller frees it).
++LLAMA_API int32_t tokai_spec_process(struct tokai_spec * spec, const llama_token * tokens, const llama_pos * pos, int32_t n_tokens);
++
++// Draft up to the configured depth starting at `pos0`, given the last
++// verified token `id_last`. Returns the number of drafted tokens (>= 0),
++// written to `out` at positions pos0..pos0+n-1.
++LLAMA_API int32_t tokai_spec_draft(struct tokai_spec * spec, llama_token id_last, llama_pos pos0, llama_token * out);
++
++// Report n verified tokens to the drafter (hidden-state carry update).
++LLAMA_API void tokai_spec_accept(struct tokai_spec * spec, uint16_t n_accepted);
++
++// Roll the drafter's KV back so everything from `pos` onward is dropped.
++// Returns 0 on success.
++LLAMA_API int32_t tokai_spec_seq_rm(struct tokai_spec * spec, llama_pos pos);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif // TOKAI_SPEC_SHIM_H
+diff --git a/tools/mtmd/tokai-spec-shim.mm b/tools/mtmd/tokai-spec-shim.mm
+new file mode 100644
+index 0000000..294786a
+--- /dev/null
++++ b/tools/mtmd/tokai-spec-shim.mm
+@@ -0,0 +1,219 @@
++// tokai-spec-shim — C bridge over llama.cpp's common/speculative driver
++// (common/speculative.{h,cpp}) for the TokenAI app's Swift speculative-MTP
++// decoding loop (IOSLocalLLM/Services/LlamaCpp/LlamaCppBridge.swift).
++//
++// One driver instance serves one sequence (seq_id 0): the app decodes
++// single-sequence, so the shim always maps tokai calls onto seq 0.
++//
++// Semantics mirror llama.cpp's verify loop in common/speculative.cpp:
++//  - begin()   primes the drafter for a new generation,
++//  - process() replays accepted/verified target tokens into the drafter's
++//    KV, pairing each with the target's h_nextn state rows from the last
++//    target decode (single-sequence batches only; larger batches are
++//    rejected so the caller degrades to plain decoding instead of pairing
++//    against evicted rows),
++//  - draft()   proposes up to draft_n_max tokens starting at pos0 through
++//    the MTP head, gated by the p_min confidence threshold,
++//  - accept()  advances the hidden-state carry after a verify step,
++//  - seq_rm()  drops the drafter's KV from a rejected position onward.
++
++#include "tokai-spec-shim.h"
++
++#include "common.h"
++#include "speculative.h"
++
++#include <memory>
++#include <string>
++#include <vector>
++
++struct tokai_spec {
++    // Destruction order matters: the driver (spec) must be destroyed before
++    // init_result, which owns the draft model/context the driver references.
++    std::unique_ptr<common_speculative_init_result> init_result;
++    common_speculative_ptr spec;
++    llama_context * ctx_dft = nullptr;
++    int32_t n_batch_tgt = 0;
++};
++
++// OFF until the app's verify loop matches b13145's strict KV position
++// continuity (Y = X + 1 on every decode). The app's verify batch replays the
++// anchor position, which llama_decode rejects, and the depth-1 fallback needs
++// a one-position recurrent-state rollback that Qwen4's hybrid DeltaNet memory
++// refuses. While OFF, init returns NULL before any drafter work, so the app
++// decodes plainly: no MTP context, no per-token drafter decode, and no
++// h_nextn extraction switched on in the target context.
++// Enable only together with the redesigned verify loop in
++// LlamaCppBridge.generateText (see Docs/HANDOFF-QWEN4-Q4KXL-2026-12-11.md).
++static constexpr bool k_tokai_spec_enabled = false;
++
++struct tokai_spec * tokai_spec_init(const struct tokai_spec_params * params) {
++    if (!k_tokai_spec_enabled || params == nullptr || params->model_tgt == nullptr || params->ctx_tgt == nullptr) {
++        return nullptr;
++    }
++
++    auto self = std::make_unique<struct tokai_spec>();
++    self->n_batch_tgt = llama_n_batch(params->ctx_tgt);
++
++    common_params params_full;
++    // One sequence: the app drives a single-sequence chat decode.
++    params_full.n_parallel = 1;
++    // Draft context physical batch, mirrored onto the base params the
++    // common layer uses when creating the draft context.
++    const uint32_t n_ubatch = params->n_ubatch > 0 ? params->n_ubatch : 512;
++    params_full.n_batch  = n_ubatch;
++    params_full.n_ubatch = n_ubatch;
++
++    // Draft model offload and thread counts (used both for the sidecar
++    // model load and for the draft context creation).
++    params_full.n_gpu_layers = params->n_gpu_layers;
++    params_full.cpuparams.n_threads      = params->n_threads > 0 ? params->n_threads : -1;
++    params_full.cpuparams_batch.n_threads = params->n_threads_batch > 0 ? params->n_threads_batch : params->n_threads;
++    params_full.speculative.draft.n_gpu_layers      = params->n_gpu_layers;
++    params_full.speculative.draft.cpuparams.n_threads      = params_full.cpuparams.n_threads;
++    params_full.speculative.draft.cpuparams_batch.n_threads = params_full.cpuparams_batch.n_threads;
++    params_full.speculative.draft.n_ubatch = n_ubatch;
++
++    // Depth-1 drafting measured fastest on Metal for MoE models; the p_min
++    // gate keeps only very high-confidence draft tokens (greedy verify).
++    params_full.speculative.draft.n_max = params->draft_n_max > 0 ? params->draft_n_max : 1;
++    params_full.speculative.draft.p_min = 0.75f;
++
++    // MTP driver only: the drafter context is an LLAMA_CONTEXT_TYPE_MTP
++    // context created by the common layer (over a standalone mtp-*.gguf
++    // when a draft path is given, otherwise over the target's weights).
++    params_full.speculative.types = { COMMON_SPECULATIVE_TYPE_DRAFT_MTP };
++
++    const char * draft_path = params->draft_path;
++    const bool has_sidecar = draft_path != nullptr && draft_path[0] != '\0';
++    if (has_sidecar) {
++        params_full.speculative.draft.mparams.path = std::string(draft_path);
++    }
++    // Without a sidecar the driver runs the built-in NextN head over the
++    // target model — draft.mparams stays empty and init_from_params creates
++    // an MTP context over params->model_tgt directly.
++
++    auto init_result = common_speculative_init_from_params(params_full, params->model_tgt, params->ctx_tgt);
++    llama_context * ctx_dft = init_result ? init_result->context() : nullptr;
++    if (init_result == nullptr || ctx_dft == nullptr) {
++        // No usable drafter: the caller degrades to plain decoding.
++        return nullptr;
++    }
++    self->init_result = std::move(init_result);
++    self->ctx_dft = ctx_dft;
++
++    // Hand the created draft context to the driver, then build it.
++    params_full.speculative.draft.ctx_tgt = params->ctx_tgt;
++    params_full.speculative.draft.ctx_dft = ctx_dft;
++    self->spec.reset(common_speculative_init(params_full.speculative, 1));
++    if (self->spec == nullptr) {
++        return nullptr;
++    }
++    return self.release();
++}
++
++void tokai_spec_free(struct tokai_spec * spec) {
++    delete spec;
++}
++
++int32_t tokai_spec_n_max(struct tokai_spec * spec) {
++    if (spec == nullptr || spec->spec == nullptr) {
++        return 0;
++    }
++    return common_speculative_n_max(spec->spec.get());
++}
++
++void tokai_spec_begin(struct tokai_spec * spec, const llama_token * prompt, int32_t n_prompt) {
++    if (spec == nullptr || spec->spec == nullptr || prompt == nullptr || n_prompt <= 0) {
++        return;
++    }
++    const llama_tokens prompt_vec(prompt, prompt + n_prompt);
++    common_speculative_begin(spec->spec.get(), 0, prompt_vec);
++}
++
++int32_t tokai_spec_process(struct tokai_spec * spec, const llama_token * tokens, const llama_pos * pos, int32_t n_tokens) {
++    if (spec == nullptr || spec->spec == nullptr || spec->ctx_dft == nullptr) {
++        return 1;
++    }
++    if (tokens == nullptr || pos == nullptr || n_tokens <= 0) {
++        return 0;
++    }
++    // The driver pairs each batch token with the target's h_nextn row of
++    // the last target decode (n_batch_tgt rows); anything larger cannot be
++    // paired safely and must degrade to plain decoding.
++    if (n_tokens > spec->n_batch_tgt) {
++        return 1;
++    }
++    // Reconcile the drafter's KV with the batch's positions. llama memory
++    // refuses re-decodes (the stored pos_max must be below the batch's
++    // first position), and the verify replay always overlaps the drafter's
++    // draft-decoded region: draft() decodes id_last at pos0, and the next
++    // verify batch starts at that same position's predecessor. Dropping
++    // the drafter's cells from the batch's first position and letting the
++    // driver re-decode the batch keeps the drafter exactly aligned with
++    // the target on every step.
++    auto * mem_dft = llama_get_memory(spec->ctx_dft);
++    if (mem_dft != nullptr) {
++        const llama_pos y = pos[0];
++        const llama_pos x_max = llama_memory_seq_pos_max(mem_dft, 0);
++        if (x_max >= y) {
++            llama_memory_seq_rm(mem_dft, 0, y, -1);
++        }
++    }
++    common_batch batch(spec->ctx_dft);
++    batch.clear();
++    for (int32_t k = 0; k < n_tokens; ++k) {
++        if (batch.add(tokens[k], pos[k], 0, false) < 0) {
++            return 1;
++        }
++    }
++    // The driver reads the h rows from the target context itself and pairs
++    // them by batch index (pending_h for the first token of the sequence,
++    // h_tgt[k-1] for the rest).
++    if (!common_speculative_process(spec->spec.get(), batch)) {
++        return 1;
++    }
++    return 0;
++}
++
++int32_t tokai_spec_draft(struct tokai_spec * spec, llama_token id_last, llama_pos pos0, llama_token * out) {
++    if (spec == nullptr || spec->spec == nullptr || out == nullptr) {
++        return 0;
++    }
++    auto & dp = common_speculative_get_draft_params(spec->spec.get(), 0);
++    dp.drafting = true;
++    dp.n_max    = -1; // use the configured depth
++    dp.pos0     = pos0;
++    dp.id_last  = id_last;
++    dp.prompt   = nullptr;
++
++    std::vector<llama_token> result;
++    dp.result = &result;
++    common_speculative_draft(spec->spec.get());
++    dp.result = nullptr; // detach before the local vector goes away
++
++    const int32_t n = (int32_t) result.size();
++    for (int32_t i = 0; i < n; ++i) {
++        out[i] = result[(size_t) i];
++    }
++    return n;
++}
++
++void tokai_spec_accept(struct tokai_spec * spec, uint16_t n_accepted) {
++    if (spec == nullptr || spec->spec == nullptr) {
++        return;
++    }
++    common_speculative_accept(spec->spec.get(), 0, n_accepted);
++}
++
++int32_t tokai_spec_seq_rm(struct tokai_spec * spec, llama_pos pos) {
++    if (spec == nullptr || spec->ctx_dft == nullptr) {
++        return 1;
++    }
++    auto * mem_dft = llama_get_memory(spec->ctx_dft);
++    if (mem_dft == nullptr) {
++        return 1;
++    }
++    // Keep everything before the rejected position, matching the target's
++    // rollback in the verify loop.
++    return llama_memory_seq_rm(mem_dft, 0, pos, -1) ? 0 : 1;
++}

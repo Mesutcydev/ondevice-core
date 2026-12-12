@@ -133,11 +133,9 @@ struct AssistantModelPickerView: View {
                 ?? LocalModelRegistry.supportsAssistant(in: record.localURL)
             else { continue }
 
-            let key = record.repoID.lowercased()
-            guard seen.insert(key).inserted else { continue }
-            if let preset = AssistantModelCatalog.presets.first(where: {
-                $0.repoID.caseInsensitiveCompare(record.repoID) == .orderedSame
-            }) {
+            let preset = AssistantModelCatalog.preset(repoID: record.repoID, directory: record.localURL)
+            guard seen.insert(preset?.id ?? record.repoID.lowercased()).inserted else { continue }
+            if let preset {
                 result.append(preset)
             } else {
                 let downloader = center.existingDownloader(forRepoID: record.repoID)
@@ -170,11 +168,9 @@ struct AssistantModelPickerView: View {
         // the registry yet during a just-finished download.
         for downloadable in center.models
         where downloadable.isReady && downloadable.supportsCategory(.assistant) {
-            let key = downloadable.sourceRepoID.lowercased()
-            guard seen.insert(key).inserted else { continue }
-            if let preset = AssistantModelCatalog.presets.first(where: {
-                $0.repoID.caseInsensitiveCompare(downloadable.sourceRepoID) == .orderedSame
-            }) {
+            let preset = AssistantModelCatalog.preset(id: downloadable.id, repoID: downloadable.sourceRepoID)
+            guard seen.insert(preset?.id ?? downloadable.sourceRepoID.lowercased()).inserted else { continue }
+            if let preset {
                 result.append(preset)
             } else {
                 result.append(assistantModel(from: downloadable))

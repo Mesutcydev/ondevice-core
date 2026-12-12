@@ -77,10 +77,25 @@ enum ModelStoragePaths {
         repoID.replacingOccurrences(of: "/", with: "_")
     }
 
+    /// Canonical comparison form for sandbox-containment checks: dot-segments
+    /// removed by `standardizedFileURL`, and the `/private/var` mount alias
+    /// collapsed onto `/var`. On iOS 27 Foundation, `appendingPathComponent`
+    /// yields URLs whose `.path` is the resolved `/private/var/...` form
+    /// while `standardizedFileURL` keeps the sandbox's original `/var/...`
+    /// (and `resolvingSymlinksInPath` never re-expands it), so raw-form
+    /// comparisons rejected paths that pointed at the same file-system
+    /// location. Compare through this form everywhere two paths are matched.
+    static func normalizedComparisonPath(_ raw: String) -> String {
+        let standardized = URL(fileURLWithPath: raw).standardizedFileURL.path
+        if standardized.hasPrefix("/private/var/") { return String(standardized.dropFirst("/private".count)) }
+        if standardized == "/private/var" { return "/var" }
+        return standardized
+    }
+
     /// True when `url` is inside the given sandbox root.
     static func isInside(root: URL, _ url: URL) -> Bool {
-        let rootPath = root.standardizedFileURL.path
-        let target = url.standardizedFileURL.path
+        let rootPath = normalizedComparisonPath(root.path)
+        let target = normalizedComparisonPath(url.path)
         return target == rootPath || target.hasPrefix(rootPath + "/")
     }
 

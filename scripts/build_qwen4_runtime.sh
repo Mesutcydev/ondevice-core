@@ -34,6 +34,10 @@ perf_patch="${repository_root}/Patches/llama.cpp-b13145-apple-moe-prefill.patch"
 # Non-fatal Metal device-event wait timeout (TestFlight 2.6.1-134 SIGABRT in
 # ggml_metal_device_event_synchronize during llama_context teardown).
 wait_patch="${repository_root}/Patches/llama.cpp-b13145-metal-event-timeout.patch"
+# App-local MTP shim (tools/mtmd/tokai-spec-shim.{h,mm}) + build-xcframework.sh
+# wiring (llama-common, shim compile/link, header copy). Lives here, not only in
+# the regenerable tree: build/ wipes destroyed the never-committed original.
+shim_patch="${repository_root}/Patches/llama.cpp-b13145-tokai-spec-shim.patch"
 commit="efa8709c5421c9c9303aeab8e3a30efa5534c118"
 release="b13145+ptq1_0+apple-moe-prefill"
 source_sha256="af90706edad17f268e2213bd59de7ac8de953df4fde6f8755ef217f13d36ced4"
@@ -58,6 +62,10 @@ check_tree() {
   }
   git -C "$tree" apply --reverse --check "$wait_patch" >/dev/null 2>&1 || {
     echo "error: $tree does not carry the Metal event-wait patch; run with --from-scratch" >&2
+    exit 1
+  }
+  git -C "$tree" apply --reverse --check "$shim_patch" >/dev/null 2>&1 || {
+    echo "error: $tree does not carry the tokai-spec-shim patch (or its shim differs from Patches/); run with --from-scratch" >&2
     exit 1
   }
   grep -q 'GGML_TYPE_PTQ1_0' "${tree}/ggml/include/ggml.h" || {
@@ -120,10 +128,11 @@ check_artifact() {
 }
 
 write_stamp() {
-  local sha perf_sha wait_sha
+  local sha perf_sha wait_sha shim_sha
   sha="$(shasum -a 256 "$patch" | cut -d' ' -f1)"
   perf_sha="$(shasum -a 256 "$perf_patch" | cut -d' ' -f1)"
   wait_sha="$(shasum -a 256 "$wait_patch" | cut -d' ' -f1)"
+  shim_sha="$(shasum -a 256 "$shim_patch" | cut -d' ' -f1)"
   mkdir -p "$dest"
   cat > "${dest}/runtime-version.json" <<EOF
 {
@@ -136,7 +145,9 @@ write_stamp() {
   "perf_patch": "Patches/llama.cpp-b13145-apple-moe-prefill.patch",
   "perf_patch_sha256": "${perf_sha}",
   "wait_patch": "Patches/llama.cpp-b13145-metal-event-timeout.patch",
-  "wait_patch_sha256": "${wait_sha}"
+  "wait_patch_sha256": "${wait_sha}",
+  "shim_patch": "Patches/llama.cpp-b13145-tokai-spec-shim.patch",
+  "shim_patch_sha256": "${shim_sha}"
 }
 EOF
 }
@@ -175,6 +186,8 @@ fresh_tree() {
   git -C "$tree" apply "$perf_patch"
   echo "==> Applying non-fatal Metal event-wait patch"
   git -C "$tree" apply "$wait_patch"
+  echo "==> Applying tokai-spec-shim patch"
+  git -C "$tree" apply "$shim_patch"
 }
 
 case "${1:-}" in
@@ -195,6 +208,7 @@ check_tree
 [[ -f "$patch" ]] || { echo "error: patch is missing: $patch" >&2; exit 1; }
 [[ -f "$perf_patch" ]] || { echo "error: perf patch is missing: $perf_patch" >&2; exit 1; }
 [[ -f "$wait_patch" ]] || { echo "error: patch is missing: $wait_patch" >&2; exit 1; }
+[[ -f "$shim_patch" ]] || { echo "error: patch is missing: $shim_patch" >&2; exit 1; }
 
 echo "==> Building iOS device and simulator slices"
 (cd "$tree" && ./build-xcframework.sh ios-sim ios-device)

@@ -29,10 +29,192 @@ final class Qwen4SupportTests: XCTestCase {
         #if QWEN4_RUNTIME
         XCTAssertTrue(Qwen4Catalog.isEnabled)
         XCTAssertNil(Qwen4Catalog.unavailableReason(for: Qwen4Catalog.udIQ1SRepoID))
-        XCTAssertEqual(Qwen4Catalog.presets.count, 1)
+        XCTAssertEqual(Qwen4Catalog.presets.count, 3)
         XCTAssertEqual(Qwen4Catalog.presets.first?.runtime, .llamaCpp)
         XCTAssertTrue(AssistantModelCatalog.presets.contains { $0.repoID == Qwen4Catalog.udIQ1SRepoID })
         #endif
+    }
+
+    // MARK: - NVFP4 Q8-trunk preset (published Hugme06 repo)
+
+    func test_qwen4NVFP4Q8TCatalogMetadata() {
+        // Six coordinated shards + license + README; engram-style extras out.
+        XCTAssertEqual(Qwen4Catalog.nvfp4Q8TFilenames.count, 6)
+        XCTAssertEqual(Qwen4Catalog.nvfp4Q8TFilenames.first, "Qwen4-35B-A3B-NVFP4-Q8T-00001-of-00006.gguf")
+        XCTAssertEqual(Qwen4Catalog.nvfp4Q8TFilenames.last, "Qwen4-35B-A3B-NVFP4-Q8T-00006-of-00006.gguf")
+        XCTAssertEqual(Qwen4Catalog.nvfp4Q8TFileAllowlist.count, 8)
+        XCTAssertEqual(Qwen4Catalog.nvfp4Q8TBytes, 43_873_845_440)
+        XCTAssertFalse(HFModelDownloadManager.matchesAllowlist("engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file", rules: Qwen4Catalog.nvfp4Q8TFileAllowlist))
+
+        #if QWEN4_RUNTIME
+        let nv = Qwen4Catalog.presets.first { $0.id == Qwen4Catalog.nvfp4Q8TPresetID }
+        XCTAssertNotNil(nv)
+        XCTAssertEqual(nv?.repoID, Qwen4Catalog.nvfp4Q8TRepoID)
+        XCTAssertEqual(nv?.runtime, .llamaCpp)
+        XCTAssertEqual(nv?.downloadSizeBytes, Qwen4Catalog.nvfp4Q8TBytes)
+        // 12 GB+ iPhone AND Mac — the whole point of the Q8_0 trunk export.
+        XCTAssertEqual(nv?.platformCompatibility, .highMemoryMobileAndMac)
+        // The hybrid residency must fit inside every 12 GB iPhone process
+        // ceiling (this is what the BF16-trunk export could not do).
+        XCTAssertLessThanOrEqual(nv?.approxRAMBytes ?? .max, MemoryAdvisor.maximumHighMemoryIPhoneProcessCeiling)
+        XCTAssertTrue(Qwen4Catalog.isNVFP4Q8T(Qwen4Catalog.nvfp4Q8TRepoID))
+        XCTAssertFalse(Qwen4Catalog.isUDIQ1S(Qwen4Catalog.nvfp4Q8TRepoID))
+        XCTAssertTrue(Qwen4Catalog.isFamily(Qwen4Catalog.nvfp4Q8TRepoID))
+        XCTAssertTrue(AssistantModelCatalog.presets.contains { $0.id == Qwen4Catalog.nvfp4Q8TPresetID })
+        #endif
+    }
+
+    /// The Download Center row for the NVFP4 preset must pin the coordinated
+    /// revision and fetch exactly the six published shards (+ LICENSE/README).
+    @MainActor
+    func test_qwen4NVFP4Q8TDownloadWiring() throws {
+        #if QWEN4_RUNTIME
+        let row = try XCTUnwrap(ModelDownloadCenter.shared.models.first {
+            $0.id == Qwen4Catalog.nvfp4Q8TPresetID
+        })
+        XCTAssertEqual(row.sourceRepoID, Qwen4Catalog.nvfp4Q8TRepoID)
+        XCTAssertEqual(row.downloader?.branch, Qwen4Catalog.nvfp4Q8TRevision)
+        XCTAssertEqual(row.downloader?.fileAllowlist, Qwen4Catalog.nvfp4Q8TFileAllowlist)
+        // Its own storage directory (repo-tail) must not collide with the
+        // unsloth repo-tail directory used by the other Qwen4 presets.
+        XCTAssertEqual(row.downloader?.destination.lastPathComponent, "Qwen4-35B-A3B-NVFP4-GGUF")
+        XCTAssertNotEqual(row.downloader?.destination.lastPathComponent,
+                          Qwen4Catalog.udIQ1SRepoID.split(separator: "/").last.map(String.init))
+        #endif
+    }
+
+    // MARK: - UD-Q4_K_XL sibling preset (same repo, isolated storage)
+
+    func test_qwen4Q4KXLCatalogMetadata() {
+        XCTAssertEqual(Qwen4Catalog.udQ4KXLTotalBytes, Qwen4Catalog.udQ4KXLDecoderBytes + Qwen4Catalog.udQ4KXLPLEBytes)
+        XCTAssertEqual(Qwen4Catalog.udQ4KXLFileAllowlist.count, 4)
+        XCTAssertTrue(Qwen4Catalog.udQ4KXLFileAllowlist.contains(Qwen4Catalog.udQ4KXLDecoderFilename))
+        XCTAssertTrue(Qwen4Catalog.udQ4KXLFileAllowlist.contains(Qwen4Catalog.udQ4KXLPLEFilename))
+        // The optional replacement engram tables must stay out of the download.
+        XCTAssertFalse(HFModelDownloadManager.matchesAllowlist("engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file", rules: Qwen4Catalog.udQ4KXLFileAllowlist))
+
+        #if QWEN4_RUNTIME
+        let q4 = Qwen4Catalog.presets.first { $0.id == Qwen4Catalog.udQ4KXLPresetID }
+        XCTAssertNotNil(q4)
+        XCTAssertEqual(q4?.repoID, Qwen4Catalog.udIQ1SRepoID) // same HF repo
+        XCTAssertEqual(q4?.runtime, .llamaCpp)
+        XCTAssertEqual(q4?.downloadSizeBytes, Qwen4Catalog.udQ4KXLTotalBytes)
+        XCTAssertEqual(q4?.platformCompatibility, .macOnly)
+        XCTAssertEqual(q4?.storageDirectoryName, Qwen4Catalog.udQ4KXLStorageDirectoryName)
+        // Distinct storage directory keeps the two quants' shards apart so
+        // ggufLLM(in:) can never load the higher-bit quant for the IQ1_S row.
+        XCTAssertNotEqual(q4?.storageDirectoryName,
+                          Qwen4Catalog.udIQ1SRepoID.split(separator: "/").last.map(String.init))
+        // The ~10.5 GB resident budget must refuse every iPhone process ceiling.
+        XCTAssertGreaterThan(q4?.approxRAMBytes ?? 0, MemoryAdvisor.maximumHighMemoryIPhoneProcessCeiling)
+
+        // Every preset sharing the repo gets the right revision: the 4-bit
+        // shards only exist from the MTP-update commit onward, so both
+        // presets pinned to the original IQ1_S revision would 404.
+        XCTAssertNotEqual(Qwen4Catalog.udQ4KXLRevision, Qwen4Catalog.udIQ1SRevision)
+        XCTAssertEqual(q4?.id, Qwen4Catalog.udQ4KXLPresetID)
+        XCTAssertTrue(AssistantModelCatalog.presets.contains { $0.id == Qwen4Catalog.udQ4KXLPresetID })
+        #endif
+    }
+
+    /// Both quants share one HF repo, so every repo-keyed lookup must still
+    /// land on the row's own preset: picking the 4-bit row must never select
+    /// or load UD-IQ1_S, and a 4-bit folder must never take over its row.
+    @MainActor
+    func test_qwen4SiblingPresetsResolveByIDAndFolder() throws {
+        #if QWEN4_RUNTIME
+        let repo = Qwen4Catalog.udIQ1SRepoID
+        let iq1sDir = ModelStoragePaths.llmModelDirectory(named: "Qwen4-35B-A3B-GGUF")
+        let q4Dir = ModelStoragePaths.llmModelDirectory(named: Qwen4Catalog.udQ4KXLStorageDirectoryName)
+        XCTAssertEqual(AssistantModelCatalog.preset(id: Qwen4Catalog.udQ4KXLPresetID, repoID: repo)?.id, Qwen4Catalog.udQ4KXLPresetID)
+        XCTAssertEqual(AssistantModelCatalog.preset(repoID: repo)?.id, Qwen4Catalog.udIQ1SPresetID)
+        XCTAssertEqual(AssistantModelCatalog.preset(repoID: repo, directory: q4Dir)?.id, Qwen4Catalog.udQ4KXLPresetID)
+        XCTAssertEqual(AssistantModelCatalog.preset(repoID: repo, directory: iq1sDir)?.id, Qwen4Catalog.udIQ1SPresetID)
+        // Custom rows of the shared repo keep resolving to the default preset.
+        XCTAssertEqual(AssistantModelCatalog.preset(id: repo, repoID: repo)?.id, Qwen4Catalog.udIQ1SPresetID)
+
+        let center = ModelDownloadCenter.shared
+        let q4Row = try XCTUnwrap(center.models.first { $0.id == Qwen4Catalog.udQ4KXLPresetID })
+        XCTAssertEqual(LocalModelRegistry.assistantSelectionID(for: q4Row), Qwen4Catalog.udQ4KXLPresetID)
+
+        let record = InstalledModelRecord(
+            id: UUID(), repoID: repo, displayName: "Qwen4 Q4", localURL: q4Dir, engine: .llamaCpp,
+            capabilities: [], architecture: "qwen4exp", quantization: "Q4_K_XL", parameterCount: 35,
+            installedAt: Date(), validationState: .valid, downloadBytes: Qwen4Catalog.udQ4KXLTotalBytes
+        )
+        center.reconcileInstalledRegistry(records: [record])
+        let iq1sRow = try XCTUnwrap(center.models.first { $0.id == Qwen4Catalog.udIQ1SPresetID })
+        XCTAssertEqual(iq1sRow.downloader?.destination.lastPathComponent, iq1sDir.lastPathComponent)
+        let q4After = try XCTUnwrap(center.models.first { $0.id == Qwen4Catalog.udQ4KXLPresetID })
+        XCTAssertEqual(q4After.downloader?.destination.lastPathComponent, q4Dir.lastPathComponent)
+        #endif
+    }
+
+    /// With both quants installed (Mac), the registry keeps one record per
+    /// quant folder and each record lands on its own row; every other repo
+    /// keeps one record per repo.
+    @MainActor
+    func test_qwen4BothQuantsCoexistInInstalledRegistry() throws {
+        #if QWEN4_RUNTIME
+        let repo = Qwen4Catalog.udIQ1SRepoID
+        let iq1sDir = ModelStoragePaths.llmModelDirectory(named: "Qwen4-35B-A3B-GGUF")
+        let q4Dir = ModelStoragePaths.llmModelDirectory(named: Qwen4Catalog.udQ4KXLStorageDirectoryName)
+        XCTAssertEqual(InstalledModelRegistry.slot(repoID: repo, directory: iq1sDir), repo.lowercased())
+        XCTAssertNotEqual(InstalledModelRegistry.slot(repoID: repo, directory: q4Dir),
+                          InstalledModelRegistry.slot(repoID: repo, directory: iq1sDir))
+        // Other repos stay one-record-per-repo whatever the folder.
+        let other = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+        XCTAssertEqual(InstalledModelRegistry.slot(repoID: other, directory: q4Dir), other.lowercased())
+
+        func record(_ dir: URL) -> InstalledModelRecord {
+            InstalledModelRecord(
+                id: UUID(), repoID: repo, displayName: dir.lastPathComponent, localURL: dir, engine: .llamaCpp,
+                capabilities: [], architecture: "qwen4exp", quantization: nil, parameterCount: 35,
+                installedAt: Date(), validationState: .valid, downloadBytes: 0
+            )
+        }
+        let center = ModelDownloadCenter.shared
+        center.reconcileInstalledRegistry(records: [record(q4Dir), record(iq1sDir)])
+        let iq1sRow = try XCTUnwrap(center.models.first { $0.id == Qwen4Catalog.udIQ1SPresetID })
+        let q4Row = try XCTUnwrap(center.models.first { $0.id == Qwen4Catalog.udQ4KXLPresetID })
+        XCTAssertEqual(iq1sRow.downloader?.destination.lastPathComponent, iq1sDir.lastPathComponent)
+        XCTAssertEqual(q4Row.downloader?.destination.lastPathComponent, q4Dir.lastPathComponent)
+        #endif
+    }
+
+    func test_qwen4IQ1SDownloadGateExcludesQ4Sibling() {
+        // The 12 GB RAM gate applies to the IQ1_S preset row and to bare
+        // custom downloads of the shared repo, but never to the 4-bit
+        // sibling preset (its refusal path is `.macOnly`).
+        XCTAssertTrue(Qwen4Catalog.isIQ1SPresetDownload(
+            id: Qwen4Catalog.udIQ1SPresetID, repoID: Qwen4Catalog.udIQ1SRepoID))
+        XCTAssertTrue(Qwen4Catalog.isIQ1SPresetDownload(
+            id: "unsloth/Qwen4-35B-A3B-GGUF", repoID: Qwen4Catalog.udIQ1SRepoID))
+        XCTAssertFalse(Qwen4Catalog.isIQ1SPresetDownload(
+            id: Qwen4Catalog.udQ4KXLPresetID, repoID: Qwen4Catalog.udIQ1SRepoID))
+    }
+
+    func test_assistantModelCodableRoundTripsStorageDirectoryName() throws {
+        // Old persisted payloads without the key decode with nil (memberwise
+        // Codable synthesized decodeIfPresent for optionals).
+        let plain = AssistantModel(
+            id: "x", repoID: "a/b", displayName: "X", subtitle: "s",
+            approxRAMBytes: 1, tags: [], contextWindowTokens: 1024
+        )
+        // Encoding a preset without the field omits the key entirely
+        // (nil-optional encoding) — the resulting payload IS the legacy
+        // shape every previously-persisted selection looks like, and it
+        // must still decode (decodeIfPresent for the new optional).
+        let plainData = try JSONEncoder().encode(plain)
+        let plainDecoded = try JSONDecoder().decode(AssistantModel.self, from: plainData)
+        XCTAssertNil(plainDecoded.storageDirectoryName)
+
+        // A payload WITH the key round-trips.
+        var named = plain
+        named.storageDirectoryName = "Qwen4-35B-A3B-GGUF-UD-Q4_K_XL"
+        let namedData = try JSONEncoder().encode(named)
+        let namedDecoded = try JSONDecoder().decode(AssistantModel.self, from: namedData)
+        XCTAssertEqual(namedDecoded.storageDirectoryName, "Qwen4-35B-A3B-GGUF-UD-Q4_K_XL")
     }
 
     // MARK: - Chat template

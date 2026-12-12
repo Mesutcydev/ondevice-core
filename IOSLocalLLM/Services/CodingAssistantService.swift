@@ -1431,6 +1431,14 @@ final class CodingAssistantService: ObservableObject {
         let hfHubBase = docs.appendingPathComponent("huggingface")
             .appendingPathComponent("hub")
             .appendingPathComponent("models--\(dashedRepo)")
+        // Presets with an isolated storage directory (two GGUF quants of one
+        // HF repo) resolve ONLY their own folder: the generic repo-tail and
+        // hub-cache candidates below are keyed by the SHARED repoID and would
+        // happily accept the sibling quantization as "staged" for this preset.
+        if let storageName = model.storageDirectoryName {
+            return [ModelStoragePaths.llmModelDirectory(named: storageName)]
+                .first(where: LocalModelFileValidator.isUsableMLXTextModelDirectory)
+        }
         var candidates: [URL] = [
             docs.appendingPathComponent("huggingface")
                 .appendingPathComponent("models")

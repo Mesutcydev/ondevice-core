@@ -892,9 +892,7 @@ final class ODBridge: ObservableObject {
         switch kind {
         case .language:
             guard model.supportsCategory(.assistant) else { routes.openModelPicker(); return }
-            let presetID = AssistantModelCatalog.presets.first {
-                $0.repoID.caseInsensitiveCompare(model.sourceRepoID) == .orderedSame
-            }?.id
+            let presetID = AssistantModelCatalog.preset(id: model.id, repoID: model.sourceRepoID)?.id
             guard let selection = AssistantModelCatalog.selection(
                 forStoredID: presetID ?? LocalModelRegistry.assistantSelectionID(for: model)
             ) else {
