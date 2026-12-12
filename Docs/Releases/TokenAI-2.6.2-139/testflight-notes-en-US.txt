@@ -1,0 +1,7 @@
+What to test in this build (2.6.2, build 139), on top of build 138:
+
+SPEED — Expert cache budget raised: the auto budget now uses 3/4 of the spare memory/Metal envelope (floor 1 GiB, tier caps unchanged) instead of half. On your device this raises the tuned cache from ~1984 MB toward ~2.9–3.1 GB when headroom allows, which directly raises MoE expert hit rate and tok/s (measured on the same model: 2.88 GiB cache → 10+ tok/s vs 7–9 before).
+
+Try: reboot, load the Qwen4 35B NVFP4 tier, and compare tok/s vs build 138 on the same prompts (the Runtime details sheet shows the tuned cache size). A manual Expert cache size is still available; values are clamped to the same 3/4 envelope.
+
+Everything else is unchanged from 138.
