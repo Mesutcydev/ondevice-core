@@ -1,0 +1,9 @@
+What to test in this build (2.6.2, build 137), on top of build 136:
+
+NEW — Game Mode: the app now opts into iOS Game Mode, so iOS suppresses background activity and prioritizes CPU time while models generate. Look for the Game Mode pill in the status bar at launch; long generations should hold their tok/s steadier.
+
+NEW — Expert cache setting: Runtime details (tap the status bar) → Performance → Expert cache size. Auto (default) keeps the previous Jetsam-safe auto budget; manual choices are 256 MB – 3 GB and are clamped into the same safe envelope. Reload the model to apply, and check the sheet's live Expert cache + Memory available readouts.
+
+NEW — Fast mode toggle (Qwen4 35B tiers): shown on the runtime sheet for the Qwen4 35B rows; swaps the selection between the NVFP4 Q8-trunk tier (quality) and the 1.5-bit tier (speed) and reloads.
+
+Regression check: existing models (UD-IQ1_S and others) reload and generate normally; nothing else changed in the load path.
