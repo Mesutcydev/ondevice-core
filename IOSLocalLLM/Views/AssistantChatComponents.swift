@@ -5,6 +5,7 @@ struct AssistantRuntimeDetailsSheet: View {
     let status: String
     let thermalStatus: String
     let liveMoECacheBytes: Int
+    let liveMoECacheIsManual: Bool
     let liveAvailableBytes: Int64
     let onSwitchModel: () -> Void
     let onToggleFastMode: () -> Void
@@ -30,16 +31,20 @@ struct AssistantRuntimeDetailsSheet: View {
                 Section {
                     LabeledContent("Expert cache", value: expertCacheSummary)
                     LabeledContent("Memory available", value: liveAvailableBytes.formattedBytes)
-                    Picker("Expert cache size", selection: $appSettings.assistantExpertCacheOverrideMiB) {
-                        Text("Auto").tag(0)
-                        Text("256 MB").tag(256)
-                        Text("512 MB").tag(512)
-                        Text("1 GB").tag(1024)
-                        Text("1.5 GB").tag(1536)
-                        Text("2 GB").tag(2048)
-                        Text("3 GB").tag(3072)
+                    // LES models page experts in from storage and always run
+                    // with the cache off, so the size picker would do nothing.
+                    if model.id != Qwen4Catalog.nvfp4Q8TLESPresetID {
+                        Picker("Expert cache size", selection: $appSettings.assistantExpertCacheOverrideMiB) {
+                            Text("Auto").tag(0)
+                            Text("256 MB").tag(256)
+                            Text("512 MB").tag(512)
+                            Text("1 GB").tag(1024)
+                            Text("1.5 GB").tag(1536)
+                            Text("2 GB").tag(2048)
+                            Text("3 GB").tag(3072)
+                        }
+                        .accessibilityLabel("Expert cache size override")
                     }
-                    .accessibilityLabel("Expert cache size override")
                 } header: {
                     Text("Performance")
                 } footer: {
@@ -48,12 +53,12 @@ struct AssistantRuntimeDetailsSheet: View {
                 if showsFastModeToggle {
                     Section {
                         Toggle(isOn: Binding(
-                            get: { appSettings.assistantModelID == Qwen4Catalog.udIQ1SPresetID },
+                            get: { model.id == Qwen4Catalog.udIQ1SPresetID },
                             set: { _ in onToggleFastMode() }
                         )) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Label("Fast mode", systemImage: "hare")
-                                Text("4-bit class experts, less exact — swaps between the Qwen4 35B quants")
+                                Text("1.5-bit experts, faster but less exact — swaps between the Qwen4 35B quants")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -90,8 +95,8 @@ struct AssistantRuntimeDetailsSheet: View {
 
     private var expertCacheSummary: String {
         guard liveMoECacheBytes > 0 else { return "Not active" }
-        let override = appSettings.assistantExpertCacheOverrideMiB
-        let mode = override > 0 ? "Manual" : "Auto"
+        // What the loaded model actually uses; a picker change applies on reload.
+        let mode = liveMoECacheIsManual ? "Manual" : "Auto"
         return "\(mode) · \(liveMoECacheBytes / 1_048_576) MB"
     }
 

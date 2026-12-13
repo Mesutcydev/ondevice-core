@@ -389,7 +389,7 @@ index e2db739..2e6fbfb 100644
      // byte range within a mapped file
      struct mapping_range {
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index 992d060..eb95cad 100644
+index 992d060..0573bae 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
 @@ -7,6 +7,7 @@
@@ -424,7 +424,7 @@ index 992d060..eb95cad 100644
      // contexts where the model tensors metadata is stored as well as the corresponding buffers:
      std::vector<std::pair<ggml_context_ptr, std::vector<ggml_backend_buffer_ptr>>> ctxs_bufs;
  
-@@ -1810,6 +1821,99 @@ void llama_model_base::load_hparams(llama_model_loader & ml) {
+@@ -1810,6 +1821,102 @@ void llama_model_base::load_hparams(llama_model_loader & ml) {
      // per-arch hparams
      load_arch_hparams(ml);
  
@@ -448,7 +448,10 @@ index 992d060..eb95cad 100644
 +            {
 +                const int key_requires = gguf_find_key(gctx_les, "les.moe.requires");
 +                if (key_requires >= 0) {
-+                    if (gguf_get_arr_type(gctx_les, key_requires) != GGUF_TYPE_STRING) {
++                    // Check it is an array first: gguf_get_arr_type asserts on a
++                    // scalar KV, which would abort the app instead of failing the load.
++                    if (gguf_get_kv_type(gctx_les, key_requires) != GGUF_TYPE_ARRAY ||
++                            gguf_get_arr_type(gctx_les, key_requires) != GGUF_TYPE_STRING) {
 +                        throw std::runtime_error(
 +                            "les.moe.requires must be an array of strings");
 +                    }
@@ -524,7 +527,7 @@ index 992d060..eb95cad 100644
      pimpl->n_bytes = ml.n_bytes;
  
      pimpl->desc_str = arch_name() + " " + type_name() + " " + ml.ftype_name();
-@@ -2024,7 +2128,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+@@ -2024,7 +2131,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
  
      load_prec_policy(ml);
  
@@ -534,7 +537,7 @@ index 992d060..eb95cad 100644
      pimpl->mappings.reserve(ml.mappings.size());
  
      // create the backend buffers
-@@ -2530,18 +2635,53 @@ void llama_model_base::load_tensors_hadamard() {
+@@ -2530,18 +2638,53 @@ void llama_model_base::load_tensors_hadamard() {
              __func__, hdmd.rot.size() + hdmd.inv.size(), hdmd.inv.size(), rotations.size(), sign_tensors.size());
  }
  
@@ -598,7 +601,7 @@ index 992d060..eb95cad 100644
      }
      const ggml_op op = llm_tensor_info_for(tn.tensor).op;
      if (op != GGML_OP_MUL_MAT && op != GGML_OP_MUL_MAT_ID) {
-@@ -2570,8 +2710,12 @@ ggml_tensor * llama_model_base::create_tensor(llama_model_loader & ml, const LLM
+@@ -2570,8 +2713,12 @@ ggml_tensor * llama_model_base::create_tensor(llama_model_loader & ml, const LLM
              }
              ne = gguf_get_tensor_ne(ml.metadata, tid);
          }
@@ -642,10 +645,10 @@ index 56f432f..e337c66 100644
                  int64_t n_ff_, int64_t n_expert_, int flags);
 diff --git a/src/llama-moe-experts.cpp b/src/llama-moe-experts.cpp
 new file mode 100644
-index 0000000..2ffb98d
+index 0000000..357b371
 --- /dev/null
 +++ b/src/llama-moe-experts.cpp
-@@ -0,0 +1,392 @@
+@@ -0,0 +1,397 @@
 +#include "llama-moe-experts.h"
 +
 +#include "llama-impl.h"
@@ -771,6 +774,11 @@ index 0000000..2ffb98d
 +                "expert layout: layer %d has %d experts but layer 0 has %d; "
 +                "this build requires a uniform expert count across layers",
 +                layer, layer_experts, n_expert));
++        } else if (layer_used != n_expert_used) {
++            // Same single-value rule for the active experts per token.
++            throw std::runtime_error(format(
++                "expert layout: layer %d uses %d experts per token but the first layer uses %d",
++                layer, layer_used, n_expert_used));
 +        }
 +
 +        if (!item->contains("groups") || !item->at("groups").is_array() ||

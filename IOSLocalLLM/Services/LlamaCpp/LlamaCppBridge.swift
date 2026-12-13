@@ -213,6 +213,9 @@ final class LlamaCppVLM: @unchecked Sendable {
             $0.active = true
             $0.messages.removeAll(keepingCapacity: true)
         }
+        // A new load starts a new MoE telemetry window: never replay the
+        // previous model's cache lines into this load's breadcrumbs.
+        moeCacheLogCapture.withLock { $0.lines.removeAll() }
     }
 
     private static func endLoadErrorCapture() -> String? {

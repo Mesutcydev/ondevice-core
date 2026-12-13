@@ -70,7 +70,12 @@ enum SystemSnapshot {
         let memoryKey = "com.apple.developer.kernel.increased-memory-limit"
         let signed = (EntitlementsProbe.current[memoryKey] as? Bool) == true
         let profiled = (EntitlementsProbe.profile[memoryKey] as? Bool) == true
-        lines.append("app memory limit: admission ceiling \(MemoryAdvisor.maximumHighMemoryIPhoneProcessCeiling.formattedBytes) · instantaneous \(mem.available.formattedBytes) available (footprint \(MemoryAdvisor.physFootprint.formattedBytes)) · increased-memory-limit: signature \(signed ? "yes" : "no"), profile \(profiled ? "yes" : "no")")
+        // Without the entitlement in both signature and profile the kernel
+        // keeps the standard limit, so report the bound that actually applies.
+        let ceiling = signed && profiled
+            ? MemoryAdvisor.maximumHighMemoryIPhoneProcessCeiling
+            : MemoryAdvisor.maximumIPhoneProcessCeiling
+        lines.append("app memory limit: admission ceiling \(ceiling.formattedBytes) · instantaneous \(mem.available.formattedBytes) available (footprint \(MemoryAdvisor.physFootprint.formattedBytes)) · increased-memory-limit: signature \(signed ? "yes" : "no"), profile \(profiled ? "yes" : "no")")
         lines.append("thermal: \(thermalState()) · low-power: \(lowPowerMode())")
         return lines.joined(separator: "\n")
     }

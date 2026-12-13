@@ -35,6 +35,7 @@ private struct AssistantRuntimeDetailsSheetHost: View {
             status: status,
             thermalStatus: safety.statusLabel ?? "Nominal",
             liveMoECacheBytes: assistant.liveMoECacheBytes,
+            liveMoECacheIsManual: assistant.liveMoECacheIsManual,
             liveAvailableBytes: assistant.liveAvailableBytes,
             onSwitchModel: onSwitchModel,
             onToggleFastMode: onToggleFastMode

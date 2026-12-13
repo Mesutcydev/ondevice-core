@@ -171,28 +171,34 @@ def check_source():
             check_review_funnel(path.read_text())
     check_llama_notices(ROOT / "LICENSES")
     revisions = json.loads((ROOT / "IOSLocalLLM/Resources/AuditedModelRevisions.json").read_text())
-    require(bool(revisions) and all(re.fullmatch(r"[0-9a-f]{40}", value) for value in revisions.values()),
+    require(bool(revisions) and all(re.fullmatch(r"[0-9a-f]{40}( [0-9a-f]{40})*", value) for value in revisions.values()),
             "Invalid model source revision inventory")
+    # One entry may list several audited revisions (presets sharing a repo).
+    audited = lambda repo: revisions.get(repo, "").split()
     # Public builds hide any download whose repo is not in the inventory.
     catalog = (ROOT / "IOSLocalLLM/Models/LFM3Catalog.swift").read_text()
     for repo, revision in re.findall(r'repoID: "([^"]+)",\s*revision: "([0-9a-f]{40})"', catalog):
-        require(revisions.get(repo) == revision, f"{repo} is pinned in LFM3Catalog but not audited at {revision[:8]}")
+        require(revision in audited(repo), f"{repo} is pinned in LFM3Catalog but not audited at {revision[:8]}")
     qwen4_catalog = (ROOT / "IOSLocalLLM/Models/Qwen4Catalog.swift").read_text()
     qwen4_repo = re.search(r'udIQ1SRepoID\s*=\s*"([^"]+)"', qwen4_catalog)
     qwen4_rev = re.search(r'udIQ1SRevision\s*=\s*"([0-9a-f]{40})"', qwen4_catalog)
     if qwen4_repo and qwen4_rev:
-        require(revisions.get(qwen4_repo.group(1)) == qwen4_rev.group(1),
+        require(qwen4_rev.group(1) in audited(qwen4_repo.group(1)),
                 f"{qwen4_repo.group(1)} is pinned in Qwen4Catalog but not audited at {qwen4_rev.group(1)[:8]}")
+    q4kxl_rev = re.search(r'udQ4KXLRevision\s*=\s*"([0-9a-f]{40})"', qwen4_catalog)
+    if qwen4_repo and q4kxl_rev:
+        require(q4kxl_rev.group(1) in audited(qwen4_repo.group(1)),
+                f"{qwen4_repo.group(1)} UD-Q4_K_XL is pinned in Qwen4Catalog but not audited at {q4kxl_rev.group(1)[:8]}")
     nvfp4_repo = re.search(r'nvfp4Q8TRepoID\s*=\s*"([^"]+)"', qwen4_catalog)
     nvfp4_rev = re.search(r'nvfp4Q8TRevision\s*=\s*"([0-9a-f]{40})"', qwen4_catalog)
     if nvfp4_repo and nvfp4_rev:
-        require(revisions.get(nvfp4_repo.group(1)) == nvfp4_rev.group(1),
+        require(nvfp4_rev.group(1) in audited(nvfp4_repo.group(1)),
                 f"{nvfp4_repo.group(1)} is pinned in Qwen4Catalog but not audited at {nvfp4_rev.group(1)[:8]}")
     minicpm5_catalog = (ROOT / "IOSLocalLLM/Models/MiniCPM5Catalog.swift").read_text()
     minicpm5_repo = re.search(r'repoID\s*=\s*"([^"]+)"', minicpm5_catalog)
     minicpm5_rev = re.search(r'revision\s*=\s*"([0-9a-f]{40})"', minicpm5_catalog)
     if minicpm5_repo and minicpm5_rev:
-        require(revisions.get(minicpm5_repo.group(1)) == minicpm5_rev.group(1),
+        require(minicpm5_rev.group(1) in audited(minicpm5_repo.group(1)),
                 f"{minicpm5_repo.group(1)} is pinned in MiniCPM5Catalog but not audited at {minicpm5_rev.group(1)[:8]}")
     print("App Store source checks passed")
 

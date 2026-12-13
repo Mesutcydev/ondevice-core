@@ -520,6 +520,15 @@ final class Qwen4SupportTests: XCTestCase {
             ),
             0
         )
+
+        // 500 MB spare -> stays inside 3/4 of spare (no 1 GiB floor above it).
+        let tight = GGUFPerformanceTuning.moeCacheBytes(
+            isHybridMoE: true, moeExpertsOnCPU: true,
+            availableMemory: 2_700_000_000, minimumHeadroom: 2_200_000_000,
+            spareMetal: 4_800_000_000, physicalRAM: 12_000_000_000
+        )
+        XCTAssertGreaterThan(tight, 0)
+        XCTAssertLessThanOrEqual(tight, 500_000_000 * 3 / 4)
     }
 
     func test_ggufPerformanceTuningMoECacheOverrideClampedToSafeEnvelope() {
@@ -547,6 +556,18 @@ final class Qwen4SupportTests: XCTestCase {
         XCTAssertGreaterThan(clamped, 0)
         XCTAssertLessThanOrEqual(clamped, (4_500_000_000 - 2_200_000_000) * 3 / 4)
         XCTAssertEqual(clamped % (64 * 1_024 * 1_024), 0)
+
+        // Manual 3 GB on an 8 GB device -> the per-device 1 GiB cap applies
+        // to manual picks too.
+        XCTAssertEqual(
+            GGUFPerformanceTuning.moeCacheBytes(
+                isHybridMoE: true, moeExpertsOnCPU: true,
+                availableMemory: 8_500_000_000, minimumHeadroom: 2_200_000_000,
+                spareMetal: 6_000_000_000, physicalRAM: 8_000_000_000,
+                overrideMiB: 3_072
+            ),
+            1_024 * 1_024 * 1_024
+        )
 
         // Aggressive manual pick with almost no spare -> disabled cleanly,
         // never a Jetsam-crowding budget.

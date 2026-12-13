@@ -423,8 +423,9 @@ enum GGUFPerformanceTuning {
     /// 0 automatically if context init or warm-up decode refuses it.
     ///
     /// `overrideMiB > 0` is the user's manual Expert cache choice. It is
-    /// clamped into the same safety envelope as the auto path (at most 3/4
-    /// of spare RAM / spare Metal, never below the 256 MiB useful minimum) so
+    /// clamped into the same safety envelope and per-device cap as the auto
+    /// path (at most 3/4 of spare RAM / spare Metal, never below the 256 MiB
+    /// useful minimum) so
     /// an aggressive pick can lower the expert hit rate but can never crowd
     /// Jetsam or Metal residency.
     static func moeCacheBytes(
@@ -440,20 +441,14 @@ enum GGUFPerformanceTuning {
         let spareRAM = availableMemory - minimumHeadroom
         guard spareRAM > 0, spareMetal > 0 else { return 0 }
         let minUseful: Int64 = 256 * 1_024 * 1_024
-        if overrideMiB > 0 {
-            let envelope = min(spareRAM * 3 / 4, spareMetal * 3 / 4)
-            guard envelope >= minUseful else { return 0 }
-            let clamped = min(Int64(overrideMiB) * 1_024 * 1_024, envelope)
-            let alignedMiB = (max(clamped, minUseful) / (64 * 1_024 * 1_024)) * (64 * 1_024 * 1_024)
-            return Int(alignedMiB)
-        }
-        // 3/4 of spare (floor 1 GiB) — the sibling app's measured sweet spot
-        // on this same model (2.88 GiB cache → 10.29 tok/s on a 12 GB
-        // iPhone). The bridge still drops to 0 automatically if context
-        // init or the warm-up decode refuses the budget.
-        let rawBudget = min(spareRAM * 3 / 4, spareMetal * 3 / 4)
-        guard rawBudget >= minUseful else { return 0 }
-        let budget = max(rawBudget, 1_024 * 1_024 * 1_024)
+        // 3/4 of spare — the sibling app's measured sweet spot on this same
+        // model (2.88 GiB cache → 10.29 tok/s on a 12 GB iPhone). Auto and
+        // manual budgets both stay inside this envelope and the per-device
+        // cap below (the old 1 GiB auto floor could exceed the envelope when
+        // spare RAM was tight). The bridge still drops to 0 automatically if
+        // context init or the warm-up decode refuses the budget.
+        let envelope = min(spareRAM * 3 / 4, spareMetal * 3 / 4)
+        guard envelope >= minUseful else { return 0 }
         let cap: Int64
         if physicalRAM >= 24_000_000_000 {
             cap = 8_192 * 1_024 * 1_024
@@ -467,8 +462,9 @@ enum GGUFPerformanceTuning {
         } else {
             cap = 1_024 * 1_024 * 1_024
         }
-        let alignedMiB = (min(budget, cap) / (64 * 1_024 * 1_024)) * (64 * 1_024 * 1_024)
-        return Int(max(minUseful, alignedMiB))
+        let requested = overrideMiB > 0 ? overrideMiB * 1_024 * 1_024 : envelope
+        let budget = max(min(requested, envelope, cap), minUseful)
+        return Int((budget / (64 * 1_024 * 1_024)) * (64 * 1_024 * 1_024))
     }
 
     /// Q8_0 KV cache + explicit Flash Attention on Metal for Qwen4 halves KV
@@ -910,6 +906,7 @@ final class CodingAssistantService: ObservableObject {
     /// "GGUF context ·" breadcrumb so the chat UI can show the same numbers
     /// the competitor's engine prints in its status line.
     @Published private(set) var liveMoECacheBytes: Int = 0
+    @Published private(set) var liveMoECacheIsManual = false
     @Published private(set) var liveAvailableBytes: Int64 = 0
     /// Last switch target that failed and rolled back, for the retry cooldown
     /// in `switchTo` (guards against multi-observer retry loops).
@@ -2238,6 +2235,7 @@ final class CodingAssistantService: ObservableObject {
         if case .ready = state {
             state = .unloaded
             liveMoECacheBytes = 0
+            liveMoECacheIsManual = false
             liveAvailableBytes = 0
         }
 
@@ -2532,8 +2530,6 @@ final class CodingAssistantService: ObservableObject {
                     "GGUF context · tokens=\(loaded.contextSize) · baseline=\(context) · gpu=\(loaded.usesGPU) · hybridMoE=\(loaded.usesHybridMoEOffload) · moeCacheMB=\(loaded.configuredMoECacheBytes / 1_048_576) · q8KV=\(loaded.usesQuantizedKV)",
                     category: "assistant"
                 )
-                liveMoECacheBytes = loaded.configuredMoECacheBytes
-                liveAvailableBytes = available
                 for line in LlamaCppVLM.latestMoECacheLines {
                     Diagnostics.shared.breadcrumb(
                         "GGUF moe cache · \(line)",
@@ -2553,6 +2549,10 @@ final class CodingAssistantService: ObservableObject {
                 }
                 activeLoadID = nil
                 ggufModel = loaded
+                // Only the load that won updates the runtime sheet's readouts.
+                liveMoECacheBytes = loaded.configuredMoECacheBytes
+                liveMoECacheIsManual = AppSettings.shared.assistantExpertCacheOverrideMiB > 0
+                liveAvailableBytes = available
                 if !loaded.usesGPU, GGUFLoadPolicy.cpuWillThrash(fileBytes: fileBytes) {
                     ToastCenter.shared.info(
                         "This model is larger than iOS can keep cached",
@@ -5009,7 +5009,7 @@ final class CodingAssistantService: ObservableObject {
 
     /// Competitor-parity "Fast mode" toggle for the Qwen4 35B tiers: swaps the
     /// active selection between the NVFP4 Q8-trunk preset (quality), its LES
-    /// streamed-experts variant, and the UD-IQ1_S preset (speed, 2-bit-class
+    /// streamed-experts variant, and the UD-IQ1_S preset (speed, 1.5-bit
     /// experts) and reloads, mirroring the reference app's in-chat Fast mode
     /// switch. No-op unless a Qwen4 35B quant is the active model.
     @MainActor
@@ -5018,9 +5018,17 @@ final class CodingAssistantService: ObservableObject {
         let lesID = Qwen4Catalog.nvfp4Q8TLESPresetID
         let fastID = Qwen4Catalog.udIQ1SPresetID
         guard activeModel.id == qualityID || activeModel.id == lesID || activeModel.id == fastID else { return }
-        let targetID = activeModel.id == qualityID ? fastID
-            : activeModel.id == lesID ? fastID
-            : qualityID
+        // Turning Fast mode off returns to the quality tier it was turned on
+        // from (plain or LES), not always the plain Q8T set.
+        let returnKey = "qwen4FastModeReturnPresetID"
+        let targetID: String
+        if activeModel.id == fastID {
+            let stored = UserDefaults.standard.string(forKey: returnKey)
+            targetID = stored == lesID ? lesID : qualityID
+        } else {
+            UserDefaults.standard.set(activeModel.id, forKey: returnKey)
+            targetID = fastID
+        }
         guard let target = AssistantModelCatalog.presets.first(where: { $0.id == targetID }) else {
             ToastCenter.shared.error("Qwen4 tier not available",
                                      detail: "The other Qwen4 35B quantization is not in the catalog.")

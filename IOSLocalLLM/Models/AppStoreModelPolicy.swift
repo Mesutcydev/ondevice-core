@@ -25,10 +25,16 @@ enum AppStoreModelPolicy {
                                              publicDistribution: Bool = isPublicDistribution,
                                              revisions: [String: String] = auditedRevisions) -> String? {
         guard publicDistribution else { return fallback }
+        // An entry may list several audited revisions, space-separated, when
+        // presets sharing one repo pin different commits (Qwen4 UD-IQ1_S vs
+        // UD-Q4_K_XL). The caller's pin wins when it is audited; otherwise
+        // the first (default) revision is used.
         guard restriction(for: repoID, publicDistribution: true) == nil,
-              let revision = revisions[repoID], revision.count == 40,
-              revision.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
-        return revision
+              let pins = revisions[repoID]?.split(separator: " ").map(String.init),
+              !pins.isEmpty,
+              pins.allSatisfy({ $0.count == 40 && $0.allSatisfy { $0.isASCII && $0.isHexDigit } })
+        else { return nil }
+        return pins.contains(fallback) ? fallback : pins[0]
     }
     nonisolated static let missingRevisionMessage = "This model has no verified source revision for the public app. Choose a catalog model whose source has been reviewed."
 

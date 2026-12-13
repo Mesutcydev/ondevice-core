@@ -639,11 +639,15 @@ final class ModelDownloadCenter: ObservableObject {
             // Presets sharing one repo (Qwen4 UD-IQ1_S / UD-Q4_K_XL): the row
             // that already owns this folder wins over the first repo match,
             // or one quant's record would take over the sibling's row.
+            // The folder name survives a container move; the full path does not.
             let recordPath = ModelStoragePaths.normalizedComparisonPath(record.localURL.path)
+            let recordFolder = record.localURL.lastPathComponent
             let existingIndex = updated.firstIndex {
                 sameRepo($0) && $0.downloader.map {
                     ModelStoragePaths.normalizedComparisonPath($0.destination.path) == recordPath
                 } == true
+            } ?? updated.firstIndex {
+                sameRepo($0) && $0.downloader?.destination.lastPathComponent == recordFolder
             } ?? updated.firstIndex(where: sameRepo)
             if let existingIndex, updated[existingIndex].isReady {
                 continue

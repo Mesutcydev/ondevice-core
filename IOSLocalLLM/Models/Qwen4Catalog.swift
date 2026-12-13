@@ -151,7 +151,7 @@ enum Qwen4Catalog {
     /// Requires a 12 GB+ iPhone (e.g. iPhone 17/18 Pro Max) or Apple Silicon Mac.
     static let minimumPhysicalMemory: Int64 = 11_000_000_000
     static let memoryRequirement =
-        "Qwen4-35B-A3B requires a device with at least 12 GB RAM (such as iPhone 18 Pro Max or Apple Silicon Mac) and ~22 GB of free storage for SSD-streamed inference."
+        "Qwen4-35B-A3B requires a device with at least 12 GB RAM (such as iPhone 18 Pro Max or Apple Silicon Mac) and 22–44 GB of free storage (depending on the version) for SSD-streamed inference."
 
     static var isEnabled: Bool {
         #if QWEN4_RUNTIME
