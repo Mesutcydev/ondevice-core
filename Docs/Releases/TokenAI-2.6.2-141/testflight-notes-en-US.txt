@@ -1,0 +1,11 @@
+What to test in this build (2.6.2, build 141), on top of build 140:
+
+FAST MODE — Turning Qwen4 Fast mode off now returns to the version you switched from (standard or LES) instead of always the standard one. The caption now correctly says "1.5-bit experts". The Expert cache size picker is hidden for the LES model, which does not use that cache.
+
+MEMORY — The automatic expert cache now always stays inside the free-memory budget, and manual cache sizes are capped per device. The Runtime details sheet shows whether the loaded model uses an Auto or Manual cache.
+
+DOWNLOADS — The Mac-only Qwen4 35B UD-Q4_K_XL model downloads its audited files again.
+
+RELIABILITY — Two more kinds of malformed model files now fail with a clean error instead of quitting the app.
+
+Everything else is unchanged from 140.
