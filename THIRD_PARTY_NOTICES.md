@@ -370,8 +370,10 @@ use restrictions remain release checks described in the App Store audit.
   RadixArk/Qwen4-35B-A3B-NVFP4 (NVIDIA Model Optimizer NVFP4, Apache-2.0).
   Audited revision `b50fdb3f2ae4f188b42e325f92dcd30e642206e6`; the downloader
   fetches either the six `Qwen4-35B-A3B-NVFP4-Q8T-*-of-00006.gguf` shards or
-  the six `Qwen4-35B-A3B-NVFP4-Q8T-LES-*-of-00006.gguf` shards, plus `LICENSE`
-  and `README.md`. Same base model and license as above.
+  the six `Qwen4-35B-A3B-NVFP4-Q8T-LES-*-of-00006.gguf` shards, plus
+  `README.md` (this repository ships no separate `LICENSE` file; the base-model
+  Apache-2.0 license above still governs the weights). Same base model and
+  license as above.
 
 ### MiniCPM5-15B-A2.5B (optional download, GGUF)
 

@@ -5,7 +5,7 @@
   "name": "ios-local-llm-2.6.4-source",
   "documentNamespace": "https://github.com/Mesutcydev/ios-local-llm/sbom/2.6.4/2026-12-16",
   "creationInfo": {
-    "created": "2026-12-10T00:00:00Z",
+    "created": "2026-12-16T00:00:00Z",
     "creators": [
       "Tool: manual-lockfile-inventory",
       "Organization: iOS Local LLM contributors"

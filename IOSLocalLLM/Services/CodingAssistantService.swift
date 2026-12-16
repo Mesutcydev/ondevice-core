@@ -924,10 +924,10 @@ final class CodingAssistantService: ObservableObject {
     @Published private(set) var liveAvailableBytes: Int64 = 0
     @Published private(set) var liveUsesLESLayout = false
 
-    private func resetLiveRuntimeMetrics() {
+    private func resetLiveRuntimeMetrics(availableBytes: Int64 = 0) {
         liveMoECacheBytes = 0
         liveMoECacheIsManual = false
-        liveAvailableBytes = 0
+        liveAvailableBytes = availableBytes
         liveUsesLESLayout = false
     }
     /// Last switch target that failed and rolled back, for the retry cooldown
@@ -1284,10 +1284,7 @@ final class CodingAssistantService: ObservableObject {
               LensInferenceLoop.shared.sharedContainer(for: targetModel.repoID) != nil else {
             return false
         }
-        liveMoECacheBytes = 0
-        liveMoECacheIsManual = false
-        liveUsesLESLayout = false
-        liveAvailableBytes = MemoryAdvisor.availableMemoryForModel
+        resetLiveRuntimeMetrics(availableBytes: MemoryAdvisor.availableMemoryForModel)
         state = .ready
         refreshVisionChatCapability()
         Diagnostics.shared.breadcrumb(
@@ -1910,10 +1907,7 @@ final class CodingAssistantService: ObservableObject {
                 return
             }
             activeLoadID = nil
-            liveMoECacheBytes = 0
-            liveMoECacheIsManual = false
-            liveUsesLESLayout = false
-            liveAvailableBytes = MemoryAdvisor.availableMemoryForModel
+            resetLiveRuntimeMetrics(availableBytes: MemoryAdvisor.availableMemoryForModel)
             state = .ready
             isVisionChatCapable = false
             Diagnostics.shared.breadcrumb(
@@ -2059,10 +2053,7 @@ final class CodingAssistantService: ObservableObject {
             }
             edge0Engine = engine
             isVisionChatCapable = false
-            liveMoECacheBytes = 0
-            liveMoECacheIsManual = false
-            liveUsesLESLayout = false
-            liveAvailableBytes = MemoryAdvisor.availableMemoryForModel
+            resetLiveRuntimeMetrics(availableBytes: MemoryAdvisor.availableMemoryForModel)
             state = .ready
             Diagnostics.shared.breadcrumb(
                 "Edge0 assistant ready · \(loadModel.repoID) · family=\(is35B ? "Edge0-35B" : "Edge0-8B") · poolSlots=\(poolSlots) · poolBytes=\(poolBytes)",
@@ -2400,10 +2391,7 @@ final class CodingAssistantService: ObservableObject {
             FastVLMService.shared.unload()
             await LlamaCppVLMService.shared.unloadAndWaitForCleanup()
             guard activeLoadID == loadID, !Task.isCancelled else { return }
-            liveMoECacheBytes = 0
-            liveMoECacheIsManual = false
-            liveUsesLESLayout = false
-            liveAvailableBytes = MemoryAdvisor.availableMemoryForModel
+            resetLiveRuntimeMetrics(availableBytes: MemoryAdvisor.availableMemoryForModel)
             state = .ready
             refreshVisionChatCapability()
             Diagnostics.shared.breadcrumb(
@@ -2819,10 +2807,7 @@ final class CodingAssistantService: ObservableObject {
             }
             if LensInferenceLoop.shared.sharedContainer(for: loadingModel.repoID) != nil {
                 activeLoadID = nil
-                liveMoECacheBytes = 0
-                liveMoECacheIsManual = false
-                liveUsesLESLayout = false
-                liveAvailableBytes = MemoryAdvisor.availableMemoryForModel
+                resetLiveRuntimeMetrics(availableBytes: MemoryAdvisor.availableMemoryForModel)
                 state = .ready
                 refreshVisionChatCapability()
                 let elapsedMs = Date().timeIntervalSince(loadStart) * 1_000
@@ -2971,10 +2956,7 @@ final class CodingAssistantService: ObservableObject {
                 return
             }
             activeLoadID = nil
-            liveMoECacheBytes = 0
-            liveMoECacheIsManual = false
-            liveUsesLESLayout = false
-            liveAvailableBytes = MemoryAdvisor.availableMemoryForModel
+            resetLiveRuntimeMetrics(availableBytes: MemoryAdvisor.availableMemoryForModel)
             state = .ready
             refreshVisionChatCapability()
             let elapsedMs = Date().timeIntervalSince(loadStart) * 1000

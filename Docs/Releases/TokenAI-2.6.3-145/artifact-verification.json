@@ -1,0 +1,12 @@
+{
+  "preReleaseVersion": "2.6.3",
+  "buildVersion": "145",
+  "artifact": "build/appstore/2.6.3-145/export/TokenAI.ipa",
+  "fileSize": 98515198,
+  "sha256": "4350daeda95ac1ddc8aed7a45bb34c341c47fa11720036bb426abfad72790423",
+  "exportedAt": "2026-12-14T23:51:00+03:00",
+  "archiveInfoPlistVersion": "2.6.3",
+  "archiveInfoPlistBuild": "145",
+  "ascUploadReceiptArchived": false,
+  "notes": "Backfilled during the 2026-12-17 audit from the exported archive on disk. The App Store Connect upload receipt for this build was not archived in this tree."
+}

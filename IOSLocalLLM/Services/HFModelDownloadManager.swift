@@ -488,11 +488,24 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
                 return true
             }
             if allPresent {
-                if verifiedBytes > 0 {
-                    totalBytes = verifiedBytes
-                    downloadedBytes = verifiedBytes
+                // Include any optional docs that did land on disk so the
+                // recorded total matches what the download progress showed.
+                var optionalBytes: Int64 = 0
+                var optionalFiles = 0
+                for rule in allowlist where Self.isOptionalAllowlistMetadataRule(rule) {
+                    let url = destination.appendingPathComponent(rule)
+                    if let attrs = try? fm.attributesOfItem(atPath: url.path),
+                       let size = (attrs[.size] as? NSNumber)?.int64Value, size > 0 {
+                        optionalBytes += size
+                        optionalFiles += 1
+                    }
                 }
-                filesTotal = max(filesTotal, verifiedFiles)
+                let combinedBytes = verifiedBytes + optionalBytes
+                if combinedBytes > 0 {
+                    totalBytes = combinedBytes
+                    downloadedBytes = combinedBytes
+                }
+                filesTotal = max(filesTotal, verifiedFiles + optionalFiles)
                 filesDone = filesTotal
                 progress = 1
             }
@@ -521,8 +534,7 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
     nonisolated static func isOptionalAllowlistMetadataRule(_ rule: String) -> Bool {
         guard !rule.hasSuffix("/") else { return false }
         let name = (rule as NSString).lastPathComponent.lowercased()
-        return name == "license" || name == "license.txt" || name == "license.md"
-            || name == "readme" || name == "readme.md" || name == "readme.txt"
+        return name.hasPrefix("license") || name.hasPrefix("readme")
     }
 
     /// Heuristic for "this directory holds a loadable model". Recognizes more

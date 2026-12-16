@@ -48,6 +48,18 @@ if [[ "$RUNTIME_COUNT" -gt 1 ]]; then
 fi
 
 python3 scripts/verify_appstore.py --source
+# Release provenance gate: every archive must come from committed, reviewable
+# source. Generated project files (xcodegen/pod install) are rewritten below,
+# so the tree only needs to be clean BEFORE the build starts.
+if [[ "${ONDEVICE_ALLOW_DIRTY_TREE:-NO}" != YES ]] \
+    && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if [[ -n "$(git -C "$ROOT" status --porcelain)" ]]; then
+    echo "error: the git work tree has uncommitted changes; commit (and tag) the release source before archiving." >&2
+    echo "       Local experiments can opt out with ONDEVICE_ALLOW_DIRTY_TREE=YES." >&2
+    git -C "$ROOT" status --short >&2
+    exit 1
+  fi
+fi
 if [[ "$LFM3" == YES ]]; then
   python3 scripts/bootstrap_lfm3_runtime.py --check
 fi
@@ -144,6 +156,9 @@ ENTITLEMENTS="IOSLocalLLM/IOSLocalLLM-AppStore.entitlements"
 [[ "$PCC" == NO ]] || ENTITLEMENTS="IOSLocalLLM/IOSLocalLLM-AppStore-PCC.entitlements"
 [[ ! -e "$OUT" ]] || { echo "error: $OUT exists; preserve the previous artifact and choose a new build number." >&2; exit 1; }
 mkdir -p "$OUT"
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git rev-parse HEAD > "$OUT/source-commit.txt" 2>/dev/null || true
+fi
 xcodegen generate > "$OUT/generate.log" 2>&1
 pod install > "$OUT/pods.log" 2>&1
 ./scripts/validate_open_source.sh > "$OUT/repository-validation.log" 2>&1

@@ -1,0 +1,12 @@
+{
+  "preReleaseVersion": "2.6.3",
+  "buildVersion": "146",
+  "artifact": "build/appstore/2.6.3-146/export/TokenAI.ipa",
+  "fileSize": 98538895,
+  "sha256": "40ebe01983246b2ac641e19dbe8a6550b4e8a457482c13e09467cfca7da2c13c",
+  "exportedAt": "2026-12-15T09:58:00+03:00",
+  "archiveInfoPlistVersion": "2.6.3",
+  "archiveInfoPlistBuild": "146",
+  "ascUploadReceiptArchived": false,
+  "notes": "Backfilled during the 2026-12-17 audit from the exported archive on disk. Release notes record that 2.6.3 is live on the App Store; the App Store Connect upload/submission receipts were not archived in this tree."
+}

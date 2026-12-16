@@ -177,7 +177,7 @@ public enum ODModelBrand: String, CaseIterable, Hashable, Sendable {
         case "huggingface", "huggingfacetb", "hugging face": return .huggingFace
         case "microsoft": return .microsoft
         case "claude": return .claude
-        case "anthropic": return .claude
+        case "anthropic": return .anthropic
         case "openai": return .openai
         case "deepseek": return .deepseek
         case "grok", "xai", "x.ai": return .grok
