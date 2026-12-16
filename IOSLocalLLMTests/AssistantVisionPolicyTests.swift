@@ -384,4 +384,105 @@ final class AssistantVisionPolicyTests: XCTestCase {
         XCTAssertEqual(record.validationState, .valid)
         XCTAssertTrue(record.capabilities.contains(.vision))
     }
+
+    // MARK: - Multimodal context-fit decisions
+
+    func testMultimodalFitDecisionFitsWhenRoomIsAmple() {
+        let decision = LlamaCppVLM.multimodalFitDecision(
+            roles: [.system, .user],
+            promptTokens: 512,
+            configuredContextSize: 4_096,
+            maxTokens: 1_024
+        )
+        XCTAssertEqual(decision, .fits)
+    }
+
+    func testMultimodalFitDecisionDropsOldestNonSystemTurnFirst() {
+        let decision = LlamaCppVLM.multimodalFitDecision(
+            roles: [.system, .user, .assistant, .user],
+            promptTokens: 3_900,
+            configuredContextSize: 4_096,
+            maxTokens: 1_024
+        )
+        XCTAssertEqual(decision, .dropOldestMessage(1))
+
+        // Without a leading system prompt the first user turn is droppable.
+        let noSystem = LlamaCppVLM.multimodalFitDecision(
+            roles: [.user, .assistant, .user],
+            promptTokens: 3_900,
+            configuredContextSize: 4_096,
+            maxTokens: 1_024
+        )
+        XCTAssertEqual(noSystem, .dropOldestMessage(0))
+    }
+
+    func testMultimodalFitDecisionKeepsNewestTurnWhenOnlyReserveOverflowsPromptIsShort() {
+        // Prompt itself fits comfortably; only reply reserve pushes it over the
+        // window, and the newest turn is the only droppable turn left.
+        let decision = LlamaCppVLM.multimodalFitDecision(
+            roles: [.system, .user],
+            promptTokens: 3_800,
+            configuredContextSize: 4_096,
+            maxTokens: 1_024
+        )
+        XCTAssertEqual(decision, .fits)
+    }
+
+    func testMultimodalFitDecisionFailsWhenNewestTurnAloneFillsWindow() {
+        let decision = LlamaCppVLM.multimodalFitDecision(
+            roles: [.system, .user],
+            promptTokens: 4_096,
+            configuredContextSize: 4_096,
+            maxTokens: 1_024
+        )
+        XCTAssertEqual(decision, .tooLong)
+
+        let singleTurn = LlamaCppVLM.multimodalFitDecision(
+            roles: [.user],
+            promptTokens: 4_200,
+            configuredContextSize: 4_096,
+            maxTokens: 1_024
+        )
+        XCTAssertEqual(singleTurn, .tooLong)
+    }
+
+    // MARK: - Multimodal message preparation edge cases
+
+    func testPrepareMultimodalMessagesStripsMarkersFromAssistantAndPlainUserTurns() {
+        let img = Data([0x0A, 0x0B])
+        let messages: [ChatMessage] = [
+            ChatMessage(role: .system, content: "System"),
+            ChatMessage(role: .user, content: "Literal <__media__> text, no image"),
+            ChatMessage(role: .assistant, content: "I kept <__media__> in my reply"),
+            ChatMessage(
+                role: .user,
+                content: "Look",
+                imageThumbnails: [
+                    .init(data: Data(), caption: nil),   // invalid empty payload, ignored
+                    .init(data: img, caption: nil),
+                ]
+            ),
+        ]
+
+        let prepared = LlamaCppVLM.prepareMultimodalMessages(messages, marker: "<__media__>")
+        XCTAssertEqual(prepared.imageDatas, [img])
+        XCTAssertEqual(prepared.messages.count, messages.count)
+        XCTAssertEqual(prepared.messages[1].contentForModel, "Literal  text, no image")
+        XCTAssertEqual(prepared.messages[2].contentForModel, "I kept  in my reply")
+        XCTAssertEqual(prepared.messages[3].contentForModel, "<__media__>\nLook")
+    }
+
+    func testPrepareMultimodalMessagesKeepsImageOnlyTurn() {
+        let img = Data([0x0C])
+        let messages: [ChatMessage] = [
+            ChatMessage(
+                role: .user,
+                content: "   ",
+                imageThumbnails: [.init(data: img, caption: nil)]
+            ),
+        ]
+        let prepared = LlamaCppVLM.prepareMultimodalMessages(messages, marker: "<__media__>")
+        XCTAssertEqual(prepared.imageDatas, [img])
+        XCTAssertEqual(prepared.messages.first?.contentForModel, "<__media__>")
+    }
 }

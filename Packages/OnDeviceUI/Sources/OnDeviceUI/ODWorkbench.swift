@@ -402,11 +402,14 @@ public struct OnDeviceWorkbench: View {
         .environment(\.layoutDirection, resolvedLanguage.isRightToLeft ? .rightToLeft : .leftToRight)
         .preferredColorScheme(store.appearance.colorScheme)
         .environment(\.odAppearance, store.appearance)
-        .onChange(of: store.conversationsPresented, initial: true) { oldValue, presented in
+        .onAppear {
+            drawerMotion.snap(to: store.conversationsPresented)
+        }
+        .onChange(of: store.conversationsPresented) { _, presented in
             drawerMotion.syncExternalPresentation(
                 presented,
                 reduceMotion: reduceMotion,
-                initial: oldValue == presented
+                initial: false
             )
         }
         .sensoryFeedback(.impact(weight: .light, intensity: 0.55), trigger: store.conversationsPresented)

@@ -313,15 +313,58 @@ enum AssistantVisionPolicy {
 
 extension AssistantVisionPolicy {
 
+    private struct CandidateCacheEntry {
+        let signature: String
+        let timestamp: TimeInterval
+        let candidates: [VisionCandidate]
+    }
+
+    /// Short-lived candidate snapshot. Catalog install-state probes touch the
+    /// filesystem per VLM; a brief cache keeps the image-send path off repeated
+    /// directory walks while still picking up a finished download within
+    /// seconds (the signature also invalidates immediately on install changes).
+    @MainActor
+    private static var installedCandidateCache: CandidateCacheEntry?
+
+    /// Clears the short-lived candidate cache (called after install/removal or
+    /// a settings change that can alter eligibility).
+    @MainActor
+    static func invalidateInstalledVisionCandidatesCache() {
+        installedCandidateCache = nil
+    }
+
+    @MainActor
+    private static func installedCandidateSignature(catalog: [DownloadableModel]) -> String {
+        var parts: [String] = []
+        parts.reserveCapacity(catalog.count + 4)
+        for model in catalog where model.supportsCategory(.vlm) {
+            parts.append("\(model.id)|\(model.sourceRepoID)|\(model.isReady ? 1 : 0)")
+        }
+        parts.append("fast=\(AppSettings.shared.fastVLMEnabled ? 1 : 0)")
+        parts.append("smol=\(BundledVLMInstaller.isInstalled ? 1 : 0)")
+        let records = InstalledModelRegistry.shared.records
+        parts.append("registry=\(records.count)|\(records.map(\.repoID).joined(separator: ","))")
+        return parts.joined(separator: ";")
+    }
+
     /// Builds `VisionCandidate` snapshots from the live catalog and on-disk
     /// state so Chat grounding and Lens fallback share one authoritative view
     /// of installed, runnable vision models (including dual-role Assistant +
-    /// Lens packages whose primary catalog category is `.assistant`).
+    /// Lens packages whose primary catalog category is `.assistant`, plus
+    /// imported GGUF+mmproj / Hub-cached VLMs tracked by the installed registry).
     @MainActor
     static func installedVisionCandidates(
-        catalog: [DownloadableModel]? = nil
+        catalog: [DownloadableModel]? = nil,
+        forceRefresh: Bool = false
     ) -> [VisionCandidate] {
         let models = catalog ?? ModelDownloadCenter.shared.models
+        let useCache = catalog == nil
+        let now = Date().timeIntervalSinceReferenceDate
+        let signature = useCache ? installedCandidateSignature(catalog: models) : ""
+        if useCache, !forceRefresh, let cached = installedCandidateCache,
+           cached.signature == signature, now - cached.timestamp < 2.0 {
+            return cached.candidates
+        }
         var candidates: [VisionCandidate] = []
         var seenRepos = Set<String>()
 
@@ -402,6 +445,59 @@ extension AssistantVisionPolicy {
             ))
         }
 
+        // Imported GGUF+mmproj bundles and Hub-cached VLMs that the catalog
+        // does not list are tracked by InstalledModelRegistry with a `.vision`
+        // capability. Add them when the owning runtime service can resolve
+        // their staged directory (grounding switches by repoID).
+        for record in InstalledModelRegistry.shared.records {
+            guard record.validationState.isActivatable,
+                  record.capabilities.contains(.vision),
+                  record.engine == .mlx || record.engine == .llamaCpp else { continue }
+            let runtime: ModelRuntime = record.engine == .llamaCpp ? .llamaCpp : .mlx
+            let repoID = record.repoID.isEmpty ? record.displayName : record.repoID
+            let key = repoID.lowercased()
+            guard !key.isEmpty, !seenRepos.contains(key) else { continue }
+            let resolvedDirectory = runtime == .llamaCpp
+                ? LlamaCppVLMService.stagedDirectory(for: repoID)
+                : LensInferenceLoop.stagedDirectory(for: repoID)
+            guard let directory = resolvedDirectory else { continue }
+            let isRunnable = isCandidateRunnable(
+                repoID: repoID,
+                runtime: runtime,
+                isFastVLM: false,
+                directory: directory,
+                platformCompatibility: nil
+            )
+            guard isRunnable else { continue }
+            let requiredBytes: UInt64 = runtime == .llamaCpp
+                ? LlamaCppVLMService.requiredVisionLoadBytes(repoID: repoID)
+                : LensInferenceLoop.requiredVisionLoadBytes(repoID: repoID)
+            let measuredBytes: Int64 = runtime == .llamaCpp
+                ? Int64(clamping: LlamaCppVLMService.estimatedWeightBytes(repoID: repoID))
+                : Int64(clamping: LensInferenceLoop.estimatedWeightBytes(repoID: repoID))
+            let candidate = VisionCandidate(
+                id: repoID,
+                repoID: repoID,
+                displayName: record.displayName,
+                runtime: runtime,
+                requiredVisionBytes: requiredBytes,
+                capabilityRankBytes: max(record.downloadBytes, measuredBytes),
+                isInstalled: true,
+                isBundledSmolVLM: repoID.caseInsensitiveCompare(BundledVLMInstaller.bundledRepoID) == .orderedSame,
+                isDefaultFastVLM: false,
+                isRunnable: isRunnable
+            )
+            seenRepos.insert(key)
+            candidates.append(candidate)
+        }
+
+        if useCache {
+            installedCandidateCache = CandidateCacheEntry(
+                signature: signature,
+                timestamp: now,
+                candidates: candidates
+            )
+        }
         return candidates
     }
 

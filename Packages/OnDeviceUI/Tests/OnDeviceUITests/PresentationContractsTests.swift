@@ -385,6 +385,20 @@ struct PresentationContractsTests {
 
         // Unknown / custom models return nil so callers use category fallback icons
         #expect(ODModelBrand.resolve(vendor: "custom", name: "My Local Fine-tune", identifier: "local/custom-7b") == nil)
+
+        // Vendor token fallback keeps Anthropic's own mark distinct from Claude's
+        #expect(ODModelBrand.resolve(vendor: "anthropic", name: "Messages API", identifier: "claude-fallback") == .claude)
+        #expect(ODModelBrand.resolve(vendor: "anthropic", name: "Messages API", identifier: "generic-model") == .anthropic)
+
+        // Every case maps to a unique non-empty asset name (apple renders via SF Symbol)
+        var seen = Set<String>()
+        for brand in ODModelBrand.allCases {
+            if let assetName = brand.assetName {
+                #expect(seen.insert(assetName).inserted, "Duplicate asset \(assetName)")
+            } else {
+                #expect(brand == .apple)
+            }
+        }
     }
 
 }

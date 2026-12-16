@@ -115,6 +115,14 @@ final class LlamaCppVLM: @unchecked Sendable {
     /// Companion `mmproj` projector loaded on demand for multimodal chat turns
     /// on a text-loaded GGUF model, keeping pure-text chat overhead at zero.
     private let onDemandMmprojPathState = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+    /// One cached on-demand projector, reused across consecutive image turns
+    /// while live headroom still covers the app reserve plus its own footprint.
+    private struct CachedOnDemandProjector {
+        let path: String
+        let ctx: OpaquePointer
+    }
+    private let onDemandProjectorCache = OSAllocatedUnfairLock<CachedOnDemandProjector?>(initialState: nil)
     /// Hybrid recurrent architectures (e.g. Qwen4's 30 Gated DeltaNet + 10 QSA
     /// layers) refuse partial `llama_memory_seq_rm` rollbacks. Keeping up to two
     /// bounded sequence-state checkpoints (system prefix + last turn boundary)
@@ -159,8 +167,54 @@ final class LlamaCppVLM: @unchecked Sendable {
             && onDemandMmprojPathState.withLock { $0 != nil }
     }
 
+    /// Live admission check for the on-demand projector: the attached `mmproj`
+    /// must still fit the current headroom right now, not only at load time.
+    var canRunOnDemandVisionNow: Bool {
+        guard let path = onDemandMmprojPathState.withLock({ $0 }) else { return false }
+        let bytes = Int64(
+            (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        )
+        return AssistantVisionPolicy.canLoadGGUFProjectorOnDemand(
+            projectorBytes: bytes,
+            availableBytes: MemoryAdvisor.availableMemoryForModel,
+            contextSize: Int(configuredContextSize)
+        )
+    }
+
     func attachOnDemandVisionProjector(_ path: String?) {
         onDemandMmprojPathState.withLock { $0 = path }
+        // Detaching or re-pointing the projector frees a cached one, unless a
+        // generation currently owns the native gate (it frees on exit).
+        let busy = textGenerationActive.withLock { $0 }
+        guard !busy else { return }
+        let mismatched = onDemandProjectorCache.withLock { state -> OpaquePointer? in
+            guard let current = state else { return nil }
+            if let path, current.path == path { return nil }
+            state = nil
+            return current.ctx
+        }
+        if let mismatched { mtmd_free(mismatched) }
+    }
+
+    /// Frees the cached on-demand projector if present. Callers must hold the
+    /// `textGenerationActive` gate (or be in `deinit`).
+    private func freeCachedOnDemandProjector() {
+        let removed = onDemandProjectorCache.withLock { state -> OpaquePointer? in
+            let ctx = state?.ctx
+            state = nil
+            return ctx
+        }
+        if let removed { mtmd_free(removed) }
+    }
+
+    /// Keeps a cached projector through the decode phase only when live
+    /// headroom covers the app reserve plus the projector's own footprint;
+    /// otherwise frees it so decode and subsequent turns get the RAM back.
+    private func trimCachedOnDemandProjector(projectorBytes: Int64) {
+        let required = MemoryAdvisor.loadHeadroomReserve + max(0, projectorBytes)
+        if MemoryAdvisor.availableMemoryForModel < required {
+            freeCachedOnDemandProjector()
+        }
     }
 
     /// False once the window is full: the caller then re-prefills the newest
@@ -207,6 +261,10 @@ final class LlamaCppVLM: @unchecked Sendable {
     private struct NativeErrorCapture {
         var active = false
         var messages: [String] = []
+        /// When set, only error lines starting with this prefix are captured
+        /// (for example `ggml_metal_` for the residency probe, so unrelated
+        /// error-level chatter cannot masquerade as a Metal failure).
+        var prefixFilter: String?
     }
     private static let nativeLoadErrorCapture = OSAllocatedUnfairLock(initialState: NativeErrorCapture())
 
@@ -262,10 +320,11 @@ final class LlamaCppVLM: @unchecked Sendable {
         }
     }
 
-    private static func beginLoadErrorCapture(resetMoETelemetry: Bool = true) {
+    private static func beginLoadErrorCapture(resetMoETelemetry: Bool = true, metalOnly: Bool = false) {
         nativeLoadErrorCapture.withLock {
             $0.active = true
             $0.messages.removeAll(keepingCapacity: true)
+            $0.prefixFilter = metalOnly ? "ggml_metal_" : nil
         }
         if resetMoETelemetry {
             // A new model/context load starts a new MoE telemetry window: never
@@ -277,6 +336,7 @@ final class LlamaCppVLM: @unchecked Sendable {
     private static func endLoadErrorCapture() -> String? {
         let captured = nativeLoadErrorCapture.withLock { state -> [String] in
             state.active = false
+            state.prefixFilter = nil
             let out = state.messages
             state.messages.removeAll(keepingCapacity: false)
             return out
@@ -312,6 +372,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                 guard isError else { return }
                 LlamaCppVLM.nativeLoadErrorCapture.withLock { state in
                     guard state.active, state.messages.count < 8 else { return }
+                    if let filter = state.prefixFilter, !line.hasPrefix(filter) { return }
                     state.messages.append(line)
                 }
             }, nil)
@@ -678,7 +739,9 @@ final class LlamaCppVLM: @unchecked Sendable {
     /// failure in one pass instead of running a redundant second full decode.
     private static func decodesOneToken(ctx: OpaquePointer, model: OpaquePointer) -> Bool {
         var token = max(0, llama_vocab_bos(llama_model_get_vocab(model)))
-        beginLoadErrorCapture(resetMoETelemetry: false)
+        // Only Metal backend errors count as a residency failure here; other
+        // error-level logs during the probe must not force a GPU→CPU fallback.
+        beginLoadErrorCapture(resetMoETelemetry: false, metalOnly: true)
         let decodeOK = withUnsafeMutablePointer(to: &token) { token -> Bool in
             guard llama_decode(ctx, llama_batch_get_one(token, 1)) == 0 else { return false }
             llama_synchronize(ctx)
@@ -983,6 +1046,7 @@ final class LlamaCppVLM: @unchecked Sendable {
     }
 
     deinit {
+        freeCachedOnDemandProjector()
         if let s = sampler { llama_sampler_free(s) }
         if let mc = mtmdCtx { mtmd_free(mc) }
         if let c = ctx { llama_free(c) }
@@ -1039,6 +1103,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         guard acquired else { return false }
         defer { textGenerationActive.withLock { $0 = false } }
         prewarmCancelFlag.withLock { $0 = false }
+        freeCachedOnDemandProjector()
 
         let vocab = llama_model_get_vocab(m)
         let fullPrefix = systemBody + systemSuffix
@@ -1252,6 +1317,8 @@ final class LlamaCppVLM: @unchecked Sendable {
         guard acquired else { throw LlamaCppError.generationInProgress }
         defer { textGenerationActive.withLock { $0 = false } }
         cancelFlag.withLock { $0 = false }
+        // Pure-text decoding never needs the on-demand projector resident.
+        freeCachedOnDemandProjector()
 
         // Per-request sampler chain in llama.cpp's canonical order
         // (penalties → top-k → top-p → temp → dist).
@@ -1828,11 +1895,41 @@ final class LlamaCppVLM: @unchecked Sendable {
         )
     }
 
+    /// Pure message-pruning decision for a multimodal attempt: when prompt +
+    /// reply reserve exceed the context window, drop the oldest non-system turn
+    /// (keeping the newest turn intact) or fail once only the newest turn
+    /// remains and the prompt alone fills the window.
+    enum MultimodalFitDecision: Equatable {
+        case fits
+        case dropOldestMessage(Int)
+        case tooLong
+    }
+
+    static func multimodalFitDecision(
+        roles: [ChatMessage.Role],
+        promptTokens: Int,
+        configuredContextSize: Int,
+        maxTokens: Int
+    ) -> MultimodalFitDecision {
+        let minReplyReserve = min(max(64, min(maxTokens, 256)), configuredContextSize / 4)
+        if promptTokens + minReplyReserve + 1 > configuredContextSize {
+            if let idx = roles.firstIndex(where: { $0 != .system }), idx + 1 < roles.count {
+                return .dropOldestMessage(idx)
+            }
+            if promptTokens + 1 >= configuredContextSize {
+                return .tooLong
+            }
+        }
+        return .fits
+    }
+
     /// Runs a multi-turn chat request that carries attached user images
     /// directly through this GGUF model's companion `mmproj` projector. The
-    /// projector is materialized only for image encoding and freed immediately
-    /// after `mtmd_helper_eval_chunks` writes embeddings into the KV cache, so
-    /// pure-text turns and decode steps incur zero extra projector residency.
+    /// projector is loaded on first use and cached across consecutive image
+    /// turns while live headroom covers the app reserve plus its own footprint;
+    /// it is freed before token decoding when headroom is tight (or on a failed
+    /// turn), so low-headroom decodes and pure-text turns keep zero extra
+    /// projector residency.
     func generateMultimodal(
         messages: [ChatMessage],
         profile: GGUFGenerationProfile,
@@ -1857,25 +1954,48 @@ final class LlamaCppVLM: @unchecked Sendable {
         defer { textGenerationActive.withLock { $0 = false } }
         cancelFlag.withLock { $0 = false }
 
-        // Live admission gate right before allocating projector buffers.
         let projectorBytes = Int64(
             (try? URL(fileURLWithPath: mmprojPath).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         )
+        var evaluationCompleted = false
+        defer {
+            // A failed or cancelled turn releases the cached projector; a
+            // completed evaluation keeps it only when headroom still allows.
+            if evaluationCompleted {
+                trimCachedOnDemandProjector(projectorBytes: projectorBytes)
+            } else {
+                freeCachedOnDemandProjector()
+            }
+        }
+
+        // Reuse a cached projector for this path only while headroom still
+        // covers the app reserve; otherwise release it first so the live
+        // admission gate below sees the freed bytes.
+        var cachedProjector: OpaquePointer? = onDemandProjectorCache.withLock { state in
+            guard let state, state.path == mmprojPath else { return nil }
+            return state.ctx
+        }
+        if cachedProjector != nil,
+           MemoryAdvisor.availableMemoryForModel < MemoryAdvisor.loadHeadroomReserve {
+            freeCachedOnDemandProjector()
+            cachedProjector = nil
+        }
         let availableBefore = MemoryAdvisor.availableMemoryForModel
-        guard AssistantVisionPolicy.canLoadGGUFProjectorOnDemand(
-            projectorBytes: projectorBytes,
-            availableBytes: availableBefore,
-            contextSize: Int(configuredContextSize)
-        ) else {
-            let needed = AssistantVisionPolicy.requiredGGUFProjectorBytes(projectorBytes: projectorBytes)
-            throw LlamaCppError.visionMemoryUnavailable(needed, availableBefore)
+        if cachedProjector == nil {
+            guard AssistantVisionPolicy.canLoadGGUFProjectorOnDemand(
+                projectorBytes: projectorBytes,
+                availableBytes: availableBefore,
+                contextSize: Int(configuredContextSize)
+            ) else {
+                let needed = AssistantVisionPolicy.requiredGGUFProjectorBytes(projectorBytes: projectorBytes)
+                throw LlamaCppError.visionMemoryUnavailable(needed, availableBefore)
+            }
         }
         if cancelFlag.withLock({ $0 }) { throw LlamaCppError.cancelled }
 
-        // Load projector on demand (Metal when the LLM is on GPU, with CPU
+        // Load the projector on demand (Metal when the LLM is on GPU, with CPU
         // fallback if Metal allocation is tight). No warmup pass: we encode
-        // the real user image(s) immediately and free the projector before
-        // token decoding starts.
+        // the real user image(s) immediately.
         func openProjector(useGPU: Bool) -> OpaquePointer? {
             var params = mtmd_context_params_default()
             params.use_gpu = useGPU
@@ -1886,24 +2006,35 @@ final class LlamaCppVLM: @unchecked Sendable {
             params.warmup = false
             return mtmd_init_from_file(mmprojPath, m, params)
         }
-        var activeMtmd = openProjector(useGPU: usesGPU)
-        if activeMtmd == nil, usesGPU {
-            Diagnostics.shared.breadcrumb(
-                "GGUF on-demand mmproj Metal init failed — retrying on CPU",
-                category: "assistant"
-            )
-            activeMtmd = openProjector(useGPU: false)
+        if let cached = cachedProjector {
+            guard mtmd_support_vision(cached) else {
+                freeCachedOnDemandProjector()
+                onDemandMmprojPathState.withLock { $0 = nil }
+                throw LlamaCppError.visionUnsupported
+            }
+        } else {
+            freeCachedOnDemandProjector()
+            var activeMtmd = openProjector(useGPU: usesGPU)
+            if activeMtmd == nil, usesGPU {
+                Diagnostics.shared.breadcrumb(
+                    "GGUF on-demand mmproj Metal init failed — retrying on CPU",
+                    category: "assistant"
+                )
+                activeMtmd = openProjector(useGPU: false)
+            }
+            guard let created = activeMtmd else {
+                throw LlamaCppError.mmprojLoadFailed(mmprojPath)
+            }
+            guard mtmd_support_vision(created) else {
+                mtmd_free(created)
+                onDemandMmprojPathState.withLock { $0 = nil }
+                throw LlamaCppError.visionUnsupported
+            }
+            onDemandProjectorCache.withLock { $0 = CachedOnDemandProjector(path: mmprojPath, ctx: created) }
+            cachedProjector = created
         }
-        guard let initialMtmd = activeMtmd else {
+        guard let initialMtmd = cachedProjector else {
             throw LlamaCppError.mmprojLoadFailed(mmprojPath)
-        }
-        var mc: OpaquePointer? = initialMtmd
-        defer {
-            if let live = mc { mtmd_free(live) }
-        }
-        guard mtmd_support_vision(initialMtmd) else {
-            onDemandMmprojPathState.withLock { $0 = nil }
-            throw LlamaCppError.visionUnsupported
         }
         if cancelFlag.withLock({ $0 }) { throw LlamaCppError.cancelled }
 
@@ -1954,18 +2085,19 @@ final class LlamaCppVLM: @unchecked Sendable {
             defer { mtmd_input_chunks_free(chunks) }
 
             let nTokens = Int(mtmd_helper_get_n_tokens(chunks))
-            let minReplyReserve = min(max(64, min(maxTokens, 256)), Int(configuredContextSize) / 4)
-            if nTokens + minReplyReserve + 1 > Int(configuredContextSize) {
-                // Drop the oldest turn after any leading system prompt, keeping
-                // the newest turn intact.
-                let firstDroppable = workingMessages.firstIndex(where: { $0.role != .system })
-                if let idx = firstDroppable, idx + 1 < workingMessages.count {
-                    workingMessages.remove(at: idx)
-                    continue
-                }
-                if nTokens + 1 >= Int(configuredContextSize) {
-                    throw LlamaCppError.promptTooLong(nTokens)
-                }
+            switch Self.multimodalFitDecision(
+                roles: workingMessages.map(\.role),
+                promptTokens: nTokens,
+                configuredContextSize: Int(configuredContextSize),
+                maxTokens: maxTokens
+            ) {
+            case .fits:
+                break
+            case .dropOldestMessage(let idx):
+                workingMessages.remove(at: idx)
+                continue
+            case .tooLong:
+                throw LlamaCppError.promptTooLong(nTokens)
             }
 
             if cancelFlag.withLock({ $0 }) { throw LlamaCppError.cancelled }
@@ -1992,12 +2124,11 @@ final class LlamaCppVLM: @unchecked Sendable {
             break
         }
 
-        // Release projector buffers immediately now that all image embeddings
-        // live inside the LLM's KV cache.
-        if let live = mc {
-            mtmd_free(live)
-            mc = nil
-        }
+        // All image embeddings now live in the LLM's KV cache. Keep the cached
+        // projector only when live headroom still covers the app reserve plus
+        // its footprint; otherwise free it before token decoding starts.
+        evaluationCompleted = true
+        trimCachedOnDemandProjector(projectorBytes: projectorBytes)
 
         if cancelFlag.withLock({ $0 }) { throw LlamaCppError.cancelled }
 
@@ -2098,6 +2229,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         guard acquired else { throw LlamaCppError.generationInProgress }
         defer { textGenerationActive.withLock { $0 = false } }
         cancelFlag.withLock { $0 = false }
+        freeCachedOnDemandProjector()
         let limit = contextSize
         let priorSequence = tokenCache.withLock { state -> [llama_token]? in
             guard state.usableForContinue, !state.sequence.isEmpty,

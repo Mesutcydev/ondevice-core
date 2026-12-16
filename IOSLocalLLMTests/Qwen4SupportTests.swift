@@ -893,4 +893,47 @@ final class Qwen4SupportTests: XCTestCase {
         XCTAssertEqual(downloader.state, .ready)
         XCTAssertEqual(downloader.totalBytes, Int64(Qwen4Catalog.nvfp4Q8TLESFilenames.count * 5))
     }
+
+    func test_optionalAllowlistMetadataRulesCoverCommonDocNames() {
+        XCTAssertTrue(HFModelDownloadManager.isOptionalAllowlistMetadataRule("LICENSE"))
+        XCTAssertTrue(HFModelDownloadManager.isOptionalAllowlistMetadataRule("LICENSE.md"))
+        XCTAssertTrue(HFModelDownloadManager.isOptionalAllowlistMetadataRule("README"))
+        XCTAssertTrue(HFModelDownloadManager.isOptionalAllowlistMetadataRule("README.md"))
+        XCTAssertTrue(HFModelDownloadManager.isOptionalAllowlistMetadataRule("docs/README.txt"))
+        XCTAssertFalse(HFModelDownloadManager.isOptionalAllowlistMetadataRule("model-00001-of-00002.gguf"))
+        XCTAssertFalse(HFModelDownloadManager.isOptionalAllowlistMetadataRule("model.safetensors"))
+        XCTAssertFalse(HFModelDownloadManager.isOptionalAllowlistMetadataRule("LICENSE/")) // directory rule
+    }
+
+    @MainActor
+    func test_optionalDocsCountTowardReadyTotalButNeverGateReadiness() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("optional-docs-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let weights = Data(repeating: 0x11, count: 16)
+        let readme = Data(repeating: 0x22, count: 4)
+        try weights.write(to: dir.appendingPathComponent("model.gguf"))
+
+        let downloader = HFModelDownloadManager(
+            repoID: "local/optional-doc-demo",
+            destination: dir,
+            branch: "main",
+            fileAllowlist: ["model.gguf", "README.md", "LICENSE"]
+        )
+
+        // Required file present, optional docs missing → still ready, and the
+        // recorded total matches only the file that exists.
+        downloader.checkIfReady()
+        XCTAssertEqual(downloader.state, .ready)
+        XCTAssertEqual(downloader.totalBytes, Int64(weights.count))
+
+        // Optional README that did land on disk is included in the ready total.
+        try readme.write(to: dir.appendingPathComponent("README.md"))
+        downloader.checkIfReady()
+        XCTAssertEqual(downloader.state, .ready)
+        XCTAssertEqual(downloader.totalBytes, Int64(weights.count + readme.count))
+        XCTAssertEqual(downloader.downloadedBytes, downloader.totalBytes)
+    }
 }

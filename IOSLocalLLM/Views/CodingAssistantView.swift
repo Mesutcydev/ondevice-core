@@ -3568,8 +3568,8 @@ struct CodingAssistantView: View {
         KeyboardDismiss.now()
         HapticManager.messageSent()
 
-        if !assistant.isVisionChatCapable,
-           !pendingImageThumbnails.isEmpty || pendingImageThumbnail != nil {
+        let hasPendingImage = !pendingImageThumbnails.isEmpty || pendingImageThumbnail != nil
+        if hasPendingImage, !assistant.prepareVisionChatForImageSend() {
             isPreparingImageContext = true
             let willPromote = assistant.canAttemptSharedVisionPromotion
             ToastCenter.shared.info(
@@ -5020,7 +5020,7 @@ struct CodingAssistantView: View {
         // When the resident assistant can already read images natively (shared
         // MLX vision container, GGUF with on-demand mmproj, or vision-capable
         // cloud target), answer in place without unloading or switching models.
-        if assistant.isVisionChatCapable && assistant.canGenerateSelectedTarget {
+        if assistant.canGenerateSelectedTarget && assistant.prepareVisionChatForImageSend() {
             let userMsg = ChatMessage(
                 role: .user,
                 content: "Please describe the attached image.",

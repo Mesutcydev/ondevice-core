@@ -1225,6 +1225,54 @@ final class CodingAssistantService: ObservableObject {
         refreshVisionChatCapability()
     }
 
+    /// Prepares the resident runtime for an image-bearing send and reports
+    /// whether it can process the image natively right now.
+    ///
+    /// For GGUF chat models with an on-demand `mmproj`, retries the projector
+    /// attach when it was deferred at load time (or detached after a memory
+    /// failure) and live headroom now covers its allocation spike, then checks
+    /// the live projector admission gate. MLX/cloud paths keep their existing
+    /// capability flag.
+    @MainActor
+    func prepareVisionChatForImageSend() -> Bool {
+        guard activeExecutionLocation == .localDownloaded,
+              isLlamaCppExecution,
+              let loaded = ggufModel else {
+            return isVisionChatCapable
+        }
+        if !loaded.supportsOnDemandVision, let projectorURL = ggufProjectorURL {
+            let projectorBytes = Int64(
+                (try? projectorURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            )
+            let available = MemoryAdvisor.availableMemoryForModel
+            if AssistantVisionPolicy.canLoadGGUFProjectorOnDemand(
+                projectorBytes: projectorBytes,
+                availableBytes: available,
+                contextSize: loaded.contextSize
+            ) {
+                loaded.attachOnDemandVisionProjector(projectorURL.path)
+                refreshVisionChatCapability()
+                Diagnostics.shared.breadcrumb(
+                    "GGUF assistant vision attached at send time · mmproj=\(projectorURL.lastPathComponent) · bytes=\(projectorBytes) · headroom=\(available)",
+                    category: "assistant"
+                )
+            }
+        }
+        guard loaded.supportsOnDemandVision else { return false }
+        return loaded.canRunOnDemandVisionNow
+    }
+
+    /// Detaches the on-demand projector after a multimodal turn reports that
+    /// live headroom dropped below the admission envelope. The next image send
+    /// then routes through the grounding plan instead of retrying a dead-end
+    /// generation; the staged projector URL is kept so a later turn can
+    /// re-attach once memory recovers.
+    @MainActor
+    func handleGGUFVisionMemoryUnavailable() {
+        ggufModel?.attachOnDemandVisionProjector(nil)
+        refreshVisionChatCapability()
+    }
+
     /// True when the active model is a dual-role MLX model currently loaded as
     /// text-only whose vision envelope fits this device's process ceiling, so
     /// an image send can promote directly to native vision chat instead of
@@ -1301,6 +1349,10 @@ final class CodingAssistantService: ObservableObject {
         container ?? LensInferenceLoop.shared.sharedContainer(for: activeModel.repoID)
     }
     private var ggufModel: LlamaCppVLM?
+    /// Companion `mmproj` projector found next to the resident GGUF. Kept even
+    /// when the load-time attachment is deferred (or detached after a memory
+    /// failure) so an image turn can attach it once headroom opens up.
+    private var ggufProjectorURL: URL?
     /// Background idle pre-prefill task for hybrid MoE system prompts (cancelled
     /// and drained before any real generation or unload).
     private var ggufPrewarmTask: Task<Void, Never>?
@@ -2482,6 +2534,7 @@ final class CodingAssistantService: ObservableObject {
         }
 
         if isLlamaCppExecution {
+            ggufProjectorURL = nil
             guard let directory = Self.preStagedDirectory(for: activeModel),
                   let modelURL = LocalModelFileValidator.ggufLLM(in: directory) else {
                 state = .failed(activeModel.repoID == LFM3Catalog.text.repoID
@@ -2687,6 +2740,7 @@ final class CodingAssistantService: ObservableObject {
                 // its allocation spike. Pure-text turns keep zero projector RAM.
                 if !usesMiniCPM35B,
                    let projectorURL = LocalModelFileValidator.ggufProjector(in: directory) {
+                    ggufProjectorURL = projectorURL
                     let projectorBytes = Int64(
                         (try? projectorURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
                     )
@@ -2736,6 +2790,7 @@ final class CodingAssistantService: ObservableObject {
                 guard activeLoadID == loadID else { return }
                 activeLoadID = nil
                 ggufModel = nil
+                ggufProjectorURL = nil
                 resetLiveRuntimeMetrics()
                 state = .failed(error.localizedDescription)
                 Diagnostics.shared.error(
@@ -3798,6 +3853,9 @@ final class CodingAssistantService: ObservableObject {
                         }
                         if case LlamaCppError.visionUnsupported = error {
                             service.refreshVisionChatCapability()
+                        }
+                        if case LlamaCppError.visionMemoryUnavailable = error {
+                            service.handleGGUFVisionMemoryUnavailable()
                         }
                         Diagnostics.shared.error(
                             "GGUF assistant generation failed · \(error.localizedDescription)",
@@ -5181,6 +5239,7 @@ final class CodingAssistantService: ObservableObject {
         // completely unwound. This ordering is required for both MLX Metal
         // command buffers and llama.cpp's native decode context.
         ggufModel = nil
+        ggufProjectorURL = nil
         if releasedGGUF {
             // `~llama_moe_cache` emits final hit-rate and direct-I/O totals
             // during context destruction; record them before the next load
