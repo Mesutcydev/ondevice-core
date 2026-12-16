@@ -189,4 +189,6 @@ for executable_script in \
   bash -n "$executable_script"
 done
 
+python3 scripts/verify_brand_assets.py
+
 echo "Repository hygiene checks passed."

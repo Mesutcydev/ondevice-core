@@ -5,6 +5,31 @@ and intends to use semantic version tags for source releases.
 
 ## [Unreleased]
 
+- Vision routing hardening: the on-demand GGUF `mmproj` projector is retried at
+  image-send time when headroom opens up, detached with a graceful grounding
+  fallback when live memory drops below its admission envelope, and cached
+  across consecutive image turns only while headroom still covers the app
+  reserve plus the projector footprint (released on text turns, failures, low
+  memory, detach, or unload). Candidate discovery now also includes imported
+  GGUF+`mmproj` / Hub-cached VLMs from the installed registry, snapshot
+  candidates for 2 s to keep the send path off repeated directory walks, and
+  the Metal residency probe only counts `ggml_metal_` errors.
+- Native LES runtime: `create_packed_carrier` ignores repacking buffer-type
+  overrides (CPU_REPACK et al.) instead of trusting them for carrier views;
+  eager mmap prefetch is disabled only for expert-routed override patterns;
+  `scripts/build_qwen4_runtime.sh --check` now verifies every stamped patch
+  hash against `Patches/` so a changed patch cannot report a stale runtime as
+  ready.
+- Release provenance: `scripts/build_appstore.sh` refuses to archive from a
+  dirty git work tree (override with `ONDEVICE_ALLOW_DIRTY_TREE=YES`) and
+  stamps `source-commit.txt` into the release folder; backfilled artifact
+  receipts for builds 144–146; corrected Qwen4 NVFP4 licence wording in
+  `THIRD_PARTY_NOTICES.md` and the SBOM creation date.
+- Downloader readiness counts optional README/LICENSE docs toward the recorded
+  total when present (never gating readiness); model-brand assets gain a
+  template/original intent validator (`scripts/verify_brand_assets.py`) and a
+  consistent Anthropic vendor mapping; drawer initial state syncs via
+  `onAppear` instead of an `oldValue == presented` trick.
 - Removed the experimental Game Mode opt-in (`LSSupportsGameMode`, shipped in
   TestFlight build 137): on-device verification showed iOS only activates
   Game Mode for Games-category apps, and enabling it in a non-game app risks

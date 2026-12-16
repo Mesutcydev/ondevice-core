@@ -136,6 +136,41 @@ check_artifact() {
     echo "error: shipped device slice is missing the tokai_spec MTP shim symbols" >&2
     exit 1
   }
+  [[ -f "${dest}/runtime-version.json" ]] || {
+    echo "error: missing runtime stamp ${dest}/runtime-version.json" >&2
+    exit 1
+  }
+  # Provenance check: the shipped framework must have been built from the exact
+  # patches currently tracked in Patches/. A mismatch means the patch changed
+  # without rebuilding the binary, so fail instead of reporting a stale runtime
+  # as ready.
+  python3 - "${dest}/runtime-version.json" "$repository_root" <<'PY'
+import hashlib, json, pathlib, sys
+stamp_path = pathlib.Path(sys.argv[1])
+root = pathlib.Path(sys.argv[2])
+stamp = json.loads(stamp_path.read_text(encoding="utf-8"))
+checks = {
+    "patch": "patch_sha256",
+    "perf_patch": "perf_patch_sha256",
+    "wait_patch": "wait_patch_sha256",
+    "shim_patch": "shim_patch_sha256",
+    "les_patch": "les_patch_sha256",
+}
+for key, sha_key in checks.items():
+    rel = stamp.get(key)
+    if not rel:
+        sys.exit(f"error: runtime stamp is missing {key}")
+    patch_path = root / rel
+    if not patch_path.is_file():
+        sys.exit(f"error: stamped patch is missing on disk: {rel}")
+    actual = hashlib.sha256(patch_path.read_bytes()).hexdigest()
+    stamped = stamp.get(sha_key, "")
+    if actual != stamped:
+        sys.exit(
+            f"error: {rel} changed after the runtime was built "
+            f"(stamp {stamped[:12]}…, current {actual[:12]}…). Rebuild the runtime."
+        )
+PY
   echo "Qwen4 + PTQ1_0 runtime is ready at ${xcf}"
 }
 
