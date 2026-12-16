@@ -75,7 +75,8 @@ struct APIProviderModelSection: View {
                         subtitle: !provider.isEnabled ? "Disabled"
                             : provider.requiresAPIKey && !store.hasKey(for: provider.id) ? "API key required"
                             : "\(provider.models.count) models · \(provider.endpointHost)",
-                        symbol: "network")
+                        symbol: "network",
+                        vendor: provider.kind.rawValue)
                 }
                 .accessibilityIdentifier("api.provider.\(provider.id)")
             }
@@ -97,15 +98,26 @@ private struct APIProviderPickerRow: View {
     let title: String
     var subtitle: String? = nil
     let symbol: String
+    var vendor: String? = nil
 
     var body: some View {
         HStack(spacing: StudioSpacing.m) {
-            Image(systemName: symbol)
-                .font(.body.weight(.medium))
-                .foregroundStyle(ODPalette.text)
-                .frame(width: 34, height: 34)
-                .background(ODPalette.text.opacity(0.10), in: RoundedRectangle(cornerRadius: StudioRadius.small))
-                .accessibilityHidden(true)
+            if let vendor {
+                ODModelBrandTile(
+                    vendor: vendor,
+                    name: title,
+                    fallbackSymbol: symbol,
+                    size: 34,
+                    cornerRadius: StudioRadius.small
+                )
+            } else {
+                Image(systemName: symbol)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(ODPalette.text)
+                    .frame(width: 34, height: 34)
+                    .background(ODPalette.text.opacity(0.10), in: RoundedRectangle(cornerRadius: StudioRadius.small))
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(title).font(.body.weight(.semibold)).foregroundStyle(ODPalette.text)
                 if let subtitle {
@@ -126,7 +138,8 @@ private struct APIProviderSummary: View {
         APIProviderHeading(title: provider.name,
             subtitle: !provider.isEnabled ? "Disabled" : provider.requiresAPIKey && !hasKey ? "API key required"
                 : "\(provider.models.count) models · \(provider.endpointHost)",
-            symbol: "network")
+            symbol: "network",
+            vendor: provider.kind.rawValue)
     }
 }
 
@@ -243,6 +256,14 @@ struct APIProviderModelsView: View {
     }
     private func modelLabel(_ model: APIProviderModel, provider: APIProviderConfiguration) -> some View {
         HStack(spacing: StudioSpacing.m) {
+            ODModelBrandLogo(
+                vendor: provider.kind.rawValue,
+                name: model.name,
+                identifier: model.id,
+                size: 20,
+                fallbackSymbol: "cube",
+                fallbackStyle: ODPalette.secondary
+            )
             VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(model.name).font(.subheadline.weight(.medium)).foregroundStyle(ODPalette.text)
                 if model.id != model.name {
@@ -445,14 +466,25 @@ private struct APIProviderHeading: View {
     let title: String
     let subtitle: String
     let symbol: String
+    var vendor: String? = nil
 
     var body: some View {
         HStack(spacing: StudioSpacing.m) {
-            Image(systemName: symbol).font(.subheadline)
-                .foregroundStyle(ODPalette.text)
-                .frame(width: ODLayout.settingsIconSize, height: ODLayout.settingsIconSize)
-                .background(ODPalette.selected, in: RoundedRectangle(cornerRadius: StudioRadius.small))
-                .accessibilityHidden(true)
+            if let vendor {
+                ODModelBrandTile(
+                    vendor: vendor,
+                    name: title,
+                    fallbackSymbol: symbol,
+                    size: ODLayout.settingsIconSize,
+                    cornerRadius: StudioRadius.small
+                )
+            } else {
+                Image(systemName: symbol).font(.subheadline)
+                    .foregroundStyle(ODPalette.text)
+                    .frame(width: ODLayout.settingsIconSize, height: ODLayout.settingsIconSize)
+                    .background(ODPalette.selected, in: RoundedRectangle(cornerRadius: StudioRadius.small))
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(ODPalette.text)
                 Text(subtitle).font(.footnote).foregroundStyle(ODPalette.secondary)

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Re-fetch the bundled SmolVLM2 GGUF pair for offline Lens first-run.
-# Sources the exact revision the app's BundledVLMInstaller expects and
-# verifies sizes before placing files. ~520 MB download.
+# Optional local-staging helper for the SmolVLM2 GGUF pair (~520 MB).
+# Note: SmolVLM2 is no longer bundled in the app IPA (it downloads on demand
+# from the Download Center); keep this script only for manual offline staging.
+# Pins the exact audited commit from IOSLocalLLM/Resources/AuditedModelRevisions.json.
 set -euo pipefail
 
 REPO="ggml-org/SmolVLM2-500M-Video-Instruct-GGUF"
-REV="main"
+REV="ccd7aae53bcb1997355c2f094959e72b3642ce17"
 DEST="$(cd "$(dirname "$0")/.." && pwd)/IOSLocalLLM/Resources/BundledVLM/ggml-org_SmolVLM2-500M-Video-Instruct-GGUF"
 mkdir -p "$DEST"
 

@@ -368,12 +368,21 @@ final class ODBridge: ObservableObject {
             $0.supportsCategory(.assistant) && LocalModelRegistry.assistantSelectionID(for: $0) == assistant.activeSelectionID
         }?.id ?? assistant.activeSelectionID
         if !store.models.contains(where: { $0.id == activePresentationID }) {
+            let activeVendor: String? = switch assistant.activeExecutionLocation {
+            case .applePrivateCloud, .localSystem:
+                "apple"
+            case .externalCloud:
+                assistant.selectedAPITarget?.provider.kind.rawValue
+            case .localDownloaded, .localCoreAI:
+                ModelVendor.infer(from: assistant.activeModel.repoID).rawValue
+            }
             store.models.append(ODModel(id: activePresentationID, name: assistant.activeModelName,
                 metadata: assistant.activeExecutionLocation == .applePrivateCloud ? "Apple Private Cloud"
                     : assistant.activeExecutionLocation == .externalCloud ? "API · \(assistant.selectedAPITarget?.provider.endpointHost ?? "Unavailable")" : "Selected assistant",
                 kind: .language, isInstalled: assistant.canGenerateSelectedTarget,
                 isDefault: assistant.activeSelectionID == AppSettings.shared.assistantModelID,
-                availableCommands: [.configure], isLibraryEntry: false))
+                availableCommands: [.configure], isLibraryEntry: false,
+                vendor: activeVendor))
         }
         store.selectedModelID = activePresentationID
         // The composer's reasoning switch exists only when the local model's

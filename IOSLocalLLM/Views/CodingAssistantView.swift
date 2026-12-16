@@ -37,6 +37,7 @@ private struct AssistantRuntimeDetailsSheetHost: View {
             liveMoECacheBytes: assistant.liveMoECacheBytes,
             liveMoECacheIsManual: assistant.liveMoECacheIsManual,
             liveAvailableBytes: assistant.liveAvailableBytes,
+            liveUsesLESLayout: assistant.liveUsesLESLayout,
             onSwitchModel: onSwitchModel,
             onToggleFastMode: onToggleFastMode
         )
@@ -912,7 +913,7 @@ struct CodingAssistantView: View {
             }
         }
         .onReceive(ODBridge.shared.store.$conversationsPresented.removeDuplicates()) { presented in
-            if presented { inputFocused = false; dictationResetID = UUID() }
+            if presented && inputFocused { inputFocused = false }
         }
     }
 
@@ -2358,10 +2359,30 @@ struct CodingAssistantView: View {
                 showModelPicker = true
             }
         } label: {
+            let menuVendor: String? = switch assistant.activeExecutionLocation {
+            case .applePrivateCloud, .localSystem:
+                "apple"
+            case .externalCloud:
+                assistant.selectedAPITarget?.provider.kind.rawValue
+            case .localDownloaded, .localCoreAI:
+                ModelVendor.infer(from: assistant.activeModel.repoID).rawValue
+            }
+            let menuModelID: String? = switch assistant.activeExecutionLocation {
+            case .applePrivateCloud:
+                ApplePrivateCloud.modelID
+            case .localSystem:
+                "apple-system"
+            case .externalCloud:
+                assistant.selectedAPITarget?.model.id
+            case .localDownloaded, .localCoreAI:
+                assistant.activeModel.repoID
+            }
             ODModelMenuLabel(displayName: assistant.activeModelName,
                              preservesName: assistant.activeExecutionLocation == .externalCloud,
                              conversationTitle: currentConversationTitle,
-                             status: isGenerating ? .working : assistant.isModelLoaded ? .ready : .idle)
+                             status: isGenerating ? .working : assistant.isModelLoaded ? .ready : .idle,
+                             vendor: menuVendor,
+                             modelIdentifier: menuModelID)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Choose chat model")
@@ -3550,9 +3571,12 @@ struct CodingAssistantView: View {
         if !assistant.isVisionChatCapable,
            !pendingImageThumbnails.isEmpty || pendingImageThumbnail != nil {
             isPreparingImageContext = true
+            let willPromote = assistant.canAttemptSharedVisionPromotion
             ToastCenter.shared.info(
-                "Analyzing image on device",
-                detail: "The visual model will hand its description to \(assistant.activeDisplayName)."
+                willPromote ? "Preparing vision runtime" : "Analyzing image on device",
+                detail: willPromote
+                    ? "Enabling direct image understanding on \(assistant.activeDisplayName)."
+                    : "Preparing visual understanding for \(assistant.activeDisplayName)."
             )
             imageGroundingPrompt = text
             imageGroundingTask = Task { await sendWithVisualGrounding(displayText: text) }
@@ -4616,17 +4640,40 @@ struct CodingAssistantView: View {
 
     // MARK: - Chat image grounding
 
-    /// Gives text-only assistant models real image understanding without
-    /// keeping two large runtimes resident at once. The visual model runs
-    /// first, is released by `assistant.load()`, and its factual output is
-    /// injected only into the model-facing copy of the user turn.
+    /// Gives text-only assistant models (and vision-capable models loaded in
+    /// bounded text mode) on-device image understanding without keeping two
+    /// large runtimes resident at once.
+    ///
+    /// Priority:
+    /// 1. If the active model is a dual-role MLX model whose vision envelope
+    ///    fits this device, promote directly to its shared vision runtime so it
+    ///    sees pixels natively with zero caption bottleneck.
+    /// 2. Otherwise walk `AssistantVisionPolicy.groundingPlan` (active model's
+    ///    own vision runtime first → explicit Lens selection → strongest
+    ///    installed fitting vision model → SmolVLM2 safety-net fallback →
+    ///    FastVLM).
     @MainActor
     private func sendWithVisualGrounding(displayText: String) async {
         guard let request = acceptedSubmission, accepts(request) else { return }
+
+        if assistant.canAttemptSharedVisionPromotion {
+            let promoted = await assistant.promoteToSharedVisionIfPossible()
+            guard !Task.isCancelled, accepts(request) else { return }
+            if promoted {
+                isPreparingImageContext = false
+                imageGroundingPrompt = nil
+                imageGroundingTask = nil
+                sendOffline(text: displayText)
+                return
+            }
+        }
+
         var attachments = request.draft.images
         if attachments.isEmpty, let data = request.draft.legacyImage {
             attachments = [ChatMessage.ImageAttachment(data: data, caption: nil)]
         }
+
+        let plan = buildChatVisionPlan()
 
         let visualPrompt = """
         Describe the visible objects and scene relevant to this question: "\(displayText)". \
@@ -4641,7 +4688,8 @@ struct CodingAssistantView: View {
             guard let image = UIImage(data: attachment.data) else { continue }
             let rawDescription = await describeForChatGrounding(
                 image: image,
-                prompt: visualPrompt
+                prompt: visualPrompt,
+                plan: plan
             )
             guard !Task.isCancelled, accepts(request) else { return }
             if let observation = ImageGroundingSanitizer.observation(
@@ -4676,12 +4724,15 @@ struct CodingAssistantView: View {
             submissionPreparing = false
             isPreparingImageContext = false
             if inputText.isEmpty { inputText = displayText }
-            if let missing = missingVisualModel() {
+            if let missing = missingVisualModel(for: plan) {
                 visualModelOffer = missing
             } else {
+                let activeHasVision = AssistantVisionPolicy.activeAssistantVisionCandidate(for: assistant) != nil
                 ToastCenter.shared.error(
                     "Image analysis unavailable",
-                    detail: "Download or select a visual model in Models, then try again. The image remains attached."
+                    detail: activeHasVision
+                        ? "\(assistant.activeDisplayName) couldn't run image analysis right now. Free memory or let the device cool, then try again. The image remains attached."
+                        : "Download or select a visual model in Models, then try again. The image remains attached."
                 )
             }
             return
@@ -4693,9 +4744,40 @@ struct CodingAssistantView: View {
         sendOffline(text: displayText, visualContext: grounded.joined(separator: "\n\n"))
     }
 
-    /// The selected Lens model, or the lightest catalog visual model, when
-    /// the selected one cannot run here.
-    private func missingVisualModel() -> DownloadableModel? {
+    @MainActor
+    private func buildChatVisionPlan() -> [AssistantVisionPolicy.PlannedCandidate] {
+        let activeCandidate = AssistantVisionPolicy.activeAssistantVisionCandidate(for: assistant)
+        let installed = AssistantVisionPolicy.installedVisionCandidates()
+        let ceiling = UInt64(max(0, MemoryAdvisor.processMemoryCeiling))
+        let allowFastVLM = !AppStoreModelPolicy.isPublicDistribution && AppSettings.shared.fastVLMEnabled
+        let selectionID = LocalModelRegistry.storedVisionSelectionID(AppSettings.shared.cameraVisualModelID)
+        return AssistantVisionPolicy.groundingPlan(
+            activeModel: activeCandidate,
+            configuredLensSelectionID: selectionID,
+            hasExplicitLensSelection: AppSettings.shared.hasPickedCameraVisualModel,
+            installedVisionModels: installed,
+            deviceVisionCeilingBytes: ceiling,
+            allowFastVLMFallback: allowFastVLM
+        )
+    }
+
+    /// Offers a downloadable visual model only when no installed fitting vision
+    /// model (including the active model itself) can handle images here.
+    @MainActor
+    private func missingVisualModel(
+        for plan: [AssistantVisionPolicy.PlannedCandidate]
+    ) -> DownloadableModel? {
+        let activeCandidate = AssistantVisionPolicy.activeAssistantVisionCandidate(for: assistant)
+        let ceiling = UInt64(max(0, MemoryAdvisor.processMemoryCeiling))
+        let activeFits = activeCandidate?.fits(budgetBytes: ceiling) ?? false
+        guard AssistantVisionPolicy.shouldOfferVisualModelDownload(
+            activeModelSupportsVision: activeCandidate != nil,
+            activeModelVisionFitsDevice: activeFits,
+            hasAnyInstalledFittingVisionModel: !plan.isEmpty
+        ) else {
+            return nil
+        }
+
         let models = ModelDownloadCenter.shared.models
         let selectedID = LocalModelRegistry.visualDescriptor(
             forStoredSelectionID: AppSettings.shared.cameraVisualModelID, catalog: models
@@ -4703,108 +4785,55 @@ struct CodingAssistantView: View {
         let selected = models.first {
             !selectedID.isEmpty && ($0.id == selectedID || $0.sourceRepoID == selectedID)
         }
-        if let selected, !selected.isReady { return selected }
+        if let selected, !selected.isReady, selected.supportsCategory(.vlm) { return selected }
 
-        // An installed model can still be refused by memory admission (for
-        // example a 9B VLM on a 12 GB phone) or fail transiently. Offer the
-        // lightest visual model instead of the dead-end message.
-        return models
-            .filter { $0.category == .vlm && !$0.isReady }
+        // Offer a fitting, downloadable visual model rather than an oversized
+        // one or a dead-end error.
+        let uninstalled = models.filter {
+            $0.supportsCategory(.vlm)
+                && !$0.isReady
+                && ($0.platformCompatibility?.supportsCurrentPlatform ?? true)
+                && AppStoreModelPolicy.restriction(for: $0.sourceRepoID) == nil
+        }
+        return uninstalled
             .sorted { ($0.approxRAMBytes ?? .max) < ($1.approxRAMBytes ?? .max) }
             .first
     }
 
     @MainActor
-    private func describeForChatGrounding(image: UIImage, prompt: String) async -> String {
-        let storedSelection = AppSettings.shared.cameraVisualModelID
-        let selectionID = LocalModelRegistry.storedVisionSelectionID(storedSelection)
-        let selectedIsInstalled = ModelDownloadCenter.shared.models.contains {
-            ($0.id == selectionID || $0.sourceRepoID == selectionID) && $0.isReady
-        }
-        // Honor an installed visual model the user selected. Its normal load
-        // and residency admission still apply; the compact model is a fallback.
-        let preferSelected = !LocalModelRegistry.isDefaultVisionSelection(selectionID)
-            && selectionID != BundledVLMInstaller.bundledRepoID && selectedIsInstalled
-        if preferSelected {
-            let selected = await describeWithSelectedVisualModel(image: image, prompt: prompt,
-                                                                  storedSelection: storedSelection)
+    private func describeForChatGrounding(
+        image: UIImage,
+        prompt: String,
+        plan: [AssistantVisionPolicy.PlannedCandidate]
+    ) async -> String {
+        for planned in plan {
             guard !Task.isCancelled else { return "" }
-            if !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return selected }
-        }
-
-        // SmolVLM2's llama.cpp + mtmd path avoids the upstream MLX tiling crash.
-        if BundledVLMInstaller.isInstalled {
-            let smol = LlamaCppVLMService.shared
-            if smol.activeRepoID != BundledVLMInstaller.bundledRepoID {
-                await smol.switchTo(repoID: BundledVLMInstaller.bundledRepoID)
-            }
-            guard !Task.isCancelled else { return "" }
-            if case .ready = smol.state {
-                let accumulator = OSAllocatedUnfairLock(initialState: "")
-                let output: String = await withCheckedContinuation { continuation in
-                    smol.describe(
-                        image: image,
-                        prompt: prompt,
-                        maxTokens: 320,
-                        onToken: { token in
-                            accumulator.withLock { text in
-                                if text.count < 1_800 { text += token }
-                            }
-                        },
-                        onComplete: { _ in
-                            continuation.resume(returning: accumulator.withLock { $0 })
-                        }
-                    )
-                }
-                guard !Task.isCancelled else { return "" }
-                if !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Diagnostics.shared.breadcrumb(
-                        "chat image grounded with bundled SmolVLM2-500M",
-                        category: "assistant"
-                    )
-                    return output
-                }
-            }
-        }
-
-        // A selected visual model can be installed yet refuse admission. Try
-        // the other installed visual models, smallest first, so a lighter
-        // companion (for example LFM3 VL 2B) can still read the image.
-        let alternatives = ModelDownloadCenter.shared.models
-            .filter {
-                $0.isReady && $0.category == .vlm
-                    && $0.id != selectionID && $0.sourceRepoID != selectionID
-                    && $0.id != BundledVLMInstaller.bundledRepoID
-            }
-            .sorted { ($0.approxRAMBytes ?? .max) < ($1.approxRAMBytes ?? .max) }
-        for model in alternatives {
-            guard !Task.isCancelled else { return "" }
-            let output = await describeWithSelectedVisualModel(
-                image: image, prompt: prompt, storedSelection: model.sourceRepoID
+            let output = await describeWithVisionCandidate(
+                planned.candidate,
+                image: image,
+                prompt: prompt
             )
             guard !Task.isCancelled else { return "" }
             if !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Diagnostics.shared.breadcrumb(
-                    "chat image grounded with \(model.sourceRepoID)",
+                    "chat image grounded with \(planned.candidate.repoID) · reason=\(planned.reason.rawValue)",
                     category: "assistant"
                 )
                 return output
             }
         }
-
-        guard !Task.isCancelled, !preferSelected else { return "" }
-        return await describeWithSelectedVisualModel(image: image, prompt: prompt,
-                                                      storedSelection: storedSelection)
+        return ""
     }
 
-    /// Every backend still runs sequentially and is drained before the chat
-    /// model reloads. A failed selected model can fall back to SmolVLM above.
+    /// Runs a single planned vision candidate sequentially (draining any
+    /// competing runtime first; Chat reloads its assistant afterward).
     @MainActor
-    private func describeWithSelectedVisualModel(image: UIImage, prompt: String,
-                                                  storedSelection: String) async -> String {
-        let selectionID = LocalModelRegistry.storedVisionSelectionID(storedSelection)
-
-        if LocalModelRegistry.isDefaultVisionSelection(selectionID) {
+    private func describeWithVisionCandidate(
+        _ candidate: AssistantVisionPolicy.VisionCandidate,
+        image: UIImage,
+        prompt: String
+    ) async -> String {
+        if candidate.isDefaultFastVLM {
             guard AppSettings.shared.fastVLMEnabled,
                   let pixelBuffer = image.toCVPixelBuffer()
             else { return "" }
@@ -4841,20 +4870,12 @@ struct CodingAssistantView: View {
             return output
         }
 
-        let descriptor = LocalModelRegistry.visualDescriptor(
-            forStoredSelectionID: storedSelection,
-            catalog: ModelDownloadCenter.shared.models
-        )
-        let runtime = LocalModelRegistry.visionRuntime(
-            forStoredSelectionID: storedSelection,
-            catalog: ModelDownloadCenter.shared.models
-        )
-        let repoID = descriptor.repoID
+        let repoID = candidate.repoID
         let accumulator = OSAllocatedUnfairLock(initialState: "")
 
-        if runtime == .llamaCpp {
+        if candidate.runtime == .llamaCpp {
             let service = LlamaCppVLMService.shared
-            if service.activeRepoID != repoID {
+            if service.activeRepoID != repoID || service.state != .ready {
                 await service.switchTo(repoID: repoID)
             }
             guard !Task.isCancelled else { return "" }
@@ -4876,12 +4897,17 @@ struct CodingAssistantView: View {
             }
         }
 
-        let service = MLXVisionService.shared
-        if service.activeRepoID != repoID {
-            await service.switchTo(repoID: repoID)
+        let service = LensInferenceLoop.shared
+        if service.activeRepoID != repoID || service.state != .ready {
+            await service.switchTo(
+                repoID: repoID,
+                preserveMatchingAssistant: false,
+                persistSelection: false,
+                allowFallbackChain: false
+            )
         }
         guard !Task.isCancelled else { return "" }
-        guard case .ready = service.state else { return "" }
+        guard case .ready = service.state, service.activeRepoID == repoID else { return "" }
         return await withCheckedContinuation { continuation in
             service.describe(
                 image: image,
@@ -4991,23 +5017,72 @@ struct CodingAssistantView: View {
         operationID = UUID()
         let scope = captureRequest()
 
-        let desiredRepoID: String = {
+        // When the resident assistant can already read images natively (shared
+        // MLX vision container, GGUF with on-demand mmproj, or vision-capable
+        // cloud target), answer in place without unloading or switching models.
+        if assistant.isVisionChatCapable && assistant.canGenerateSelectedTarget {
+            let userMsg = ChatMessage(
+                role: .user,
+                content: "Please describe the attached image.",
+                imageThumbnailData: imageData,
+                imageThumbnails: [ChatMessage.ImageAttachment(data: imageData, caption: nil)]
+            )
+            messages.append(userMsg)
+            let assistantMsg = assistantStreamingMessage()
+            messages.append(assistantMsg)
+            let assistantMsgID = assistantMsg.id
+            let runtimeMessages = preparedRuntimeContext([userMsg])
+            generateChatReply(
+                messages: runtimeMessages,
+                onToken: { token in
+                    Task { @MainActor in
+                        guard self.accepts(scope) else { return }
+                        if let idx = self.messages.firstIndex(where: { $0.id == assistantMsgID }) {
+                            self.appendAssistantToken(token, at: idx)
+                        }
+                    }
+                },
+                onComplete: { rate in
+                    Task { @MainActor in
+                        guard self.accepts(scope) else { return }
+                        if let idx = self.messages.firstIndex(where: { $0.id == assistantMsgID }) {
+                            self.messages[idx].isStreaming = false
+                            self.recordGenerationMetrics(
+                                messageID: assistantMsgID,
+                                tokensPerSecond: rate
+                            )
+                            self.persistCurrentConversation()
+                            HapticManager.analysisComplete()
+                        }
+                    }
+                }
+            )
+            return
+        }
+
+        let plan = buildChatVisionPlan()
+        let chosen = plan.first(where: { !$0.candidate.isDefaultFastVLM })?.candidate
+        let desiredRepoID: String
+        let runtime: ModelRuntime
+        if let chosen {
+            desiredRepoID = chosen.repoID
+            runtime = chosen.runtime
+        } else {
             let visionDescriptor = LocalModelRegistry.visualDescriptor(
                 forStoredSelectionID: AppSettings.shared.cameraVisualModelID,
                 catalog: ModelDownloadCenter.shared.models
             )
-            return visionDescriptor.repoID
-        }()
+            desiredRepoID = visionDescriptor.repoID
+            runtime = LocalModelRegistry.visionRuntime(
+                forStoredSelectionID: AppSettings.shared.cameraVisualModelID,
+                catalog: ModelDownloadCenter.shared.models
+            )
+        }
 
         guard !desiredRepoID.isEmpty else {
             ToastCenter.shared.error("No VLM model selected", detail: "Please select a visual model first.")
             return
         }
-
-        let runtime = LocalModelRegistry.visionRuntime(
-            forStoredSelectionID: AppSettings.shared.cameraVisualModelID,
-            catalog: ModelDownloadCenter.shared.models
-        )
 
         // Add user turn
         let userMsg = ChatMessage(
@@ -5026,12 +5101,12 @@ struct CodingAssistantView: View {
         imageGroundingTask = Task {
             if runtime == .llamaCpp {
                 let llama = LlamaCppVLMService.shared
-                if llama.activeRepoID != desiredRepoID {
+                if llama.activeRepoID != desiredRepoID || llama.state != .ready {
                     ToastCenter.shared.info("Loading VLM...", detail: "Preparing \(desiredRepoID.components(separatedBy: "/").last ?? desiredRepoID)")
                     await llama.switchTo(repoID: desiredRepoID)
                 }
                 guard accepts(scope), !Task.isCancelled else { return }
-                guard case .ready = llama.state else {
+                guard case .ready = llama.state, llama.activeRepoID == desiredRepoID else {
                     await MainActor.run {
                         guard self.accepts(scope) else { return }
                         self.isPreparingImageContext = false
@@ -5073,13 +5148,18 @@ struct CodingAssistantView: View {
                     }
                 )
             } else {
-                let vision = MLXVisionService.shared
-                if vision.activeRepoID != desiredRepoID {
+                let vision = LensInferenceLoop.shared
+                if vision.activeRepoID != desiredRepoID || vision.state != .ready {
                     ToastCenter.shared.info("Loading VLM...", detail: "Preparing \(desiredRepoID.components(separatedBy: "/").last ?? desiredRepoID)")
-                    await vision.switchTo(repoID: desiredRepoID)
+                    await vision.switchTo(
+                        repoID: desiredRepoID,
+                        preserveMatchingAssistant: false,
+                        persistSelection: false,
+                        allowFallbackChain: false
+                    )
                 }
                 guard accepts(scope), !Task.isCancelled else { return }
-                guard case .ready = vision.state else {
+                guard case .ready = vision.state, vision.activeRepoID == desiredRepoID else {
                     await MainActor.run {
                         guard self.accepts(scope) else { return }
                         self.isPreparingImageContext = false

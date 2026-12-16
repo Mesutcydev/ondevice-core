@@ -231,7 +231,7 @@ struct VLMCapabilities: Equatable {
     /// this reason if no recovery path is available.
     var incompatibilityReason: String {
         guard !isLensPipelineCompatible else { return "" }
-        return "The \(modelDisplayName) family (\(architecture)) has a known issue in the underlying mlx-swift-examples library — its prompt template doesn't agree with the encoder's tile count, which crashes on inference. SmolVLM2-500M (Q8 GGUF) ships bundled with the app and works through llama.cpp instead; Qwen3-VL-2B/4B/8B work too on Pro/Max devices."
+        return "The \(modelDisplayName) family (\(architecture)) has a known issue in the underlying mlx-swift-examples library — its prompt template doesn't agree with the encoder's tile count, which crashes on inference. SmolVLM2-500M (Q8 GGUF) is available on demand in the Download Center and works through llama.cpp instead; Qwen3-VL-2B/4B/8B work too on Pro/Max devices."
     }
 
     /// True when this architecture is the SmolVLM family (smolvlm /

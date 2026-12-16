@@ -116,10 +116,19 @@ struct ODLensView: View {
             store.send(.selectLensModel)
         } label: {
             HStack(spacing: ODLayout.labelGap) {
-                Image(systemName: "cube")
-                    .font(.body)
-                    .foregroundStyle(store.lensModelInstalled ? ODPalette.secondary : Color.orange)
-                    .accessibilityHidden(true)
+                if store.lensModelInstalled {
+                    ODModelBrandLogo(
+                        name: store.lensModelName,
+                        size: 20,
+                        fallbackSymbol: "cube",
+                        fallbackStyle: ODPalette.secondary
+                    )
+                } else {
+                    Image(systemName: "cube")
+                        .font(.body)
+                        .foregroundStyle(Color.orange)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: ODLayout.unit) {
                     // Eligibility decides the headline: a requirement never
                     // appears under a named, selectable model.

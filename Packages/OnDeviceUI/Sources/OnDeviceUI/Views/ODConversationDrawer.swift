@@ -111,17 +111,19 @@ private struct ODSidebarDestinations: View {
 
     @Environment(\.locale) private var locale
     @State private var gridWidth: CGFloat = 0
+    @State private var fitsThreeColumns = true
 
     /// Whether every label fits a three-column tile once it has scaled down as
     /// far as the tile allows. Longer translations, such as "Студия
     /// изображений" or "Estudio de imágenes", would otherwise be cut off.
-    private var labelsFitThreeColumns: Bool {
-        guard gridWidth > 0 else { return true }
+    /// Cached in `@State` so body evaluations never measure fonts/strings per render.
+    private func computeFitsThreeColumns(width: CGFloat, items: [(title: String, symbol: String, tab: ODTab, id: String)]) -> Bool {
+        guard width > 0 else { return true }
         let spacing = ODLayout.elementGap
-        let textWidth = (gridWidth - 2 * spacing) / 3 - 2 * ODLayout.elementGap
+        let textWidth = (width - 2 * spacing) / 3 - 2 * ODLayout.elementGap
         let base = UIFont.preferredFont(forTextStyle: .caption1)
         let font = UIFont.systemFont(ofSize: base.pointSize, weight: .medium)
-        let widest = destinations.map { item -> CGFloat in
+        let widest = items.map { item -> CGFloat in
             var resource = ODLocalizedString(key: item.title)
             resource.locale = locale
             return (String(localized: resource) as NSString).size(withAttributes: [.font: font]).width
@@ -130,8 +132,8 @@ private struct ODSidebarDestinations: View {
     }
 
     var body: some View {
-        let count = usesListLayout || typeSize.isAccessibilitySize ? 1 : (labelsFitThreeColumns ? 3 : 2)
         let items = destinations
+        let count = usesListLayout || typeSize.isAccessibilitySize ? 1 : (fitsThreeColumns ? 3 : 2)
         VStack(spacing: usesListLayout ? ODLayout.unit : ODLayout.elementGap) {
             // Rows of `count`; a shorter last row stretches its tiles so every row fills the width.
             ForEach(Array(stride(from: 0, to: items.count, by: count)), id: \.self) { start in
@@ -146,7 +148,23 @@ private struct ODSidebarDestinations: View {
                 }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
+            gridWidth = newWidth
+            let fits = computeFitsThreeColumns(width: newWidth, items: destinations)
+            if fitsThreeColumns != fits { fitsThreeColumns = fits }
+        }
+        .onChange(of: locale) { _, _ in
+            let fits = computeFitsThreeColumns(width: gridWidth, items: destinations)
+            if fitsThreeColumns != fits { fitsThreeColumns = fits }
+        }
+        .onChange(of: typeSize) { _, _ in
+            let fits = computeFitsThreeColumns(width: gridWidth, items: destinations)
+            if fitsThreeColumns != fits { fitsThreeColumns = fits }
+        }
+        .onChange(of: items.count) { _, _ in
+            let fits = computeFitsThreeColumns(width: gridWidth, items: destinations)
+            if fitsThreeColumns != fits { fitsThreeColumns = fits }
+        }
     }
 }
 

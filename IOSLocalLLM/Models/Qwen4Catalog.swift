@@ -106,7 +106,8 @@ enum Qwen4Catalog {
         String(format: "Qwen4-35B-A3B-NVFP4-Q8T-%05d-of-00006.gguf", $0)
     }
     static let nvfp4Q8TBytes: Int64 = 43_873_845_440
-    static let nvfp4Q8TFileAllowlist = nvfp4Q8TFilenames + ["LICENSE", "README.md"]
+    // Hugme06/Qwen4-35B-A3B-NVFP4-GGUF ships README.md and no separate LICENSE file.
+    static let nvfp4Q8TFileAllowlist = nvfp4Q8TFilenames + ["README.md"]
 
     // ── LES in-place variant ────────────────────────────────────────────────
     // Same weights, byte-moved into the LES expert-major layout (per-layer I8
@@ -123,7 +124,7 @@ enum Qwen4Catalog {
     }
     // Sum of the six published shard sizes at b50fdb3f.
     static let nvfp4Q8TLESBytes: Int64 = 43_874_603_712
-    static let nvfp4Q8TLESFileAllowlist = nvfp4Q8TLESFilenames + ["LICENSE", "README.md"]
+    static let nvfp4Q8TLESFileAllowlist = nvfp4Q8TLESFilenames + ["README.md"]
 
     /// The 12 GB minimum RAM gate applies to the UD-IQ1_S preset row and to
     /// bare custom downloads of the shared repo — but never to the 4-bit

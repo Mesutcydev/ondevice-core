@@ -390,63 +390,102 @@ public struct ODModelMenuLabel: View {
     private let preservesName: Bool
     private let conversationTitle: String?
     private let status: ODRuntimeStatus
+    private let resolvedBrand: ODModelBrand?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     public init(displayName: String, metadata: String? = nil, preservesName: Bool = false,
-                conversationTitle: String? = nil, status: ODRuntimeStatus = .idle) {
+                conversationTitle: String? = nil, status: ODRuntimeStatus = .idle,
+                vendor: String? = nil, modelIdentifier: String? = nil,
+                brand: ODModelBrand? = nil) {
         self.status = status
         self.displayName = displayName
         self.metadata = metadata
         self.preservesName = preservesName
         self.conversationTitle = conversationTitle
+        self.resolvedBrand = brand ?? ODModelBrand.resolve(
+            vendor: vendor,
+            name: displayName,
+            identifier: modelIdentifier
+        )
     }
 
     public var body: some View {
         let face: (title: String, size: String?, accessibleName: String) = preservesName
             ? (displayName, nil, displayName)
             : ODPresentation.modelFace(displayName: displayName, metadata: metadata)
-        HStack(spacing: 6) {
-            if conversationTitle == nil { statusDot }
+        let hasModel = !face.title.isEmpty
+        HStack(spacing: 7) {
+            if hasModel || status != .idle {
+                leadingMark(hasModel: hasModel)
+            }
             VStack(alignment: conversationTitle == nil ? .leading : .center, spacing: 1) {
                 if let conversationTitle, !typeSize.isAccessibilitySize {
                     Text(conversationTitle).font(.subheadline.weight(.semibold))
                         .foregroundStyle(ODPalette.text).lineLimit(1)
                 }
                 HStack(spacing: ODLayout.unit) {
-                    if conversationTitle != nil { statusDot }
-                    Text(odKey: face.title.isEmpty ? "Select model" : face.title)
+                    Text(odKey: hasModel ? face.title : "Select model")
                         .lineLimit(1).truncationMode(.tail)
                     if conversationTitle != nil, let size = face.size {
                         Text(size).lineLimit(1).layoutPriority(1)
                     }
                 }
-                .font(conversationTitle == nil ? .subheadline : .caption)
-                .foregroundStyle(ODPalette.secondary)
+                .font(conversationTitle == nil ? .subheadline.weight(.semibold) : .caption)
+                .foregroundStyle(conversationTitle == nil && hasModel ? ODPalette.text : ODPalette.secondary)
             }
             if conversationTitle == nil, let size = face.size {
                 Text(size)
-                    .font(.footnote)
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(ODPalette.secondary)
                     .lineLimit(1)
                     .layoutPriority(1)
             }
-            Image(systemName: "chevron.up.chevron.down")
+            Image(systemName: "chevron.down")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(ODPalette.secondary)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .frame(minHeight: ODLayout.minimumHit)
         .glassEffect(.regular.interactive(), in: Capsule())
     }
 
-    /// Green while weights are resident, pulsing while generating. The host's
-    /// status strip carries the same state as text, so the dot stays hidden.
-    private var statusDot: some View {
+    /// Brand icon on the leading edge, matching the compact model pill.
+    /// Shows a subtle green status badge at the corner only while weights are resident or generating.
+    @ViewBuilder
+    private func leadingMark(hasModel: Bool) -> some View {
+        let badgeSize: CGFloat = 18
+        if let brand = resolvedBrand {
+            ODModelBrandLogo(brand: brand, size: badgeSize, fallbackSymbol: nil)
+                .overlay(alignment: .bottomTrailing) {
+                    if status != .idle {
+                        statusBadge
+                            .offset(x: 2, y: 2)
+                    }
+                }
+        } else if status != .idle {
+            statusDot
+        } else if hasModel {
+            ODModelBrandLogo(brand: nil, size: 15, fallbackSymbol: "cube", fallbackStyle: ODPalette.secondary)
+        }
+    }
+
+    private var statusBadge: some View {
         Image(systemName: "circle.fill")
             .font(.system(size: 6))
-            .foregroundStyle(status == .idle ? ODPalette.secondary : Color.green)
+            .foregroundStyle(Color.green)
+            .symbolEffect(.pulse, isActive: status == .working)
+            .padding(1.25)
+            .background(Color(uiColor: .systemBackground).opacity(0.88), in: Circle())
+            .accessibilityHidden(true)
+    }
+
+    /// Fallback status dot when a model has no recognized brand logo.
+    private var statusDot: some View {
+        Image(systemName: "circle.fill")
+            .font(.system(size: 6.5))
+            .foregroundStyle(Color.green)
             .symbolEffect(.pulse, isActive: status == .working)
             .accessibilityHidden(true)
     }

@@ -263,6 +263,12 @@ struct OnboardingModelPickerView: View {
     ) -> some View {
         Button(action: action) {
             HStack(alignment: .top, spacing: StudioSpacing.m) {
+                ODModelBrandTile(
+                    vendor: vendor == .generic ? nil : vendor.rawValue,
+                    name: title,
+                    fallbackSymbol: "cube",
+                    size: 36
+                )
                 VStack(alignment: .leading, spacing: StudioSpacing.s) {
                     Text(title).font(.body.weight(.medium)).foregroundStyle(ODPalette.text)
                     Text(summary).font(.footnote).foregroundStyle(.secondary)

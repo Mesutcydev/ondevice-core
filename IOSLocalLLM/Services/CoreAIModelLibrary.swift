@@ -53,7 +53,8 @@ enum CoreAIModelLibrary {
             estimatedMemoryBytes: isChat ? pack.assistantModel.approxRAMBytes : nil,
             isDownloadPaused: paused,
             summary: macOnly ? "Typed decisions · Mac Core AI pack" : pack.subtitle,
-            vendor: "Core AI", badges: macOnly ? ["Core AI", "Mac only"] : ["Core AI", kind.title]
+            vendor: ODModelBrand.resolve(name: pack.displayName, identifier: pack.hfRepo)?.rawValue ?? "Core AI",
+            badges: macOnly ? ["Core AI", "Mac only"] : ["Core AI", kind.title]
         )
     }
 }

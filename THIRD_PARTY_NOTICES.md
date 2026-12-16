@@ -14,6 +14,7 @@ does not replace the licenses of the components below.
 | Edge0 native foundation | `IOSLocalLLM/Services/Runtime/Edge0/` | MIT (original Swift implementation) |
 | Apple Core AI model runtime | `Packages/coreai-models/` | [BSD-3-Clause](LICENSES/CoreAI-Models-BSD-3-Clause.txt) |
 | OpenMono typeface (Regular/Medium/SemiBold/Bold) | `IOSLocalLLM/Fonts/` | [SIL OFL 1.1](LICENSES/OpenMono-SIL-OFL-1.1.txt) |
+| LobeHub AI model & provider SVG icons (`@lobehub/icons-static-svg` 1.107.0; `qwen-color.svg` from 1.50.0) | `Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/DesignAssets.xcassets/ModelBrands/` | [MIT](LICENSES/LobeHub-Icons-MIT.txt) (trademarks remain property of their respective owners) |
 
 The MIT license for iOS Local LLM applies only to the original changes and
 integration around these components.
@@ -345,23 +346,32 @@ use restrictions remain release checks described in the App Store audit.
 
 - Quantization publisher: Unsloth; https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF
 - Base model: Qwen/Qwen4-35B-A3B (Alibaba Qwen Team, Apache-2.0).
-- Audited revision: `85a51187d937d87d799be9a10fa30732ee31432c`.
+- Audited revisions: `85a51187d937d87d799be9a10fa30732ee31432c` (`UD-IQ1_S`)
+  and `3260a77d6f04ad2a5b227b1915b6a1d148140fad` (`UD-Q4_K_XL`, Mac only).
 - License: [Apache-2.0](LICENSES/Models/Qwen4-35B-A3B-LICENSE.txt).
 - Optional downloaded weights are not included in this source distribution. The
   downloader fetches only the two `UD-IQ1_S` split shards
   (`UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf` and
-  `UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf`), `LICENSE`, and
-  `README.md`.
-- The runtime executes `qwen4exp` via upstream `llama.cpp` `b13145` with the
-  tracked `Patches/llama.cpp-b13032-ptq1_0.patch` and
-  `Patches/llama.cpp-b13145-apple-moe-prefill.patch`
-  (`scripts/build_qwen4_runtime.sh`); no publisher Python code is shipped.
-- NVFP4 Q8-trunk variant (optional download): the project maintainer's GGUF
-  conversion, https://huggingface.co/Hugme06/Qwen4-35B-A3B-NVFP4-GGUF, of
-  RadixArk/Qwen4-35B-A3B-NVFP4 (NVIDIA Model Optimizer NVFP4, Apache-2.0). Audited
-  revision `5199bf8c4228cda730d5dc10a5708c53498ecb23`; the downloader fetches
-  only the six `Qwen4-35B-A3B-NVFP4-Q8T-*-of-00006.gguf` shards and `README.md`.
-  Same base model and license as above.
+  `UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf`), or on Mac the two
+  `UD-Q4_K_XL` split shards, plus `LICENSE` and `README.md`.
+- The runtime executes `qwen4exp` via upstream `llama.cpp` `b13145` (MIT,
+  including vendored MIT-licensed `nlohmann/json` and `cpp-httplib` built from
+  upstream `vendor/`) with the tracked patches
+  `Patches/llama.cpp-b13032-ptq1_0.patch`,
+  `Patches/llama.cpp-b13145-apple-moe-prefill.patch`,
+  `Patches/llama.cpp-b13145-metal-event-timeout.patch`,
+  `Patches/llama.cpp-b13145-tokai-spec-shim.patch`, and
+  `Patches/llama.cpp-b13145-les-inplace.patch` (LES in-place expert layout
+  grafted from MIT-licensed `tc-mb/llama.cpp-omni` @ `76819dd`;
+  `scripts/build_qwen4_runtime.sh`); no publisher Python code is shipped.
+- NVFP4 Q8-trunk & LES streamed-experts variants (optional download): the
+  project maintainer's GGUF conversion,
+  https://huggingface.co/Hugme06/Qwen4-35B-A3B-NVFP4-GGUF, of
+  RadixArk/Qwen4-35B-A3B-NVFP4 (NVIDIA Model Optimizer NVFP4, Apache-2.0).
+  Audited revision `b50fdb3f2ae4f188b42e325f92dcd30e642206e6`; the downloader
+  fetches either the six `Qwen4-35B-A3B-NVFP4-Q8T-*-of-00006.gguf` shards or
+  the six `Qwen4-35B-A3B-NVFP4-Q8T-LES-*-of-00006.gguf` shards, plus `LICENSE`
+  and `README.md`. Same base model and license as above.
 
 ### MiniCPM5-15B-A2.5B (optional download, GGUF)
 

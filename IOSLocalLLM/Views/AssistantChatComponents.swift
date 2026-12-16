@@ -7,6 +7,7 @@ struct AssistantRuntimeDetailsSheet: View {
     let liveMoECacheBytes: Int
     let liveMoECacheIsManual: Bool
     let liveAvailableBytes: Int64
+    let liveUsesLESLayout: Bool
     let onSwitchModel: () -> Void
     let onToggleFastMode: () -> Void
 
@@ -29,11 +30,13 @@ struct AssistantRuntimeDetailsSheet: View {
                     LabeledContent("Thermal", value: thermalStatus)
                 }
                 Section {
-                    LabeledContent("Expert cache", value: expertCacheSummary)
-                    LabeledContent("Memory available", value: liveAvailableBytes.formattedBytes)
+                    if showsMoECacheControls {
+                        LabeledContent("Expert cache", value: expertCacheSummary)
+                    }
+                    LabeledContent("Memory available", value: displayedAvailableBytes.formattedBytes)
                     // LES models page experts in from storage and always run
                     // with the cache off, so the size picker would do nothing.
-                    if model.id != Qwen4Catalog.nvfp4Q8TLESPresetID {
+                    if showsMoECacheControls && !isLESModel {
                         Picker("Expert cache size", selection: $appSettings.assistantExpertCacheOverrideMiB) {
                             Text("Auto").tag(0)
                             Text("256 MB").tag(256)
@@ -48,7 +51,13 @@ struct AssistantRuntimeDetailsSheet: View {
                 } header: {
                     Text("Performance")
                 } footer: {
-                    Text("Expert cache keeps hot MoE experts in Metal RAM so streamed experts load faster. Auto picks the largest Jetsam-safe budget; a manual size is clamped into the same safe envelope. Reload the model to apply.")
+                    if showsMoECacheControls {
+                        if isLESModel {
+                            Text("LES models page routed experts directly from storage on demand, so the Metal expert cache stays off.")
+                        } else {
+                            Text("Expert cache keeps hot MoE experts in Metal RAM so streamed experts load faster. Auto picks the largest Jetsam-safe budget; a manual size is clamped into the same safe envelope. Reload the model to apply.")
+                        }
+                    }
                 }
                 if showsFastModeToggle {
                     Section {
@@ -93,7 +102,27 @@ struct AssistantRuntimeDetailsSheet: View {
             || model.id == Qwen4Catalog.udIQ1SPresetID
     }
 
+    private var isLESModel: Bool {
+        liveUsesLESLayout || model.id == Qwen4Catalog.nvfp4Q8TLESPresetID
+    }
+
+    private var showsMoECacheControls: Bool {
+        model.runtime == .llamaCpp && (
+            liveMoECacheBytes > 0
+                || liveUsesLESLayout
+                || Qwen4Catalog.isFamily(model.id)
+                || Qwen4Catalog.isFamily(model.repoID)
+                || MiniCPM5Catalog.isFamily(model.id)
+                || MiniCPM5Catalog.isFamily(model.repoID)
+        )
+    }
+
+    private var displayedAvailableBytes: Int64 {
+        liveAvailableBytes > 0 ? liveAvailableBytes : MemoryAdvisor.availableMemoryForModel
+    }
+
     private var expertCacheSummary: String {
+        if isLESModel { return "Off (LES paged)" }
         guard liveMoECacheBytes > 0 else { return "Not active" }
         // What the loaded model actually uses; a picker change applies on reload.
         let mode = liveMoECacheIsManual ? "Manual" : "Auto"

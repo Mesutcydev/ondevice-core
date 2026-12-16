@@ -10,10 +10,17 @@ path = [
   "!IOSLocalLLM/Vendor/StableDiffusion/**",
   "!IOSLocalLLM/Resources/Voice/cmudict.txt",
   "!IOSLocalLLM/Services/FastVLM.swift",
+  "!Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/DesignAssets.xcassets/ModelBrands/**",
   "!LICENSES/**"
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Mesut and iOS Local LLM contributors"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/DesignAssets.xcassets/ModelBrands/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2023 LobeHub"
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]

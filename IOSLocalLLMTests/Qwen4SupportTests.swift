@@ -38,11 +38,12 @@ final class Qwen4SupportTests: XCTestCase {
     // MARK: - NVFP4 Q8-trunk preset (published Hugme06 repo)
 
     func test_qwen4NVFP4Q8TCatalogMetadata() {
-        // Six coordinated shards + license + README; engram-style extras out.
+        // Six coordinated shards + README (repo has no separate LICENSE file); engram-style extras out.
         XCTAssertEqual(Qwen4Catalog.nvfp4Q8TFilenames.count, 6)
         XCTAssertEqual(Qwen4Catalog.nvfp4Q8TFilenames.first, "Qwen4-35B-A3B-NVFP4-Q8T-00001-of-00006.gguf")
         XCTAssertEqual(Qwen4Catalog.nvfp4Q8TFilenames.last, "Qwen4-35B-A3B-NVFP4-Q8T-00006-of-00006.gguf")
-        XCTAssertEqual(Qwen4Catalog.nvfp4Q8TFileAllowlist.count, 8)
+        XCTAssertEqual(Qwen4Catalog.nvfp4Q8TFileAllowlist.count, 7)
+        XCTAssertEqual(Qwen4Catalog.nvfp4Q8TLESFileAllowlist.count, 7)
         XCTAssertEqual(Qwen4Catalog.nvfp4Q8TBytes, 43_873_845_440)
         XCTAssertFalse(HFModelDownloadManager.matchesAllowlist("engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file", rules: Qwen4Catalog.nvfp4Q8TFileAllowlist))
 
@@ -684,5 +685,212 @@ final class Qwen4SupportTests: XCTestCase {
             moeCacheBytes: 0, availableMemory: 700_000_000,
             hasSidecar: true, thermalState: .nominal, lowPowerMode: false
         ).enabled)
+    }
+
+    // MARK: - LES probe, hybrid trunk sizing, container reconciliation, telemetry, ceiling
+
+    func test_lesLayoutProbeHandlesSmallHeadersAndStringArrays() throws {
+        func appendU32(_ d: inout Data, _ v: UInt32) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { d.append(contentsOf: $0) }
+        }
+        func appendU64(_ d: inout Data, _ v: UInt64) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { d.append(contentsOf: $0) }
+        }
+        func appendStr(_ d: inout Data, _ s: String) {
+            let utf8 = Data(s.utf8)
+            appendU64(&d, UInt64(utf8.count))
+            d.append(utf8)
+        }
+        func makeSmallGGUF(includeLES: Bool, lesIsString: Bool = true) -> Data {
+            var d = Data("GGUF".utf8)
+            appendU32(&d, 3) // version
+            appendU64(&d, 0) // n_tensors
+            appendU64(&d, includeLES ? 3 : 2) // n_kvs
+            // KV 0: string
+            appendStr(&d, "general.architecture")
+            appendU32(&d, 8)
+            appendStr(&d, "qwen4exp")
+            // KV 1: string array (vocab-like)
+            appendStr(&d, "tokenizer.ggml.tokens")
+            appendU32(&d, 9)
+            appendU32(&d, 8)
+            appendU64(&d, 2)
+            appendStr(&d, "<bos>")
+            appendStr(&d, "<eos>")
+            if includeLES {
+                appendStr(&d, "les.moe.layout")
+                if lesIsString {
+                    appendU32(&d, 8)
+                    appendStr(&d, #"{"layout":"expert_major_packed","layers":[]}"#)
+                } else {
+                    appendU32(&d, 4) // uint32 — invalid type
+                    appendU32(&d, 1)
+                }
+            }
+            return d
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("les-probe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let lesURL = dir.appendingPathComponent("small-les.gguf")
+        let lesData = makeSmallGGUF(includeLES: true)
+        XCTAssertLessThan(lesData.count, 4096)
+        try lesData.write(to: lesURL)
+        XCTAssertTrue(LESLayoutProbe.declaresLESLayout(at: lesURL))
+
+        let badTypeURL = dir.appendingPathComponent("bad-type.gguf")
+        try makeSmallGGUF(includeLES: true, lesIsString: false).write(to: badTypeURL)
+        XCTAssertFalse(LESLayoutProbe.declaresLESLayout(at: badTypeURL))
+
+        let plainURL = dir.appendingPathComponent("plain.gguf")
+        try makeSmallGGUF(includeLES: false).write(to: plainURL)
+        XCTAssertFalse(LESLayoutProbe.declaresLESLayout(at: plainURL))
+    }
+
+    func test_estimatedHybridMetalTrunkBytesReflectsNVFP4AndQ4KXL() {
+        XCTAssertEqual(
+            GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(isMiniCPM5MoE: true),
+            1_500_000_000
+        )
+        XCTAssertEqual(
+            GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(isMiniCPM5MoE: false),
+            2_500_000_000
+        )
+        XCTAssertEqual(
+            GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(
+                isMiniCPM5MoE: false, isQwen4NVFP4Q8T: true
+            ),
+            3_700_000_000
+        )
+        XCTAssertEqual(
+            GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(
+                isMiniCPM5MoE: false, isQwen4Q4KXL: true
+            ),
+            7_200_000_000
+        )
+    }
+
+    func test_reconciledDestinationPreservesIsolatedStorageDirectoryAcrossContainerMove() {
+        #if QWEN4_RUNTIME
+        let oldContainer = URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/00000000-0000-0000-0000-000000000000/Documents/LLMModels")
+        let lesRecord = InstalledModelRecord(
+            id: UUID(),
+            repoID: Qwen4Catalog.nvfp4Q8TRepoID,
+            displayName: "Qwen4 LES",
+            localURL: oldContainer.appendingPathComponent(Qwen4Catalog.nvfp4Q8TLESStorageDirectoryName),
+            engine: .llamaCpp,
+            capabilities: [],
+            architecture: "qwen4exp",
+            quantization: nil,
+            parameterCount: 35,
+            installedAt: Date(),
+            validationState: .valid,
+            downloadBytes: Qwen4Catalog.nvfp4Q8TLESBytes
+        )
+        XCTAssertEqual(
+            ModelDownloadCenter.reconciledDestination(for: lesRecord).lastPathComponent,
+            Qwen4Catalog.nvfp4Q8TLESStorageDirectoryName
+        )
+
+        let q4Record = InstalledModelRecord(
+            id: UUID(),
+            repoID: Qwen4Catalog.udIQ1SRepoID,
+            displayName: "Qwen4 Q4",
+            localURL: oldContainer.appendingPathComponent(Qwen4Catalog.udQ4KXLStorageDirectoryName),
+            engine: .llamaCpp,
+            capabilities: [],
+            architecture: "qwen4exp",
+            quantization: nil,
+            parameterCount: 35,
+            installedAt: Date(),
+            validationState: .valid,
+            downloadBytes: Qwen4Catalog.udQ4KXLTotalBytes
+        )
+        XCTAssertEqual(
+            ModelDownloadCenter.reconciledDestination(for: q4Record).lastPathComponent,
+            Qwen4Catalog.udQ4KXLStorageDirectoryName
+        )
+        #endif
+    }
+
+    func test_systemSnapshotAdmissionCeilingRespectsDeviceClassAndEntitlement() {
+        // 8 GB iPhone stays capped at 6.2 GB even with the entitlement.
+        XCTAssertEqual(
+            SystemSnapshot.admissionCeiling(
+                totalRAM: 8_000_000_000, isPhone: true, hasIncreasedMemoryEntitlement: true
+            ),
+            MemoryAdvisor.maximumIPhoneProcessCeiling
+        )
+        // 12 GB iPhone gets 8.5 GB with the entitlement, 6.2 GB without.
+        XCTAssertEqual(
+            SystemSnapshot.admissionCeiling(
+                totalRAM: 12_000_000_000, isPhone: true, hasIncreasedMemoryEntitlement: true
+            ),
+            MemoryAdvisor.maximumHighMemoryIPhoneProcessCeiling
+        )
+        XCTAssertEqual(
+            SystemSnapshot.admissionCeiling(
+                totalRAM: 12_000_000_000, isPhone: true, hasIncreasedMemoryEntitlement: false
+            ),
+            MemoryAdvisor.maximumIPhoneProcessCeiling
+        )
+        // Mac uses physical RAM minus OS reserve regardless of provisioning profile.
+        XCTAssertEqual(
+            SystemSnapshot.admissionCeiling(
+                totalRAM: 36_000_000_000, isPhone: false, hasIncreasedMemoryEntitlement: false
+            ),
+            34_500_000_000
+        )
+    }
+
+    func test_moeCacheTelemetryLineFilterMatchesInitAndTeardownOnly() {
+        XCTAssertTrue(LlamaCppVLM.isMoECacheTelemetryLine(
+            "llama_moe_cache: MTL0: hits = 120, misses = 30 (0 on the CPU), hit rate = 80.00%, uploaded = 140.00 MiB"
+        ))
+        XCTAssertTrue(LlamaCppVLM.isMoECacheTelemetryLine(
+            "moe_cache_reader: reading the uploaded experts with direct I/O, 4 threads, 2 pinned slots of 16 MiB per device"
+        ))
+        XCTAssertTrue(LlamaCppVLM.isMoECacheTelemetryLine(
+            "impl:       MTL0 MoE cache size =  2048.00 MiB for 18000.00 MiB of host experts, 0% of the misses on the CPU"
+        ))
+        XCTAssertTrue(LlamaCppVLM.isMoECacheTelemetryLine(
+            "impl: 18.00 GiB of mmap'd host experts, 5.20 GiB of memory available, direct I/O enabled"
+        ))
+        XCTAssertFalse(LlamaCppVLM.isMoECacheTelemetryLine("impl: some unrelated internal message"))
+        XCTAssertFalse(LlamaCppVLM.isMoECacheTelemetryLine("user prompt text mentioning llama_moe_cache"))
+    }
+
+    @MainActor
+    func test_qwen4NVFP4CheckIfReadySucceedsWithoutLicenseOrReadme() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qwen4-ready-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let downloader = HFModelDownloadManager(
+            repoID: Qwen4Catalog.nvfp4Q8TRepoID,
+            destination: dir,
+            branch: Qwen4Catalog.nvfp4Q8TLESRevision,
+            fileAllowlist: Qwen4Catalog.nvfp4Q8TLESFilenames + ["LICENSE", "README.md"]
+        )
+
+        // Missing shards stay idle.
+        for name in Qwen4Catalog.nvfp4Q8TLESFilenames.dropLast() {
+            try Data("shard".utf8).write(to: dir.appendingPathComponent(name))
+        }
+        downloader.checkIfReady()
+        XCTAssertEqual(downloader.state, .idle)
+
+        // All 6 shards present — even with no LICENSE or README.md — must report `.ready`.
+        if let last = Qwen4Catalog.nvfp4Q8TLESFilenames.last {
+            try Data("shard".utf8).write(to: dir.appendingPathComponent(last))
+        }
+        downloader.checkIfReady()
+        XCTAssertEqual(downloader.state, .ready)
+        XCTAssertEqual(downloader.totalBytes, Int64(Qwen4Catalog.nvfp4Q8TLESFilenames.count * 5))
     }
 }

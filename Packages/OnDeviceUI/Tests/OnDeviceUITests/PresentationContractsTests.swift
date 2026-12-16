@@ -1,5 +1,7 @@
 import Testing
 import Foundation
+import SwiftUI
+import UIKit
 @testable import OnDeviceUI
 
 @MainActor
@@ -252,6 +254,137 @@ struct PresentationContractsTests {
         for kind in ODModelKind.allCases {
             #expect(!kind.usageHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+    }
+
+    @Test func drawerDragTracksOneToOneAndRubberBandsPastOpenEdge() {
+        let width: CGFloat = 300
+        // LTR 1:1 tracking inside [0, 1]
+        #expect(ODDrawerPhysics.dragProgress(startProgress: 0, translation: 150, width: width, direction: 1) == 0.5)
+        // Clamps cleanly at the closed bezel edge
+        #expect(ODDrawerPhysics.dragProgress(startProgress: 0.2, translation: -200, width: width, direction: 1) == 0)
+        // Progressive rubber-banding past fully open, bounded by maxOvershootProgress
+        let slightOver = ODDrawerPhysics.dragProgress(startProgress: 1, translation: 40, width: width, direction: 1)
+        let farOver = ODDrawerPhysics.dragProgress(startProgress: 1, translation: 400, width: width, direction: 1)
+        #expect(slightOver > 1 && slightOver < farOver)
+        #expect(farOver <= 1 + ODDrawerPhysics.maxOvershootProgress)
+        // RTL mirrors drag direction seamlessly
+        #expect(ODDrawerPhysics.dragProgress(startProgress: 0, translation: -150, width: width, direction: -1) == 0.5)
+        #expect(ODDrawerPhysics.dragProgress(startProgress: 1, translation: 150, width: width, direction: -1) == 0.5)
+    }
+
+    @Test func drawerFlickProjectionAndVelocityHandoffMatchIntent() {
+        let width: CGFloat = 300
+        // Quick flick right from small progress opens the drawer
+        #expect(ODDrawerPhysics.shouldOpen(currentProgress: 0.15, velocity: 1200, width: width, direction: 1))
+        // Quick flick left from near-open closes the drawer
+        #expect(!ODDrawerPhysics.shouldOpen(currentProgress: 0.85, velocity: -1200, width: width, direction: 1))
+        // Slow release without velocity snaps to nearest edge
+        #expect(!ODDrawerPhysics.shouldOpen(currentProgress: 0.45, velocity: 0, width: width, direction: 1))
+        #expect(ODDrawerPhysics.shouldOpen(currentProgress: 0.55, velocity: 0, width: width, direction: 1))
+        // RTL flick left opens; flick right closes
+        #expect(ODDrawerPhysics.shouldOpen(currentProgress: 0.15, velocity: -1200, width: width, direction: -1))
+        #expect(!ODDrawerPhysics.shouldOpen(currentProgress: 0.85, velocity: 1200, width: width, direction: -1))
+
+        // Positive velocity toward target yields positive normalized spring velocity
+        let openVelocity = ODDrawerPhysics.normalizedInitialVelocity(
+            velocity: 900, currentProgress: 0.25, targetProgress: 1.0, width: width, direction: 1
+        )
+        #expect(openVelocity > 0 && openVelocity <= ODDrawerPhysics.maxNormalizedVelocity)
+        let closeVelocity = ODDrawerPhysics.normalizedInitialVelocity(
+            velocity: -900, currentProgress: 0.75, targetProgress: 0.0, width: width, direction: 1
+        )
+        #expect(closeVelocity > 0 && closeVelocity <= ODDrawerPhysics.maxNormalizedVelocity)
+    }
+
+    @Test func drawerMidFlightSamplingAndMotionControllerStayContinuous() {
+        let mid = ODDrawerPhysics.sampledProgress(from: 0, to: 1, initialVelocity: 0, elapsed: 0.12)
+        #expect(mid > 0.1 && mid < 0.95)
+        let settled = ODDrawerPhysics.sampledProgress(from: 0, to: 1, initialVelocity: 0, elapsed: 1.5)
+        #expect(settled == 1)
+
+        let motion = ODDrawerMotion()
+        motion.snap(to: false)
+        #expect(!motion.isVisuallyActive)
+        motion.beginDrag()
+        motion.updateDrag(translation: 180, width: 300, direction: 1)
+        #expect(motion.isDragging)
+        #expect(abs(motion.progress - 0.6) < 0.001)
+        var committed: Bool?
+        motion.endDrag(velocity: 600, width: 300, direction: 1, reduceMotion: false) { committed = $0 }
+        #expect(committed == true)
+        #expect(!motion.isDragging)
+        #expect(motion.progress == 1)
+    }
+
+    @Test func workbenchMountsPanRecognizerAndTogglesDrawerWithoutCrashing() async {
+        let store = ODStore.demo()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        let host = UIHostingController(rootView: OnDeviceWorkbench(store: store))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
+
+        // Open and close drawer via store (hamburger tap & dismiss)
+        store.conversationsPresented = true
+        try? await Task.sleep(for: .milliseconds(80))
+        window.layoutIfNeeded()
+        #expect(store.conversationsPresented)
+
+        store.conversationsPresented = false
+        try? await Task.sleep(for: .milliseconds(80))
+        window.layoutIfNeeded()
+        #expect(!store.conversationsPresented)
+
+        // Verify stationary UIPanGestureRecognizer is installed in the hosted view tree
+        func findPanRecognizers(in view: UIView) -> [UIPanGestureRecognizer] {
+            var result = (view.gestureRecognizers ?? []).compactMap { $0 as? UIPanGestureRecognizer }
+            for subview in view.subviews { result.append(contentsOf: findPanRecognizers(in: subview)) }
+            return result
+        }
+        let pans = findPanRecognizers(in: host.view)
+        #expect(pans.contains { $0.maximumNumberOfTouches == 1 && $0.delegate != nil })
+    }
+
+    @Test func everyModelBrandAssetResolvesFromModuleBundle() {
+        for brand in ODModelBrand.allCases {
+            if let assetName = brand.assetName {
+                let image = UIImage(named: assetName, in: .module, with: nil)
+                #expect(image != nil, "Missing or invalid asset \(assetName) for \(brand.rawValue)")
+            } else {
+                #expect(brand == .apple)
+            }
+        }
+    }
+
+    @Test func modelBrandResolvesModelFamilyBeforePackagingOrg() {
+        // Model-family names beat packaging/quantizer orgs (mlx-community, unsloth, Core AI)
+        #expect(ODModelBrand.resolve(vendor: "mlxCommunity", name: "Qwen3-4B 2507", identifier: "mlx-community/Qwen3-4B-Instruct-2507-4bit") == .qwen)
+        #expect(ODModelBrand.resolve(vendor: "generic", name: "Qwen4 35B A3B (UD-IQ1_S)", identifier: "unsloth/Qwen4-35B-A3B-GGUF") == .qwen)
+        #expect(ODModelBrand.resolve(vendor: "Core AI", name: "Qwen3 0.6B · Official iOS", identifier: "mlboydaisuke/qwen3-0.6b-CoreAI-official") == .qwen)
+        #expect(ODModelBrand.resolve(vendor: "mlxCommunity", name: "Llama 3.1 8B", identifier: "mlx-community/Llama-3.1-8B-Instruct-4bit") == .meta)
+        #expect(ODModelBrand.resolve(vendor: "mlxCommunity", name: "Gemma 2 2B", identifier: "mlx-community/gemma-2-2b-it-4bit") == .gemma)
+        #expect(ODModelBrand.resolve(vendor: "mlxCommunity", name: "Phi-3.5 Mini", identifier: "mlx-community/Phi-3.5-mini-instruct-4bit") == .microsoft)
+        #expect(ODModelBrand.resolve(vendor: "Core AI", name: "LFM2.5 1.2B Instruct", identifier: "mlboydaisuke/LFM2.5-1.2B-CoreAI") == .liquid)
+        #expect(ODModelBrand.resolve(vendor: "Core AI", name: "Granite 4.0-H 1B", identifier: "mlboydaisuke/granite-4.0-h-CoreAI") == .ibm)
+        #expect(ODModelBrand.resolve(vendor: "Core AI", name: "Nemotron 3 Nano 4B", identifier: "mlboydaisuke/Nemotron-3-Nano-4B-CoreAI") == .nvidia)
+        #expect(ODModelBrand.resolve(vendor: "Core AI", name: "Youtu LLM 2B", identifier: "mlboydaisuke/Youtu-LLM-2B-CoreAI") == .tencent)
+        #expect(ODModelBrand.resolve(vendor: "ggmlOrg", name: "SmolVLM2 500M", identifier: "ggml-org/SmolVLM2-500M-Video-Instruct-GGUF") == .huggingFace)
+        #expect(ODModelBrand.resolve(vendor: nil, name: "SDXL Turbo", identifier: "sdxl-turbo") == .stability)
+        #expect(ODModelBrand.resolve(vendor: "apple", name: "Apple Private Cloud", identifier: "apple-private-cloud") == .apple)
+
+        // API aggregator sub-models resolve to their underlying model brand, falling back to aggregator
+        #expect(ODModelBrand.resolve(vendor: "openRouter", name: "Claude Sonnet 4", identifier: "anthropic/claude-sonnet-4") == .claude)
+        #expect(ODModelBrand.resolve(vendor: "openRouter", name: "GPT-4o", identifier: "openai/gpt-4o") == .openai)
+        #expect(ODModelBrand.resolve(vendor: "openRouter", name: "DeepSeek R1", identifier: "deepseek/deepseek-r1") == .deepseek)
+        #expect(ODModelBrand.resolve(vendor: "openRouter", name: "Gemini 2.5 Pro", identifier: "google/gemini-2.5-pro") == .gemini)
+        #expect(ODModelBrand.resolve(vendor: "openRouter", name: "Grok 3", identifier: "x-ai/grok-3") == .grok)
+        #expect(ODModelBrand.resolve(vendor: "openRouterFree", name: "OpenRouter Free", identifier: "openrouter/free") == .openRouter)
+        #expect(ODModelBrand.resolve(vendor: "kimiCode", name: "Kimi K2", identifier: "kimi-k2") == .kimi)
+        #expect(ODModelBrand.resolve(vendor: "longCat", name: "LongCat", identifier: "longcat-flash") == .longCat)
+
+        // Unknown / custom models return nil so callers use category fallback icons
+        #expect(ODModelBrand.resolve(vendor: "custom", name: "My Local Fine-tune", identifier: "local/custom-7b") == nil)
     }
 
 }

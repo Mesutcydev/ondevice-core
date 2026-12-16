@@ -37,63 +37,68 @@ enum LESLayoutProbe {
         // touching the tensor data section. The buffer starts at file offset
         // 24 (right after the GGUF header), so the KV walk begins at buffer
         // offset 0.
+        let windowSize = 1 << 25
         var offset = 0
-        guard let buffer = read(handle, upTo: 1 << 25), buffer.count > offset else { return false }
+        guard let buffer = read(handle, upTo: windowSize), buffer.count > offset else { return false }
 
         func u64(_ o: Int) -> UInt64? {
-            guard o + 8 <= buffer.count else { return nil }
+            guard o >= 0, o + 8 <= buffer.count else { return nil }
             return buffer.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: o, as: UInt64.self) }
         }
         func u32(_ o: Int) -> UInt32? {
-            guard o + 4 <= buffer.count else { return nil }
+            guard o >= 0, o + 4 <= buffer.count else { return nil }
             return buffer.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: o, as: UInt32.self) }
         }
-        func string(_ o: Int) -> (String, Int)? {
-            guard let n = u64(o), n < (1 << 22), o + 8 + Int(n) <= buffer.count else { return nil }
-            let bytes = buffer.subdata(in: (o + 8)..<(o + 8 + Int(n)))
-            return (String(decoding: bytes, as: UTF8.self), o + 8 + Int(n))
+        func skipString(_ o: Int) -> Int? {
+            guard let n = u64(o), n < (1 << 22) else { return nil }
+            let next = o + 8 + Int(n)
+            guard next <= buffer.count else { return nil }
+            return next
+        }
+        func readString(_ o: Int) -> (String, Int)? {
+            guard let next = skipString(o) else { return nil }
+            let bytes = buffer.subdata(in: (o + 8)..<next)
+            return (String(decoding: bytes, as: UTF8.self), next)
         }
 
         let scalarSizes: [UInt32: Int] = [0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8]
-        var found = false
+        let truncatedWindow = buffer.count == windowSize
         for _ in 0..<nKVs {
-            guard let (key, afterKey) = string(offset), let kvType = u32(afterKey) else { return found }
+            guard let (key, afterKey) = readString(offset), let kvType = u32(afterKey) else { return false }
             offset = afterKey + 4
             switch kvType {
             case 8:
-                guard let (_, after) = string(offset) else { return found }
+                guard let after = skipString(offset) else { return false }
                 offset = after
             case 9:
-                guard let elementType = u32(offset), let count = u64(offset + 4) else { return found }
+                guard let elementType = u32(offset), let count = u64(offset + 4) else { return false }
                 offset += 12
                 if elementType == 8 {
-                    var ok = true
                     for _ in 0..<count {
-                        guard let (_, after) = string(offset) else { ok = false; break }
+                        guard let after = skipString(offset) else { return false }
                         offset = after
                     }
-                    if !ok { return found }
                 } else if let size = scalarSizes[elementType] {
-                    guard count < (1 << 30), offset + Int(count) * size <= buffer.count else { return found }
+                    guard count < (1 << 30), offset + Int(count) * size <= buffer.count else { return false }
                     offset += Int(count) * size
                 } else {
-                    return found
+                    return false
                 }
             default:
-                guard let size = scalarSizes[kvType] else { return found }
+                guard let size = scalarSizes[kvType] else { return false }
+                guard offset + size <= buffer.count else { return false }
                 offset += size
             }
             if key == "les.moe.layout" {
-                found = true
-                break
+                return kvType == 8
             }
-            if offset > buffer.count - 4096 {
-                // Grew past the window without finding the key — treat as a
-                // plain file rather than guessing.
-                return found
+            if truncatedWindow && offset > buffer.count - 4096 {
+                // Grew past the 32 MiB window without finding the key — treat
+                // as a plain file rather than guessing.
+                return false
             }
         }
-        return found
+        return false
     }
 
     private static func read(_ handle: FileHandle, upTo size: Int) -> Data? {

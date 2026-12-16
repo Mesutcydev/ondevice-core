@@ -46,6 +46,11 @@ struct MicDictationButton: View {
         }
         .onDisappear { authorizationRequestID = UUID(); dictation.stop() }
         .onChange(of: resetID) { _, _ in authorizationRequestID = UUID(); dictation.stop() }
+        .onReceive(ODBridge.shared.store.$conversationsPresented.removeDuplicates()) { presented in
+            guard presented else { return }
+            authorizationRequestID = UUID()
+            if dictation.isRecording { dictation.stop() }
+        }
         .alert("Microphone access needed",
                isPresented: $showDeniedSheet) {
             Button("Open Settings") {

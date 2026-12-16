@@ -446,9 +446,18 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
             return
         }
         if let allowlist = fileAllowlist {
-            // For each rule, ensure at least one matching file exists.
+            // Optional documentation/license entries (such as LICENSE or README.md)
+            // are fetched when present in the repo, but must never demote a complete
+            // model install back to `.idle` when a repository omits them.
+            let requiredRules = allowlist.filter { !Self.isOptionalAllowlistMetadataRule($0) }
+            let rulesToVerify = requiredRules.isEmpty ? allowlist : requiredRules
+            let expected = expectedSizesOnDisk()
+            var verifiedBytes: Int64 = 0
+            var verifiedFiles = 0
+
+            // For each required rule, ensure at least one matching file exists.
             // Directory rules (ending in '/') require the directory to be non-empty.
-            let allPresent = allowlist.allSatisfy { rule in
+            let allPresent = rulesToVerify.allSatisfy { rule in
                 let url = destination.appendingPathComponent(rule)
                 if rule.hasSuffix("/") {
                     var isDir: ObjCBool = false
@@ -463,15 +472,29 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
                         return fm.fileExists(
                             atPath: url.appendingPathComponent("coremldata.bin").path)
                     }
+                    verifiedFiles += 1
                     return true
                 }
                 guard fm.fileExists(atPath: url.path),
                       let attrs = try? fm.attributesOfItem(atPath: url.path),
-                      let size = attrs[.size] as? Int64 else { return false }
-                if let expected = expectedSizesOnDisk()[rule], expected > 0 {
-                    return size == expected
+                      let size = (attrs[.size] as? NSNumber)?.int64Value else { return false }
+                if let expectedSize = expected[rule], expectedSize > 0 {
+                    guard size == expectedSize else { return false }
+                } else {
+                    guard size > 0 else { return false }
                 }
-                return size > 0
+                verifiedBytes += size
+                verifiedFiles += 1
+                return true
+            }
+            if allPresent {
+                if verifiedBytes > 0 {
+                    totalBytes = verifiedBytes
+                    downloadedBytes = verifiedBytes
+                }
+                filesTotal = max(filesTotal, verifiedFiles)
+                filesDone = filesTotal
+                progress = 1
             }
             state = allPresent ? .ready : (UserDefaults.standard.bool(forKey: pausePreferenceKey) ? .paused : .idle)
         } else if fm.fileExists(atPath: destination.path) {
@@ -490,6 +513,16 @@ final class HFModelDownloadManager: ObservableObject, Identifiable {
                 : (UserDefaults.standard.bool(forKey: pausePreferenceKey) ? .paused : .idle)
         }
         if state == .ready { UserDefaults.standard.removeObject(forKey: pausePreferenceKey) }
+    }
+
+    /// Documentation and license files may be listed in `fileAllowlist` so they are
+    /// downloaded alongside weights when present, but their absence in a repository
+    /// or migrated folder must never hide an otherwise complete model from the library.
+    nonisolated static func isOptionalAllowlistMetadataRule(_ rule: String) -> Bool {
+        guard !rule.hasSuffix("/") else { return false }
+        let name = (rule as NSString).lastPathComponent.lowercased()
+        return name == "license" || name == "license.txt" || name == "license.md"
+            || name == "readme" || name == "readme.md" || name == "readme.txt"
     }
 
     /// Heuristic for "this directory holds a loadable model". Recognizes more

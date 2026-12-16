@@ -53,6 +53,27 @@ enum SystemSnapshot {
          MemoryAdvisor.deviceTotalRAM - MemoryAdvisor.nonResidentRAMEstimate)
     }
 
+    /// Admission ceiling that actually applies on this device class and
+    /// entitlement state: 12 GB+ iPhones get the raised ceiling only when
+    /// `increased-memory-limit` is present in both signature and profile;
+    /// <=8 GB iPhones stay capped at `maximumIPhoneProcessCeiling`, and Macs /
+    /// iPads use their physical headroom (`totalRAM - 1.5 GB`).
+    static nonisolated func admissionCeiling(
+        totalRAM: Int64,
+        isPhone: Bool,
+        hasIncreasedMemoryEntitlement: Bool
+    ) -> Int64 {
+        let ceiling = MemoryAdvisor.clampedProcessCeiling(
+            candidate: totalRAM,
+            totalRAM: totalRAM,
+            isPhone: isPhone
+        )
+        if isPhone && !hasIncreasedMemoryEntitlement {
+            return min(ceiling, MemoryAdvisor.maximumIPhoneProcessCeiling)
+        }
+        return ceiling
+    }
+
     /// Multi-line header for an exported diagnostics bundle.
     static func header() -> String {
         let mem = memory()
@@ -62,19 +83,22 @@ enum SystemSnapshot {
         lines.append("app: \(appVersion())")
         lines.append("device: \(deviceModelIdentifier()) · iOS \(osVersion())")
         lines.append("memory: \(mem.available.formattedBytes) avail of \(mem.total.formattedBytes) total")
-        // The per-app ceiling iOS enforces at admission is the raised
-        // ~8.5 GB (12 GB class) whenever the entitlement is granted; the
-        // instantaneous `footprint + available` fluctuates with system
-        // pressure and with the model resident, so print BOTH — the
-        // admission ceiling is the number that matters for load gating.
+        // Print both the admission ceiling that applies on this device class
+        // and the instantaneous kernel headroom + footprint.
         let memoryKey = "com.apple.developer.kernel.increased-memory-limit"
         let signed = (EntitlementsProbe.current[memoryKey] as? Bool) == true
         let profiled = (EntitlementsProbe.profile[memoryKey] as? Bool) == true
-        // Without the entitlement in both signature and profile the kernel
-        // keeps the standard limit, so report the bound that actually applies.
-        let ceiling = signed && profiled
-            ? MemoryAdvisor.maximumHighMemoryIPhoneProcessCeiling
-            : MemoryAdvisor.maximumIPhoneProcessCeiling
+        let isPhone: Bool
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        isPhone = UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        isPhone = false
+        #endif
+        let ceiling = admissionCeiling(
+            totalRAM: mem.total,
+            isPhone: isPhone,
+            hasIncreasedMemoryEntitlement: signed && profiled
+        )
         lines.append("app memory limit: admission ceiling \(ceiling.formattedBytes) · instantaneous \(mem.available.formattedBytes) available (footprint \(MemoryAdvisor.physFootprint.formattedBytes)) · increased-memory-limit: signature \(signed ? "yes" : "no"), profile \(profiled ? "yes" : "no")")
         lines.append("thermal: \(thermalState()) · low-power: \(lowPowerMode())")
         return lines.joined(separator: "\n")

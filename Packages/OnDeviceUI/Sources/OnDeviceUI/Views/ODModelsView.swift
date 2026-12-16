@@ -443,37 +443,6 @@ private struct ODModelIconTile: View {
     }
 }
 
-private struct ODModelBrandTile: View {
-    let vendor: String?
-    let fallback: String
-
-    private var mark: String? {
-        switch vendor {
-        case "qwen": return "Q"
-        case "meta": return "M"
-        case "google": return "G"
-        case "huggingFace", "ggmlOrg": return "H"
-        case "apple": return "A"
-        case "mistral": return "M"
-        default: return nil
-        }
-    }
-    var body: some View {
-        Group {
-            if let mark {
-                Text(mark).font(.title2.weight(.bold)).foregroundStyle(.white)
-            } else {
-                Image(systemName: fallback).font(.title3.weight(.semibold)).foregroundStyle(.white)
-            }
-        }
-        .frame(width: 48, height: 48)
-        // Ink plate like the app icon, so vendor marks sit inside the Token identity.
-        .background(ODPalette.iconInk, in: RoundedRectangle(cornerRadius: ODLayout.cornerSmall, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: ODLayout.cornerSmall, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5) }
-        .accessibilityHidden(true)
-    }
-}
-
 private struct ODModelBadge: View {
     let title: String
 
@@ -533,7 +502,14 @@ private struct ODModelCard: View {
             Button(action: onDetails) {
                 HStack(alignment: .top, spacing: ODLayout.labelGap) {
                     if !dynamicType.isAccessibilitySize {
-                        ODModelBrandTile(vendor: model.vendor, fallback: model.kind.symbol)
+                        ODModelBrandTile(
+                            vendor: model.vendor,
+                            name: model.name,
+                            identifier: model.id,
+                            fallbackSymbol: model.kind.symbol,
+                            size: 48,
+                            cornerRadius: ODLayout.cornerSmall
+                        )
                     }
                     VStack(alignment: .leading, spacing: ODLayout.unit) {
                         HStack(alignment: .firstTextBaseline, spacing: ODLayout.elementGap) {

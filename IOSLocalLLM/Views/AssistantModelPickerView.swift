@@ -1,4 +1,5 @@
 import SwiftUI
+import OnDeviceUI
 
 // MARK: - AssistantModelPickerView
 // Bottom-sheet picker that lets the user swap which model the chat tab uses.
@@ -407,11 +408,14 @@ struct AssistantModelPickerView: View {
                 }
             } label: {
                 HStack(spacing: StudioSpacing.m) {
-                    Image(systemName: model.runtime == .coreAI ? "cpu" : "internaldrive")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(T.accent)
-                        .frame(width: 34, height: 34)
-                        .background(T.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: StudioRadius.small))
+                    ODModelBrandTile(
+                        vendor: ModelVendor.infer(from: model.repoID).rawValue,
+                        name: model.displayName,
+                        identifier: model.repoID,
+                        fallbackSymbol: model.runtime == .coreAI ? "cpu" : "internaldrive",
+                        size: 34,
+                        cornerRadius: StudioRadius.small
+                    )
                     VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         Text(model.displayName)
                             .font(.body.weight(.semibold))
@@ -596,14 +600,14 @@ struct AssistantModelPickerView: View {
                 }
             } label: {
                 HStack(alignment: .top, spacing: StudioSpacing.s) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(T.accent)
-                        .frame(width: 48, height: 48)
-                        .background(
-                            RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
-                                .fill(T.accentSoft)
-                        )
+                    ODModelBrandTile(
+                        vendor: ModelVendor.infer(from: model.repoID).rawValue,
+                        name: model.displayName,
+                        identifier: model.repoID,
+                        fallbackSymbol: "sparkles",
+                        size: 48,
+                        cornerRadius: StudioRadius.panel
+                    )
 
                     VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                         HStack(alignment: .center, spacing: StudioSpacing.xs) {
@@ -712,7 +716,7 @@ struct AssistantModelPickerView: View {
             } label: {
                 VStack(alignment: .leading, spacing: StudioSpacing.m) {
                     HStack(alignment: .top, spacing: StudioSpacing.m) {
-                        KVendorThumb(vendor: vendor, size: .card)
+                        KVendorThumb(vendor: vendor, name: model.displayName, identifier: model.repoID, size: .card)
 
                         VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                             HStack(alignment: .center, spacing: StudioSpacing.xs) {

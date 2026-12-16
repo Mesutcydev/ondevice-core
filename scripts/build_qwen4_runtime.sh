@@ -43,7 +43,7 @@ shim_patch="${repository_root}/Patches/llama.cpp-b13145-tokai-spec-shim.patch"
 # only for GGUFs declaring les.moe.layout (minicpm5_moe / qwen4exp).
 les_patch="${repository_root}/Patches/llama.cpp-b13145-les-inplace.patch"
 commit="efa8709c5421c9c9303aeab8e3a30efa5534c118"
-release="b13145+ptq1_0+apple-moe-prefill"
+release="b13145+ptq1_0+apple-moe-prefill+les-inplace"
 source_sha256="af90706edad17f268e2213bd59de7ac8de953df4fde6f8755ef217f13d36ced4"
 cache_dir="${repository_root}/build/qwen4-port/cache"
 tree="${QWEN4_TREE:-${repository_root}/build/qwen4-port/llama.cpp}"
@@ -140,11 +140,12 @@ check_artifact() {
 }
 
 write_stamp() {
-  local sha perf_sha wait_sha shim_sha
+  local sha perf_sha wait_sha shim_sha les_sha
   sha="$(shasum -a 256 "$patch" | cut -d' ' -f1)"
   perf_sha="$(shasum -a 256 "$perf_patch" | cut -d' ' -f1)"
   wait_sha="$(shasum -a 256 "$wait_patch" | cut -d' ' -f1)"
   shim_sha="$(shasum -a 256 "$shim_patch" | cut -d' ' -f1)"
+  les_sha="$(shasum -a 256 "$les_patch" | cut -d' ' -f1)"
   mkdir -p "$dest"
   cat > "${dest}/runtime-version.json" <<EOF
 {
@@ -159,7 +160,9 @@ write_stamp() {
   "wait_patch": "Patches/llama.cpp-b13145-metal-event-timeout.patch",
   "wait_patch_sha256": "${wait_sha}",
   "shim_patch": "Patches/llama.cpp-b13145-tokai-spec-shim.patch",
-  "shim_patch_sha256": "${shim_sha}"
+  "shim_patch_sha256": "${shim_sha}",
+  "les_patch": "Patches/llama.cpp-b13145-les-inplace.patch",
+  "les_patch_sha256": "${les_sha}"
 }
 EOF
 }
@@ -223,6 +226,7 @@ check_tree
 [[ -f "$perf_patch" ]] || { echo "error: perf patch is missing: $perf_patch" >&2; exit 1; }
 [[ -f "$wait_patch" ]] || { echo "error: patch is missing: $wait_patch" >&2; exit 1; }
 [[ -f "$shim_patch" ]] || { echo "error: patch is missing: $shim_patch" >&2; exit 1; }
+[[ -f "$les_patch" ]] || { echo "error: patch is missing: $les_patch" >&2; exit 1; }
 
 echo "==> Building iOS device and simulator slices"
 (cd "$tree" && ./build-xcframework.sh ios-sim ios-device)

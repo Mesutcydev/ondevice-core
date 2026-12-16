@@ -21,10 +21,14 @@ struct ODModelDetailView: View {
                 if let model {
                     VStack(alignment: .leading, spacing: ODLayout.groupGap) {
                         VStack(alignment: .leading, spacing: ODLayout.elementGap) {
-                            Image(systemName: model.kind.symbol)
-                                .font(.largeTitle.weight(.light))
-                                .foregroundStyle(ODPalette.secondary)
-                                .accessibilityHidden(true)
+                            ODModelBrandTile(
+                                vendor: model.vendor,
+                                name: model.name,
+                                identifier: model.id,
+                                fallbackSymbol: model.kind.symbol,
+                                size: 52,
+                                cornerRadius: ODLayout.cornerMedium
+                            )
                             Text(model.name)
                                 .font(.largeTitle.weight(.semibold))
                                 .foregroundStyle(ODPalette.text)

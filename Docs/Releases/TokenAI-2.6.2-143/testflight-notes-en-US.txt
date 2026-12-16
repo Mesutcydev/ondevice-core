@@ -1,0 +1,9 @@
+What to test in this build (2.6.2, build 143), on top of build 142:
+
+FASTER MODEL PREPARATION — Significantly reduced "Preparing model" load time for Qwen4 35B (both standard NVFP4 and LES) and MiniCPM5:
+• Stopped eager file-wide mmap read-ahead from faulting gigabytes of CPU-offloaded routed experts and unused tensors from flash during load.
+• Cut the Metal residency warm-up probe from two full passes to one pass.
+• Context fallback retries now reuse the already-loaded model instead of reloading 21–44 GB from storage.
+• Moved pre-load GGUF header checks off the main thread, skipped LES header scans on non-MoE models, and tightened model-switch cleanup polling.
+
+Everything else is unchanged from 142.

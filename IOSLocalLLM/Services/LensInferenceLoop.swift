@@ -251,7 +251,12 @@ final class LensInferenceLoop: ObservableObject {
         return container
     }
 
-    func switchTo(repoID: String, preserveMatchingAssistant: Bool = false) async {
+    func switchTo(
+        repoID: String,
+        preserveMatchingAssistant: Bool = false,
+        persistSelection: Bool = true,
+        allowFallbackChain: Bool = true
+    ) async {
         if let restriction = AppStoreModelPolicy.restriction(for: repoID) {
             state = .failed(restriction)
             return
@@ -459,14 +464,20 @@ final class LensInferenceLoop: ObservableObject {
         // route through LlamaCppVLMService; handing its directory to
         // VLMModelFactory only creates a guaranteed failed load and extra
         // allocator churn.
+        // When Assistant is loading a dual-role model for itself
+        // (`preserveAssistant == true`), never silently fall back to a
+        // different Lens model (which would waste memory/network and could
+        // clobber Lens's selection while leaving Assistant unloaded).
         var candidates: [String] = [repoID]
-        for fallback in DeviceTierAdvisor.visualModelFallbackRepoIDs
-        where fallback != repoID
-            && LocalModelRegistry.visionRuntime(
-                forStoredSelectionID: fallback,
-                catalog: ModelDownloadCenter.shared.models
-            ) == .mlx {
-            candidates.append(fallback)
+        if !preserveAssistant && allowFallbackChain {
+            for fallback in DeviceTierAdvisor.visualModelFallbackRepoIDs
+            where fallback != repoID
+                && LocalModelRegistry.visionRuntime(
+                    forStoredSelectionID: fallback,
+                    catalog: ModelDownloadCenter.shared.models
+                ) == .mlx {
+                candidates.append(fallback)
+            }
         }
 
         var lastError: String?
@@ -602,8 +613,10 @@ final class LensInferenceLoop: ObservableObject {
                     "MLX VLM ready · \(shortName) · active=\(Int64(memoryAfterLoad.activeMemory).formattedBytes) · cache=\(Int64(memoryAfterLoad.cacheMemory).formattedBytes) · footprint=\(MemoryAdvisor.physFootprint.formattedBytes)",
                     category: "lens"
                 )
-                LocalModelRegistry.setVisionSelection(candidate)
-                ToastCenter.shared.success("Vision model ready", detail: candidate)
+                if !preserveAssistant && persistSelection {
+                    LocalModelRegistry.setVisionSelection(candidate)
+                    ToastCenter.shared.success("Vision model ready", detail: candidate)
+                }
                 // VLM is loaded and idle. Schedule a background
                 // prefetch of the LLM's weight files into the OS
                 // page cache. See ModelResidency for the rationale.
@@ -654,6 +667,7 @@ final class LensInferenceLoop: ObservableObject {
     /// admitted MLX work. Cancellation alone cannot stop a Metal command that
     /// has already been submitted, so cache clearing must share the gate.
     func unload(clearGPUCache: Bool = true) {
+        let previousRepo = activeRepoID
         let inflight = inferenceTask
         inferenceTask = nil
         inflight?.cancel()
@@ -665,6 +679,9 @@ final class LensInferenceLoop: ObservableObject {
         activeRepoID = nil
         capabilities = nil
         state = .unloaded
+        if let previousRepo {
+            CodingAssistantService.shared.handleSharedVisionContainerUnloaded(repoID: previousRepo)
+        }
         guard clearGPUCache else { return }
         // Queue reclamation behind every admitted MLX operation, including a
         // model load (which is not stored in `inferenceTask`). This is safe for
@@ -699,6 +716,9 @@ final class LensInferenceLoop: ObservableObject {
         autoreleasepool { }
 
         if previousRepo != nil || inflight != nil {
+            if let previousRepo {
+                CodingAssistantService.shared.handleSharedVisionContainerUnloaded(repoID: previousRepo)
+            }
             Diagnostics.shared.breadcrumb(
                 "VLM drained before switch · \(previousRepo ?? "none") · footprint \(footprintBefore.formattedBytes) → \(MemoryAdvisor.physFootprint.formattedBytes)",
                 category: "lens"
@@ -1022,7 +1042,11 @@ final class LensInferenceLoop: ObservableObject {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let dirName = repoID.split(separator: "/").last.map(String.init) ?? repoID
         let flattened = repoID.replacingOccurrences(of: "/", with: "_")
-        let candidates: [URL] = [
+        let dashedRepo = repoID.replacingOccurrences(of: "/", with: "--")
+        let hfHubBase = docs.appendingPathComponent("huggingface")
+            .appendingPathComponent("hub")
+            .appendingPathComponent("models--\(dashedRepo)")
+        var candidates: [URL] = [
             docs.appendingPathComponent("huggingface")
                 .appendingPathComponent("models")
                 .appendingPathComponent(repoID),
@@ -1033,7 +1057,14 @@ final class LensInferenceLoop: ObservableObject {
             // be consumed in place by Lens instead of downloaded again.
             docs.appendingPathComponent("LLMModels").appendingPathComponent(dirName),
             docs.appendingPathComponent("FastVLMModels").appendingPathComponent(dirName),
+            hfHubBase,
         ]
+        let snapshotsDir = hfHubBase.appendingPathComponent("snapshots")
+        if let entries = try? FileManager.default.contentsOfDirectory(atPath: snapshotsDir.path) {
+            for snap in entries {
+                candidates.append(snapshotsDir.appendingPathComponent(snap))
+            }
+        }
         return candidates.first(where: ModelCacheProbe.isUsableModelDirectory)
     }
 

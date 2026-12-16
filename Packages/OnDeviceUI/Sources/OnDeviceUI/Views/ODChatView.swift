@@ -309,7 +309,9 @@ struct ODChatView: View {
             ODModelMenuLabel(displayName: store.selectedModel?.name ?? "",
                              preservesName: store.selectedModelID?.hasPrefix("api:") == true,
                              status: store.isResponding ? .working
-                                 : store.selectedModelID != nil && store.loadedModelID == store.selectedModelID ? .ready : .idle)
+                                 : store.selectedModelID != nil && store.loadedModelID == store.selectedModelID ? .ready : .idle,
+                             vendor: store.selectedModel?.vendor,
+                             modelIdentifier: store.selectedModel?.id)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text("Model", bundle: .module))

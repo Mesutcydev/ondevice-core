@@ -64,6 +64,19 @@ were created with AI assistance for the project owner under the repository MIT
 license. Native iPhone chrome appears as interface context. These captures
 illustrate controls, not hardware inference, camera, or audio performance.
 
+## Model and provider brand icons
+
+`Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/DesignAssets.xcassets/ModelBrands/`
+contains 29 vector SVG icons sourced from LobeHub's `@lobehub/icons-static-svg`
+(<https://github.com/lobehub/lobe-icons>, npm version `1.107.0`, with
+`qwen-color.svg` from `1.50.0`). Copyright (c) 2023 LobeHub, licensed under the
+MIT license (`LICENSES/LobeHub-Icons-MIT.txt`). SVG dimensions were normalized
+from `1em` to `24` (matching `viewBox="0 0 24 24"`) and `currentColor` replaced
+with `#000000` for Xcode Asset Catalog template rendering. Brand marks appear
+solely for nominative identification of supported local models and API
+providers; all trademarks remain the property of their respective owners and no
+endorsement is implied.
+
 ## Excluded assets
 
 AI model weights, compiled Core ML models, generated XCFrameworks, installers,

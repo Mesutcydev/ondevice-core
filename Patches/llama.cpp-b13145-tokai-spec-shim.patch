@@ -156,7 +156,7 @@ new file mode 100644
 index 0000000..294786a
 --- /dev/null
 +++ b/tools/mtmd/tokai-spec-shim.mm
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,221 @@
 +// tokai-spec-shim — C bridge over llama.cpp's common/speculative driver
 +// (common/speculative.{h,cpp}) for the TokenAI app's Swift speculative-MTP
 +// decoding loop (IOSLocalLLM/Services/LlamaCpp/LlamaCppBridge.swift).
@@ -181,6 +181,7 @@ index 0000000..294786a
 +#include "common.h"
 +#include "speculative.h"
 +
++#include <algorithm>
 +#include <memory>
 +#include <string>
 +#include <vector>
@@ -350,7 +351,8 @@ index 0000000..294786a
 +    common_speculative_draft(spec->spec.get());
 +    dp.result = nullptr; // detach before the local vector goes away
 +
-+    const int32_t n = (int32_t) result.size();
++    const int32_t max_out = std::max<int32_t>(0, common_speculative_n_max(spec->spec.get()));
++    const int32_t n = std::min<int32_t>((int32_t) result.size(), max_out);
 +    for (int32_t i = 0; i < n; ++i) {
 +        out[i] = result[(size_t) i];
 +    }

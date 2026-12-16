@@ -1,4 +1,5 @@
 import SwiftUI
+import OnDeviceUI
 
 // MARK: - VisualModelPickerView
 // Camera-side picker: choose which vision model the camera tab uses.
@@ -489,7 +490,7 @@ struct VisualModelPickerView: View {
                     .foregroundColor(T.accent)
                     .frame(width: 16, height: 16)
                     .padding(.top, StudioSpacing.xs)
-                KVendorThumb(vendor: vendor, size: .row)
+                KVendorThumb(vendor: vendor, name: m.displayName, identifier: m.sourceRepoID, size: .row)
                 VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     KModelName(m.displayName,
                                font: T.mono(13, .semibold),
@@ -538,7 +539,7 @@ struct VisualModelPickerView: View {
         } label: {
             HStack(alignment: .top, spacing: StudioSpacing.s) {
                 radio(selected: isSelected).padding(.top, StudioSpacing.xs)
-                KVendorThumb(vendor: vendor, size: .row)
+                KVendorThumb(vendor: vendor, name: m.displayName, identifier: m.sourceRepoID, size: .row)
                 VStack(alignment: .leading, spacing: StudioSpacing.xs) {
                     HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.xs) {
                         // KModelName: soft-break + scale + 2-line wrap.

@@ -1,4 +1,5 @@
 import SwiftUI
+import OnDeviceUI
 
 // MARK: - KCapabilityPill
 //
@@ -109,51 +110,20 @@ struct KVendorThumb: View {
     }
 
     let vendor: ModelVendor
+    var name: String? = nil
+    var identifier: String? = nil
     var size: Size = .row
 
-    @Environment(\.koduTheme) private var T
-
     var body: some View {
-        ZStack {
-            // Flat neutral fill — vendor gradients were retired with the
-            // Studio reskin; identity comes from the monogram, not color.
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(T.studio.fillActive)
-
-            // Mark — SF Symbol when the vendor has one (Apple), monogram
-            // otherwise. Emojis (HF) render through Text just fine.
-            if let symbol = vendor.systemSymbol {
-                Image(systemName: symbol)
-                    .font(.system(size: glyphSize, weight: .semibold))
-                    .foregroundColor(T.studio.ink)
-            } else {
-                Text(vendor.monogram)
-                    .font(.system(size: monogramSize,
-                                  weight: .heavy,
-                                  design: vendor == .ggmlOrg ? .monospaced : .rounded))
-                    .foregroundColor(T.studio.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.horizontal, StudioSpacing.xs)
-            }
-        }
-        .frame(width: size.px, height: size.px)
-        // Glass-edge highlight — same hairline language as KSection.
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .stroke(Color.white.opacity(T.isDark ? 0.10 : 0.20), lineWidth: 0.5)
+        ODModelBrandTile(
+            vendor: vendor == .generic ? nil : vendor.rawValue,
+            name: name,
+            identifier: identifier,
+            fallbackSymbol: vendor.systemSymbol ?? "cube",
+            fallbackMonogram: vendor.monogram.isEmpty ? nil : vendor.monogram,
+            size: size.px,
+            cornerRadius: size.px * 0.24
         )
-    }
-
-    // MARK: - Size knobs
-
-    private var cornerRadius: CGFloat { size.px * 0.24 }
-    private var glyphSize: CGFloat    { size.px * 0.50 }
-    private var monogramSize: CGFloat {
-        // IBM/HF and other multi-glyph monograms need a smaller body
-        // size to fit, while single letters can fill the tile.
-        let multiChar = vendor.monogram.count > 1
-        return size.px * (multiChar ? 0.36 : 0.55)
     }
 }
 

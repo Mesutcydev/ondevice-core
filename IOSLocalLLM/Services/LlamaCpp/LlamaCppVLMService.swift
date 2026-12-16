@@ -155,9 +155,12 @@ final class LlamaCppVLMService: ObservableObject {
     nonisolated static func stagedDirectory(for repoID: String) -> URL? {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let flattened = repoID.replacingOccurrences(of: "/", with: "_")
+        let dirName = repoID.split(separator: "/").last.map(String.init) ?? repoID
         let candidates: [URL] = [
             docs.appendingPathComponent("HFModels").appendingPathComponent(repoID),
             docs.appendingPathComponent("HFModels").appendingPathComponent(flattened),
+            docs.appendingPathComponent("HFModels").appendingPathComponent(dirName),
+            docs.appendingPathComponent("LLMModels").appendingPathComponent(dirName),
             docs.appendingPathComponent("GGUFModels").appendingPathComponent(flattened),
         ]
         for dir in candidates {
@@ -203,6 +206,27 @@ final class LlamaCppVLMService: ObservableObject {
             if total > 0 { return total }
         }
         return UInt64(600 * 1024 * 1024)
+    }
+
+    /// Standalone Lens/grounding load requirement for a GGUF VLM pair. Mirrors
+    /// the memory gate in `switchTo(repoID:)` so routing policies and runtime
+    /// preflight use the exact same byte budget.
+    nonisolated static func requiredVisionLoadBytes(repoID: String) -> UInt64 {
+        let dir = stagedDirectory(for: repoID)
+        let mmprojBytes = dir.map { fileBytes(resolveMmprojPath(in: $0)) } ?? 0
+        let runtimeIdentity = MiniCPMV47Catalog.runtimeIdentity(
+            repoID: repoID,
+            modelPath: dir.flatMap(resolveLLMPath),
+            hasStreamingReceipt: dir.map {
+                FileManager.default.fileExists(atPath: $0.appendingPathComponent(MiniCPMV47Artifacts.receiptName).path)
+            } ?? false
+        )
+        let usesMiniCPM35B = MiniCPMV47Catalog.is35B(runtimeIdentity)
+        let peak = Int64(Double(mmprojBytes) * MemoryAdvisor.loadSpikeMultiplier)
+        let needed = usesMiniCPM35B
+            ? max(peak + GGUFLoadPolicy.storageBackedHeadroom, MiniCPMV47Catalog.thirtyFiveB.approxRAMBytes)
+            : peak + GGUFLoadPolicy.storageBackedHeadroom
+        return UInt64(max(0, needed))
     }
 
     private nonisolated static func fileBytes(_ path: String?) -> UInt64 {

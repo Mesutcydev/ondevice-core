@@ -22,6 +22,33 @@ and intends to use semantic version tags for source releases.
   10 s cooldown to model-switch retries so a stale saved default can't
   trigger multi-observer rollback loops.
 
+## [2.6.4] - 2026-12-16
+
+- Replaced SmolVLM2-first vision routing with capability-first vision handling
+  (`AssistantVisionPolicy`): vision-capable GGUF models (`MiniCPM-V 4.7`,
+  `LFM3-VL`, `LFM3-Omni`, `Gemma 3`, and imported GGUF+`mmproj` pairs) now
+  process chat images natively via on-demand `mtmd` projector loading with live
+  memory gating instead of unloading or delegating to SmolVLM2.
+- Dual-role MLX models (`Qwen3.5`, `Ternary Bonsai 2`, etc.) wait for Metal
+  memory reclaim and promote directly to native shared vision when images are
+  attached, falling back cleanly to bounded text chat if shared VLM load fails.
+- Chat image grounding and Lens auto-fallbacks now prioritize the active vision
+  model, an explicit Lens selection, or the strongest installed fitting VLM
+  before falling back to SmolVLM2, and discovery now recognizes imported
+  GGUF+`mmproj` bundles and Hub-cached VLMs.
+
+## [2.6.3] - 2026-12-14
+
+- Added vector model and provider brand logos (`@lobehub/icons-static-svg`, MIT)
+  across the top model selector pill, Models cards, model details, Lens, Image
+  Studio, onboarding, and API provider pickers, with a subtle loaded/working
+  status dot badge on the leading icon and a clean downward chevron.
+- Fixed installed Qwen4 NVFP4 / LES models disappearing from **Models → On device**
+  after relaunch: removed the nonexistent `LICENSE` rule from `Qwen4Catalog`
+  allowlists and made `HFModelDownloadManager.checkIfReady()` treat optional
+  documentation/license files (`LICENSE`, `README.md`) as non-blocking for
+  readiness while restoring on-disk byte counts.
+
 ## [2.6.2] - 2026-12-12
 
 - Added the NVFP4 Q8-trunk Qwen4 35B tier to the Download Center — 43.9 GB,

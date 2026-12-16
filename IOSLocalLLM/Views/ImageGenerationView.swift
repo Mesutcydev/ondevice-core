@@ -227,7 +227,8 @@ struct ImageGenerationView: View {
                 Text(steps < 1 ? "Model default steps" : "\(Int(steps)) steps")
             }
         } label: {
-            ODModelMenuLabel(displayName: service.selectedModel.displayName)
+            ODModelMenuLabel(displayName: service.selectedModel.displayName,
+                             modelIdentifier: service.selectedModel.id)
                 .frame(minHeight: ODLayout.minimumHit)
         }
         .menuOrder(.fixed)
@@ -295,6 +296,12 @@ struct ImageGenerationView: View {
                             showsModels = false
                         } label: {
                             HStack(alignment: .top, spacing: ODLayout.labelGap) {
+                                ODModelBrandTile(
+                                    name: model.displayName,
+                                    identifier: model.id,
+                                    fallbackSymbol: "photo",
+                                    size: 36
+                                )
                                 VStack(alignment: .leading, spacing: ODLayout.unit) {
                                     Text(model.displayName).font(.body).foregroundStyle(ODPalette.text)
                                     Text(model.subtitle).font(.footnote).foregroundStyle(.secondary)

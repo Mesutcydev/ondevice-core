@@ -235,10 +235,23 @@ enum ModelVendor: String, Codable, Hashable {
     case generic
 
     /// Best-effort inference from a HuggingFace repo id.
-    /// "google/gemma-3-4b-it" → .google, "Qwen/Qwen3-VL" → .qwen, etc.
+    /// Model-family names take priority over packaging orgs (`mlx-community/`,
+    /// `ggml-org/`, `unsloth/`) so `"mlx-community/Qwen3-4B"` resolves to `.qwen`.
     static func infer(from repoID: String) -> ModelVendor {
         let lower = repoID.lowercased()
-        // org-prefix match (before the slash)
+        // 1. Model-family match (wins over community/quantizer packaging orgs)
+        if lower.contains("qwen") || lower.contains("qwq")          { return .qwen }
+        if lower.contains("gemma") || lower.contains("gemini")      { return .google }
+        if lower.contains("llama")                                  { return .meta }
+        if lower.contains("mistral") || lower.contains("ministral")
+            || lower.contains("mixtral") || lower.contains("pixtral") { return .mistral }
+        if lower.contains("granite")                                { return .ibm }
+        if lower.contains("smolvlm") || lower.contains("smollm")    { return .huggingFace }
+        if lower.contains("lfm2") || lower.contains("lfm3") || lower.contains("lfm-") { return .liquid }
+        if lower.contains("bonsai")                                 { return .prism }
+        if lower.contains("fastvlm")                                { return .apple }
+
+        // 2. Org-prefix match (before the slash)
         let org = lower.split(separator: "/").first.map(String.init) ?? lower
         switch org {
         case "apple":                       return .apple
@@ -254,14 +267,6 @@ enum ModelVendor: String, Codable, Hashable {
         case "prism-ml":                    return .prism
         default: break
         }
-        // body-substring fallback (e.g. "someone/qwen3-finetune")
-        if lower.contains("qwen")    { return .qwen }
-        if lower.contains("gemma")   { return .google }
-        if lower.contains("llama")   { return .meta }
-        if lower.contains("mistral") || lower.contains("ministral") { return .mistral }
-        if lower.contains("granite") { return .ibm }
-        if lower.contains("smolvlm") || lower.contains("smollm") { return .huggingFace }
-        if lower.contains("bonsai") { return .prism }
         return .generic
     }
 
@@ -732,7 +737,7 @@ enum LocalModelRegistry {
     /// pinned package when it moves. `qwen3_5_moe` is left out on purpose:
     /// every release is 35B+, which runs on iPhone only as Edge0.
     static let unifiedTextVisionModelTypes: Set<String> = [
-        "qwen3_5", "gemma3", "gemma4", "gemma4_unified", "mistral3",
+        "qwen3_5", "prism_hadamard_qwen35", "gemma3", "gemma4", "gemma4_unified", "mistral3",
     ]
 
     /// A vision-primary folder (so never an Edge0 checkpoint, whose LoRA files
@@ -967,6 +972,10 @@ enum LocalModelRegistry {
                                           storedID: String? = nil) -> LocalModelDescriptor {
         let basename = repoID.split(separator: "/").last.map(String.init) ?? repoID
         let selectionID = storedID ?? assistantSelectionID(for: repoID, origin: origin)
+        var caps: Set<ModelCapability> = supportsThinking(repoID: repoID) ? [.thinking] : []
+        if installedVisionDirectory(forRepoID: repoID) {
+            caps.insert(.vision)
+        }
         return LocalModelDescriptor(
             id: selectionID,
             repoID: repoID,
@@ -975,7 +984,7 @@ enum LocalModelRegistry {
             role: .assistant,
             origin: origin,
             vendor: ModelVendor.infer(from: repoID),
-            capabilities: supportsThinking(repoID: repoID) ? [.thinking] : [],
+            capabilities: caps,
             runtime: installedEdge0Directory(forRepoID: repoID)
                 ? .edge0MLX
                 : (repoID.lowercased().contains("gguf") || installedGGUFDirectory(forRepoID: repoID)
@@ -1024,6 +1033,29 @@ enum LocalModelRegistry {
                     in: docs.appendingPathComponent(root).appendingPathComponent(name))
             }
         }
+    }
+
+    /// True when an installed folder for `repoID` carries a usable vision
+    /// component (complete GGUF+mmproj pair or non-Edge0 MLX VLM whose runtime
+    /// is supported). Keeps custom/imported vision models from losing `.vision`
+    /// when resolved outside the catalog.
+    static func installedVisionDirectory(forRepoID repoID: String) -> Bool {
+        let docs = ModelStoragePaths.documents
+        let names = [ModelStoragePaths.directoryName(forRepoID: repoID),
+                     ModelStoragePaths.flattenedRepoID(repoID)]
+        for root in ["LLMModels", "HFModels", "GGUFModels"] {
+            for name in names {
+                let dir = docs.appendingPathComponent(root).appendingPathComponent(name)
+                if LocalModelFileValidator.hasCompleteGGUFVLMPair(in: dir) {
+                    return true
+                }
+                if category(in: dir) == .vlm,
+                   unsupportedVisionRuntimeReason(in: dir) == nil {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private static func fallbackSubtitle(for role: LocalModelRole,
@@ -1462,6 +1494,12 @@ final class InstalledModelRegistry: ObservableObject {
         capabilities.insert(.recommended) // Mark as user-selected since they downloaded it
         if repoID.lowercased().contains("coder") || (arch?.lowercased().contains("coder") ?? false) {
             capabilities.insert(.coder)
+        }
+        if isGGUFPair
+            || (!isEdge0
+                && LocalModelRegistry.category(in: dir) == .vlm
+                && LocalModelRegistry.unsupportedVisionRuntimeReason(in: dir) == nil) {
+            capabilities.insert(.vision)
         }
 
         // Validate required files

@@ -589,14 +589,17 @@ final class ModelDownloadCenter: ObservableObject {
 
     /// Destination used when reconciling a registry record: the record's own
     /// path only when it is inside the current sandbox, otherwise the
-    /// canonical `Documents/LLMModels/<dir>` location.
+    /// canonical `Documents/LLMModels/<dir>` location (preserving isolated
+    /// `storageDirectoryName` folders for shared-repo presets across iOS
+    /// container moves).
     nonisolated static func reconciledDestination(for record: InstalledModelRecord) -> URL {
         if ModelStoragePaths.isInsideSandbox(record.localURL) {
             return record.localURL
         }
-        return ModelStoragePaths.llmModelDirectory(
-            named: ModelStoragePaths.directoryName(forRepoID: record.repoID)
-        )
+        let dirName = AssistantModelCatalog.preset(repoID: record.repoID, directory: record.localURL)?
+            .storageDirectoryName
+            ?? ModelStoragePaths.directoryName(forRepoID: record.repoID)
+        return ModelStoragePaths.llmModelDirectory(named: dirName)
     }
 
     /// Drops a custom model from the catalog (called after delete).
@@ -1024,11 +1027,15 @@ final class ModelDownloadCenter: ObservableObject {
                         ? "PrismML's ternary 27B at 1.75 bits per weight, text only. Runs through the app's patched llama.cpp runtime with a 4K window; the 6 GB file fits the Metal budget on 12 GB phones. Apache-2.0, based on Qwen3.8-27B."
                         : (preset.id == Qwen4Catalog.udQ4KXLPresetID
                             ? "Alibaba's Qwen4-35B-A3B hybrid MoE (3.8B active) in Unsloth's Dynamic UD-Q4_K_XL GGUF — 4-bit experts, the same quality tier as the NVFP4 W4A4 + FP8 checkpoint recipes, with the 11.5 GB per-layer n-gram table streamed lazily from SSD. Resident budget (~10.5 GB) exceeds every iPhone per-app memory limit, so it runs on Apple silicon Macs; routed experts fall back to CPU streaming when the decoder exceeds the Metal working set. Apache-2.0."
-                            : (preset.id == Qwen4Catalog.udIQ1SPresetID
-                                ? "Alibaba's Qwen4-35B-A3B hybrid MoE (3.8B active) in Unsloth's Dynamic UD-IQ1_S GGUF. Streams the 11.5 GB per-layer n-gram table lazily from SSD and offloads routed experts on 12 GB iPhones while keeping attention and shared experts on Metal; runs full Metal on high-memory Macs. Apache-2.0."
-                                : (preset.repoID == MiniCPM5Catalog.repoID
-                                    ? "OpenBMB's MiniCPM5-15B-A2.5B sparse MoE (2.5B active) in official Q4_K_M GGUF. Runs hybrid Metal + CPU MoE on 8 GB+ and 12 GB+ iPhones with ~1.2 GB Metal residency and full Metal on 16 GB+ Apple Silicon Macs, with native reasoning and tool-use support. Apache-2.0."
-                                    : nil)))),
+                            : (preset.id == Qwen4Catalog.nvfp4Q8TPresetID
+                                ? "Alibaba's Qwen4-35B-A3B hybrid MoE (3.8B active) exported from RadixArk's NVFP4 W4A4 checkpoint with a Q8_0 non-expert trunk (~3.7 GB on Metal) and SSD-streamed FP8 per-layer embeddings. Runs on 12 GB+ iPhones and Apple silicon Macs with a bounded Metal LRU expert cache. Apache-2.0."
+                                : (preset.id == Qwen4Catalog.nvfp4Q8TLESPresetID
+                                    ? "Alibaba's Qwen4-35B-A3B NVFP4 Q8_0-trunk weights repacked into the LES expert-major layout. Routed experts page in directly from storage on demand with the Metal expert cache disabled; built for 12 GB+ iPhones and Apple silicon Macs. Apache-2.0."
+                                    : (preset.id == Qwen4Catalog.udIQ1SPresetID
+                                        ? "Alibaba's Qwen4-35B-A3B hybrid MoE (3.8B active) in Unsloth's Dynamic UD-IQ1_S GGUF. Streams the 11.5 GB per-layer n-gram table lazily from SSD and offloads routed experts on 12 GB iPhones while keeping attention and shared experts on Metal; runs full Metal on high-memory Macs. Apache-2.0."
+                                        : (preset.repoID == MiniCPM5Catalog.repoID
+                                            ? "OpenBMB's MiniCPM5-15B-A2.5B sparse MoE (2.5B active) in official Q4_K_M GGUF. Runs hybrid Metal + CPU MoE on 8 GB+ and 12 GB+ iPhones with ~1.2 GB Metal residency and full Metal on 16 GB+ Apple Silicon Macs, with native reasoning and tool-use support. Apache-2.0."
+                                            : nil)))))),
                 runtime: preset.runtime,
                 approxRAMBytes: preset.approxRAMBytes,
                 contextWindowTokens: preset.contextWindowTokens,

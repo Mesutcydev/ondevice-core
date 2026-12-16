@@ -467,6 +467,20 @@ enum GGUFPerformanceTuning {
         return Int((budget / (64 * 1_024 * 1_024)) * (64 * 1_024 * 1_024))
     }
 
+    /// Resident Metal trunk weight estimate for hybrid MoE loads where routed
+    /// experts remain file-backed on CPU while attention, shared experts,
+    /// norms, routers, and embeddings live on Metal.
+    static func estimatedHybridMetalTrunkBytes(
+        isMiniCPM5MoE: Bool,
+        isQwen4NVFP4Q8T: Bool = false,
+        isQwen4Q4KXL: Bool = false
+    ) -> Int64 {
+        if isMiniCPM5MoE { return 1_500_000_000 }
+        if isQwen4Q4KXL { return 7_200_000_000 }
+        if isQwen4NVFP4Q8T { return 3_700_000_000 }
+        return 2_500_000_000
+    }
+
     /// Q8_0 KV cache + explicit Flash Attention on Metal for Qwen4 halves KV
     /// memory/bandwidth and frees headroom for the MoE expert cache.
     static func usesQuantizedKV(
@@ -908,6 +922,14 @@ final class CodingAssistantService: ObservableObject {
     @Published private(set) var liveMoECacheBytes: Int = 0
     @Published private(set) var liveMoECacheIsManual = false
     @Published private(set) var liveAvailableBytes: Int64 = 0
+    @Published private(set) var liveUsesLESLayout = false
+
+    private func resetLiveRuntimeMetrics() {
+        liveMoECacheBytes = 0
+        liveMoECacheIsManual = false
+        liveAvailableBytes = 0
+        liveUsesLESLayout = false
+    }
     /// Last switch target that failed and rolled back, for the retry cooldown
     /// in `switchTo` (guards against multi-observer retry loops).
     private var lastFailedSwitch: (modelID: String, at: Date)?
@@ -1166,21 +1188,113 @@ final class CodingAssistantService: ObservableObject {
     /// Re-evaluate `isVisionChatCapable` against the currently resident
     /// runtime. Called at every load / unload / model-switch state
     /// transition site so the flag tracks what is actually in memory.
-    /// Identity-style check: a supportsVision catalogue entry whose MLX
-    /// container was loaded locally (text-only) returns `false` because
-    /// that container has no vision processor, even though the package is
-    /// nominally a VLM.
+    /// Identity-style check:
+    ///   • MLX: true only when the resident runtime is the shared VLM container
+    ///     (a locally-owned LLMModelFactory text container stays `false`).
+    ///   • GGUF (llama.cpp): true when the resident GGUF model has a verified
+    ///     companion `mmproj` projector attached for on-demand multimodal turns.
     @MainActor
     private func refreshVisionChatCapability() {
         if activeExecutionLocation == .externalCloud {
             isVisionChatCapable = selectedAPITarget.map { $0.model.supportsImages || $0.provider.allowImages } ?? false
             return
         }
-        let capabilities = runtimeCapabilities
-        isVisionChatCapable =
-            capabilities.supportsVision && capabilities.supportsSharedVisionRuntime
+        guard activeExecutionLocation == .localDownloaded else {
+            isVisionChatCapable = false
+            return
+        }
+        let mlxSharedVision =
+            RuntimeEngineFactory.baselineCapabilities(for: activeModel.runtime).supportsSharedVisionRuntime
             && container == nil
             && LensInferenceLoop.shared.sharedContainer(for: activeModel.repoID) != nil
+        let ggufDirectVision =
+            isLlamaCppExecution
+            && ggufModel?.supportsOnDemandVision == true
+        isVisionChatCapable = mlxSharedVision || ggufDirectVision
+    }
+
+    /// Called by `LensInferenceLoop` when it tears down a container that
+    /// Assistant may have been borrowing for shared dual-role vision chat.
+    @MainActor
+    func handleSharedVisionContainerUnloaded(repoID: String) {
+        guard container == nil,
+              activeModel.repoID.caseInsensitiveCompare(repoID) == .orderedSame else { return }
+        if case .ready = state {
+            state = .unloaded
+        }
+        refreshVisionChatCapability()
+    }
+
+    /// True when the active model is a dual-role MLX model currently loaded as
+    /// text-only whose vision envelope fits this device's process ceiling, so
+    /// an image send can promote directly to native vision chat instead of
+    /// falling back to a separate grounding model.
+    @MainActor
+    var canAttemptSharedVisionPromotion: Bool {
+        guard activeExecutionLocation == .localDownloaded,
+              isMLXExecution,
+              !isVisionChatCapable,
+              DualRoleModelPolicy.isTextAndVision(
+                  repoID: activeModel.repoID,
+                  directory: Self.preStagedDirectory(for: activeModel)
+              ) else { return false }
+        let required = LensInferenceLoop.requiredVisionLoadBytes(repoID: activeModel.repoID)
+        let ceiling = UInt64(max(0, MemoryAdvisor.processMemoryCeiling))
+        return required > 0 && (ceiling == 0 || required <= ceiling)
+    }
+
+    /// Attempts to promote a text-only dual-role MLX model into its shared VLM
+    /// container when an image is attached in Chat. Returns `true` only when
+    /// the model is now natively `isVisionChatCapable` and ready to answer.
+    @MainActor
+    func promoteToSharedVisionIfPossible() async -> Bool {
+        guard canAttemptSharedVisionPromotion else { return false }
+        let targetModel = activeModel
+        let required = LensInferenceLoop.requiredVisionLoadBytes(repoID: targetModel.repoID)
+        Diagnostics.shared.breadcrumb(
+            "promoting dual-role assistant to shared vision · \(targetModel.id) · required=\(Int64(required).formattedBytes)",
+            category: "assistant"
+        )
+        await unloadAndWaitForCleanup()
+        await MLXGenerationGate.shared.clearCacheWhenIdle()
+        var available = UInt64(max(0, MemoryAdvisor.availableMemoryForModel))
+        if available < required {
+            for _ in 0..<6 {
+                if Task.isCancelled { return false }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                available = UInt64(max(0, MemoryAdvisor.availableMemoryForModel))
+                if available >= required { break }
+            }
+        }
+        guard !Task.isCancelled,
+              activeModel.id == targetModel.id,
+              AssistantVisionPolicy.shouldLoadSharedRuntime(
+                  isSupportedMultimodal: true,
+                  requiredVisionBytes: required,
+                  availableBytes: available
+              ) else {
+            return false
+        }
+        await LensInferenceLoop.shared.switchTo(
+            repoID: targetModel.repoID,
+            preserveMatchingAssistant: true
+        )
+        guard !Task.isCancelled,
+              activeModel.id == targetModel.id,
+              LensInferenceLoop.shared.sharedContainer(for: targetModel.repoID) != nil else {
+            return false
+        }
+        liveMoECacheBytes = 0
+        liveMoECacheIsManual = false
+        liveUsesLESLayout = false
+        liveAvailableBytes = MemoryAdvisor.availableMemoryForModel
+        state = .ready
+        refreshVisionChatCapability()
+        Diagnostics.shared.breadcrumb(
+            "assistant promoted to shared vision runtime · \(targetModel.id) · visionChat=\(isVisionChatCapable)",
+            category: "assistant"
+        )
+        return isVisionChatCapable
     }
 
     /// Text-only runtimes are owned here. A unified text+vision runtime is
@@ -1796,6 +1910,10 @@ final class CodingAssistantService: ObservableObject {
                 return
             }
             activeLoadID = nil
+            liveMoECacheBytes = 0
+            liveMoECacheIsManual = false
+            liveUsesLESLayout = false
+            liveAvailableBytes = MemoryAdvisor.availableMemoryForModel
             state = .ready
             isVisionChatCapable = false
             Diagnostics.shared.breadcrumb(
@@ -1941,6 +2059,10 @@ final class CodingAssistantService: ObservableObject {
             }
             edge0Engine = engine
             isVisionChatCapable = false
+            liveMoECacheBytes = 0
+            liveMoECacheIsManual = false
+            liveUsesLESLayout = false
+            liveAvailableBytes = MemoryAdvisor.availableMemoryForModel
             state = .ready
             Diagnostics.shared.breadcrumb(
                 "Edge0 assistant ready · \(loadModel.repoID) · family=\(is35B ? "Edge0-35B" : "Edge0-8B") · poolSlots=\(poolSlots) · poolBytes=\(poolBytes)",
@@ -2234,9 +2356,7 @@ final class CodingAssistantService: ObservableObject {
         if case .ready = state, runtimeIsResident { return }
         if case .ready = state {
             state = .unloaded
-            liveMoECacheBytes = 0
-            liveMoECacheIsManual = false
-            liveAvailableBytes = 0
+            resetLiveRuntimeMetrics()
         }
 
         if let compatibility = activeModel.platformCompatibility,
@@ -2280,6 +2400,10 @@ final class CodingAssistantService: ObservableObject {
             FastVLMService.shared.unload()
             await LlamaCppVLMService.shared.unloadAndWaitForCleanup()
             guard activeLoadID == loadID, !Task.isCancelled else { return }
+            liveMoECacheBytes = 0
+            liveMoECacheIsManual = false
+            liveUsesLESLayout = false
+            liveAvailableBytes = MemoryAdvisor.availableMemoryForModel
             state = .ready
             refreshVisionChatCapability()
             Diagnostics.shared.breadcrumb(
@@ -2390,23 +2514,40 @@ final class CodingAssistantService: ObservableObject {
                 // execution path). Other imports get a bounded window, with
                 // extra context reserved for the Bonsai 2.5 code model.
                 let context = UInt32(ggufProfile.contextTokens)
-                let weightSummary = LocalModelFileValidator.ggufWeightSummary(for: modelURL)
-                let isQwen4MoE = weightSummary.isQwen4 || Qwen4Catalog.isFamily(activeModel.repoID)
-                let isMiniCPM5MoE = weightSummary.isMiniCPM5 || MiniCPM5Catalog.isFamily(activeModel.repoID)
+                // Run all pre-load GGUF header inspection off the main actor in
+                // one detached pass so UI stays responsive and non-MoE models
+                // never read 32 MiB to check for LES metadata.
+                let activeRepoID = loadingModel.repoID
+                let probe = await Task.detached(priority: .userInitiated) { () -> (
+                    summary: LocalModelFileValidator.GGUFWeightSummary,
+                    lazyBytes: Int64,
+                    isQwen4MoE: Bool,
+                    isMiniCPM5MoE: Bool,
+                    lesLayout: Bool
+                ) in
+                    let summary = LocalModelFileValidator.ggufWeightSummary(for: modelURL)
+                    let isQwen4 = summary.isQwen4 || Qwen4Catalog.isFamily(activeRepoID)
+                    let isMiniCPM5 = summary.isMiniCPM5 || MiniCPM5Catalog.isFamily(activeRepoID)
+                    let lazy: Int64
+                    if isQwen4 && summary.lazyStreamedBytes == 0 {
+                        let shardPaths = LocalModelFileValidator.ggufShards(for: modelURL).map(\.path)
+                        lazy = LlamaCppVLM.lazyTensorBytes(forShards: shardPaths)
+                    } else {
+                        lazy = summary.lazyStreamedBytes
+                    }
+                    // LES in-place layout is only supported for Qwen4 and MiniCPM5.
+                    let isLES = (isQwen4 || isMiniCPM5) && LESLayoutProbe.declaresLESLayout(at: modelURL)
+                    return (summary, lazy, isQwen4, isMiniCPM5, isLES)
+                }.value
+                let weightSummary = probe.summary
+                let isQwen4MoE = probe.isQwen4MoE
+                let isMiniCPM5MoE = probe.isMiniCPM5MoE
                 if let unavailable = Qwen4Catalog.unavailableReason(for: weightSummary.architecture ?? activeModel.repoID)
                     ?? MiniCPM5Catalog.unavailableReason(for: weightSummary.architecture ?? activeModel.repoID) {
                     throw RuntimeError.modelLoadBlocked(reason: unavailable)
                 }
-                // For single-file or 3-shard Qwen4 GGUFs, measure the exact
-                // lazy-streamed `per_layer_token_embd.weight` size from GGUF
-                // headers so Metal/admission sizing never charges SSD-lazy PLE.
-                let lazyBytes: Int64
-                if isQwen4MoE && weightSummary.lazyStreamedBytes == 0 {
-                    let shardPaths = LocalModelFileValidator.ggufShards(for: modelURL).map(\.path)
-                    lazyBytes = LlamaCppVLM.lazyTensorBytes(forShards: shardPaths)
-                } else {
-                    lazyBytes = weightSummary.lazyStreamedBytes
-                }
+                let lazyBytes = probe.lazyBytes
+                let lesLayout = probe.lesLayout
                 let fileBytes = max(0, weightSummary.totalBytes - lazyBytes)
                 let available = MemoryAdvisor.availableMemoryForModel
                 let loadPolicy = GGUFLoadPolicy.resolve(
@@ -2450,8 +2591,17 @@ final class CodingAssistantService: ObservableObject {
                 let moeExpertsOnCPU = loadPolicy.moeExpertsOnCPU
                 // Standard, Qwen4, and MiniCPM5 profiles grow adaptively;
                 // compact Gemma and Bonsai keep the windows they were validated with.
+                let isQwen4NVFP4Q8T = Qwen4Catalog.isNVFP4Q8T(loadingModel.id)
+                    || Qwen4Catalog.isNVFP4Q8T(loadingModel.repoID)
+                    || Qwen4Catalog.isNVFP4Q8T(modelURL.lastPathComponent)
+                let isQwen4Q4KXL = loadingModel.id == Qwen4Catalog.udQ4KXLPresetID
+                    || modelURL.lastPathComponent.lowercased().contains("q4_k_xl")
                 let estimatedMetalWeightBytes: Int64 = moeExpertsOnCPU
-                    ? (isMiniCPM5MoE ? Int64(1_500_000_000) : Int64(2_500_000_000))
+                    ? GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(
+                        isMiniCPM5MoE: isMiniCPM5MoE,
+                        isQwen4NVFP4Q8T: isQwen4NVFP4Q8T,
+                        isQwen4Q4KXL: isQwen4Q4KXL
+                    )
                     : fileBytes
                 let spareMetal: Int64 = gpuLayers > 0
                     ? max(0, GGUFLoadPolicy.metalBudget - estimatedMetalWeightBytes)
@@ -2459,12 +2609,6 @@ final class CodingAssistantService: ObservableObject {
                 let prefillBatchSize = GGUFPerformanceTuning.prefillBatchSize(profile: ggufProfile)
                 let decodeThreads = GGUFPerformanceTuning.decodeThreads()
                 let batchThreads = GGUFPerformanceTuning.batchThreads()
-                // LES in-place files page their experts in on demand — the
-                // Metal LRU cache would duplicate that and crowd the budget.
-                // Reads up to 32 MiB of header: keep it off the main actor.
-                let lesLayout = await Task.detached(priority: .userInitiated) {
-                    LESLayoutProbe.declaresLESLayout(at: modelURL)
-                }.value
                 var moeCacheBytes = GGUFPerformanceTuning.moeCacheBytes(
                     isHybridMoE: isQwen4MoE || isMiniCPM5MoE,
                     moeExpertsOnCPU: moeExpertsOnCPU,
@@ -2512,6 +2656,7 @@ final class CodingAssistantService: ObservableObject {
                 let loaded = try await Task.detached(priority: .userInitiated) {
                     try LlamaCppVLM(
                         llmPath: modelURL.path,
+                        primaryArchitecture: weightSummary.architecture,
                         nThreads: decodeThreads,
                         nThreadsBatch: batchThreads,
                         contextSize: context,
@@ -2530,7 +2675,7 @@ final class CodingAssistantService: ObservableObject {
                     "GGUF context · tokens=\(loaded.contextSize) · baseline=\(context) · gpu=\(loaded.usesGPU) · hybridMoE=\(loaded.usesHybridMoEOffload) · moeCacheMB=\(loaded.configuredMoECacheBytes / 1_048_576) · q8KV=\(loaded.usesQuantizedKV)",
                     category: "assistant"
                 )
-                for line in LlamaCppVLM.latestMoECacheLines {
+                for line in LlamaCppVLM.drainMoECacheLines() {
                     Diagnostics.shared.breadcrumb(
                         "GGUF moe cache · \(line)",
                         category: "assistant"
@@ -2549,10 +2694,37 @@ final class CodingAssistantService: ObservableObject {
                 }
                 activeLoadID = nil
                 ggufModel = loaded
+                // Attach a companion mmproj for on-demand multimodal chat when
+                // the directory carries one and live post-load headroom covers
+                // its allocation spike. Pure-text turns keep zero projector RAM.
+                if !usesMiniCPM35B,
+                   let projectorURL = LocalModelFileValidator.ggufProjector(in: directory) {
+                    let projectorBytes = Int64(
+                        (try? projectorURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                    )
+                    let postLoadAvailable = MemoryAdvisor.availableMemoryForModel
+                    if AssistantVisionPolicy.canLoadGGUFProjectorOnDemand(
+                        projectorBytes: projectorBytes,
+                        availableBytes: postLoadAvailable,
+                        contextSize: loaded.contextSize
+                    ) {
+                        loaded.attachOnDemandVisionProjector(projectorURL.path)
+                        Diagnostics.shared.breadcrumb(
+                            "GGUF assistant vision enabled · mmproj=\(projectorURL.lastPathComponent) · bytes=\(projectorBytes) · headroom=\(postLoadAvailable)",
+                            category: "assistant"
+                        )
+                    } else {
+                        Diagnostics.shared.breadcrumb(
+                            "GGUF assistant vision deferred to standalone grounding · mmproj=\(projectorURL.lastPathComponent) · needed=\(AssistantVisionPolicy.requiredGGUFProjectorBytes(projectorBytes: projectorBytes)) · headroom=\(postLoadAvailable) · context=\(loaded.contextSize)",
+                            category: "assistant"
+                        )
+                    }
+                }
                 // Only the load that won updates the runtime sheet's readouts.
                 liveMoECacheBytes = loaded.configuredMoECacheBytes
                 liveMoECacheIsManual = AppSettings.shared.assistantExpertCacheOverrideMiB > 0
                 liveAvailableBytes = available
+                liveUsesLESLayout = lesLayout
                 if !loaded.usesGPU, GGUFLoadPolicy.cpuWillThrash(fileBytes: fileBytes) {
                     ToastCenter.shared.info(
                         "This model is larger than iOS can keep cached",
@@ -2561,7 +2733,7 @@ final class CodingAssistantService: ObservableObject {
                     )
                 }
                 Diagnostics.shared.breadcrumb(
-                    "GGUF assistant loaded · footprint=\(MemoryAdvisor.physFootprint) · headroom=\(MemoryAdvisor.availableMemoryForModel) · gpuLayers=\(gpuLayers) · usesGPU=\(loaded.usesGPU)",
+                    "GGUF assistant loaded · footprint=\(MemoryAdvisor.physFootprint) · headroom=\(MemoryAdvisor.availableMemoryForModel) · gpuLayers=\(gpuLayers) · usesGPU=\(loaded.usesGPU) · visionChat=\(loaded.supportsOnDemandVision)",
                     category: "assistant"
                 )
                 state = .ready
@@ -2576,6 +2748,7 @@ final class CodingAssistantService: ObservableObject {
                 guard activeLoadID == loadID else { return }
                 activeLoadID = nil
                 ggufModel = nil
+                resetLiveRuntimeMetrics()
                 state = .failed(error.localizedDescription)
                 Diagnostics.shared.error(
                     "GGUF assistant load failed · \(error.localizedDescription)",
@@ -2608,7 +2781,24 @@ final class CodingAssistantService: ObservableObject {
         let requiredVisionBytes = isDualRole
             ? LensInferenceLoop.requiredVisionLoadBytes(repoID: loadingModel.repoID)
             : 0
-        let availableBytes = UInt64(max(0, MemoryAdvisor.availableMemoryForModel))
+        var availableBytes = UInt64(max(0, MemoryAdvisor.availableMemoryForModel))
+        // Kernel accounting can lag a competing runtime's Metal teardown by
+        // 100–300 ms. When this dual-role model's vision budget fits the
+        // device ceiling, poll briefly for reclaim before falling back to a
+        // text-only container.
+        let ceilingBytes = UInt64(max(0, MemoryAdvisor.processMemoryCeiling))
+        if isDualRole,
+           requiredVisionBytes > 0,
+           availableBytes < requiredVisionBytes,
+           (ceilingBytes == 0 || requiredVisionBytes <= ceilingBytes) {
+            for _ in 0..<5 {
+                guard activeLoadID == loadID, !Task.isCancelled else { return }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                availableBytes = UInt64(max(0, MemoryAdvisor.availableMemoryForModel))
+                if availableBytes >= requiredVisionBytes { break }
+            }
+        }
+        guard activeLoadID == loadID, !Task.isCancelled else { return }
         let shouldShareVisionRuntime = AssistantVisionPolicy.shouldLoadSharedRuntime(
             isSupportedMultimodal: isDualRole,
             requiredVisionBytes: requiredVisionBytes,
@@ -2627,8 +2817,12 @@ final class CodingAssistantService: ObservableObject {
                 }
                 return
             }
-            activeLoadID = nil
             if LensInferenceLoop.shared.sharedContainer(for: loadingModel.repoID) != nil {
+                activeLoadID = nil
+                liveMoECacheBytes = 0
+                liveMoECacheIsManual = false
+                liveUsesLESLayout = false
+                liveAvailableBytes = MemoryAdvisor.availableMemoryForModel
                 state = .ready
                 refreshVisionChatCapability()
                 let elapsedMs = Date().timeIntervalSince(loadStart) * 1_000
@@ -2638,12 +2832,20 @@ final class CodingAssistantService: ObservableObject {
                 )
                 ModelUsageTracker.shared.recordLoadTime(modelID: loadingModel.id, ms: elapsedMs)
                 // The Assistant status row owns model-ready feedback.
+                return
             } else if case .failed(let message) = LensInferenceLoop.shared.state {
-                state = .failed(message)
+                // Shared VLM load could not complete (for example headroom
+                // tightened while preparing the vision tower). Fall through to
+                // the bounded text container instead of stranding chat.
+                Diagnostics.shared.notice(
+                    "shared dual-role load fell back to bounded text runtime · \(loadingModel.id) · \(message)",
+                    category: "assistant"
+                )
             } else {
-                state = .failed("The shared text + vision runtime could not be prepared.")
+                activeLoadID = nil
+                if case .loading = state { state = .unloaded }
+                return
             }
-            return
         } else if isDualRole {
             Diagnostics.shared.notice(
                 "assistant using bounded text runtime · \(loadingModel.id) · vision required=\(Int64(requiredVisionBytes).formattedBytes) · available=\(Int64(availableBytes).formattedBytes)",
@@ -2769,6 +2971,10 @@ final class CodingAssistantService: ObservableObject {
                 return
             }
             activeLoadID = nil
+            liveMoECacheBytes = 0
+            liveMoECacheIsManual = false
+            liveUsesLESLayout = false
+            liveAvailableBytes = MemoryAdvisor.availableMemoryForModel
             state = .ready
             refreshVisionChatCapability()
             let elapsedMs = Date().timeIntervalSince(loadStart) * 1000
@@ -3420,8 +3626,12 @@ final class CodingAssistantService: ObservableObject {
                 seed: seed.map { UInt32(truncatingIfNeeded: $0) }
             )
             let reuseGGUFContext = ggufProfile != .compact
+            let useGGUFVision = useVisionChat && ggufModel.supportsOnDemandVision && !resumeTruncatedReply
+            let activeGGUFProfile = ggufProfile
+            let resolvedGGUFTemplate = usesMiniCPM35B ? .qwen3 : template
+            let resolvedGGUFThinking = usesMiniCPM35B ? false : enableThinking
             Diagnostics.shared.breadcrumb(
-                "GGUF generation start · footprint=\(MemoryAdvisor.physFootprint) · headroom=\(MemoryAdvisor.availableMemoryForModel)",
+                "GGUF generation start · vision=\(useGGUFVision) · footprint=\(MemoryAdvisor.physFootprint) · headroom=\(MemoryAdvisor.availableMemoryForModel)",
                 category: "assistant"
             )
             // GGUF returns from this branch before the shared MLX watcher is
@@ -3504,6 +3714,17 @@ final class CodingAssistantService: ObservableObject {
                         && ggufModel.hasContinuableCache
                     let mtpFlag = await MainActor.run { self.speculativeMTPEnabled }
                     let result = try {
+                        if useGGUFVision {
+                            return try ggufModel.generateMultimodal(
+                                messages: trimmedMessages,
+                                profile: activeGGUFProfile,
+                                template: resolvedGGUFTemplate,
+                                enableThinking: resolvedGGUFThinking,
+                                maxTokens: ggufMaxTokens,
+                                sampler: ggufSampler,
+                                onToken: emitToken
+                            )
+                        }
                         if resumeFromCache {
                             return try ggufModel.continueText(
                                 maxTokens: ggufMaxTokens,
@@ -3541,7 +3762,7 @@ final class CodingAssistantService: ObservableObject {
                         if ownsState {
                             service.tokenRate = rate
                             service.lastGenerationHitTokenLimit = result.hitTokenLimit
-                            service.canResumeFromCache = ggufModel.hasContinuableCache && result.hitTokenLimit
+                            service.canResumeFromCache = !useGGUFVision && ggufModel.hasContinuableCache && result.hitTokenLimit
                             service.lastPromptTokens = result.promptTokens
                             service.lastOutputTokens = result.outputTokens
                             service.estimatedInputTokens = result.promptTokens
@@ -3592,6 +3813,9 @@ final class CodingAssistantService: ObservableObject {
                             } else {
                                 service.state = .failed(error.localizedDescription)
                             }
+                        }
+                        if case LlamaCppError.visionUnsupported = error {
+                            service.refreshVisionChatCapability()
                         }
                         Diagnostics.shared.error(
                             "GGUF assistant generation failed · \(error.localizedDescription)",
@@ -4890,6 +5114,7 @@ final class CodingAssistantService: ObservableObject {
         // in-flight task to actually end, THEN flush the buffer pool.
         activeLoadID = nil
         loadCoordinator.cancel()
+        resetLiveRuntimeMetrics()
         state = .unloaded
         refreshVisionChatCapability()
         Task { @MainActor in
@@ -4974,6 +5199,18 @@ final class CodingAssistantService: ObservableObject {
         // completely unwound. This ordering is required for both MLX Metal
         // command buffers and llama.cpp's native decode context.
         ggufModel = nil
+        if releasedGGUF {
+            // `~llama_moe_cache` emits final hit-rate and direct-I/O totals
+            // during context destruction; record them before the next load
+            // clears the telemetry buffer.
+            for line in LlamaCppVLM.drainMoECacheLines() {
+                Diagnostics.shared.breadcrumb(
+                    "GGUF moe cache · \(line)",
+                    category: "assistant"
+                )
+            }
+        }
+        resetLiveRuntimeMetrics()
         container = nil
         await MLXGenerationGate.shared.clearCacheWhenIdle()
         autoreleasepool { }
@@ -4984,8 +5221,8 @@ final class CodingAssistantService: ObservableObject {
         if releasedGGUF {
             var previous = MemoryAdvisor.physFootprint
             var stableSamples = 0
-            for _ in 0..<25 {
-                try? await Task.sleep(nanoseconds: 200_000_000)
+            for _ in 0..<50 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
                 autoreleasepool { }
                 let current = MemoryAdvisor.physFootprint
                 if abs(current - previous) < 64 * 1_024 * 1_024 {

@@ -827,7 +827,9 @@ final class AnalysisService: ObservableObject {
         await replaceWithOCR(resultID: resultID, pixelBuffer: ocrBuffer, reason: reason, suggestedAction: action)
     }
 
-    /// Resolve an unsafe MLX visual selection to a small installed Lens model.
+    /// Resolve an uninstalled auto-default or unsafe MLX visual selection to
+    /// the strongest installed Lens model that fits live memory.
+    ///
     /// The Assistant selection is intentionally untouched: a unified package
     /// such as Bonsai 27B can fit with a bounded text cache while its image
     /// activations exceed the iPhone process limit. Persisting the Lens
@@ -835,6 +837,32 @@ final class AnalysisService: ObservableObject {
     /// capture from retrying the impossible VLM load.
     private func memorySafeVisionSelection(_ storedSelection: String) -> String {
         let selection = LocalModelRegistry.storedVisionSelectionID(storedSelection)
+        let available = UInt64(max(0, MemoryAdvisor.availableMemoryForModel))
+        let allowFastVLM = !AppStoreModelPolicy.isPublicDistribution && AppSettings.shared.fastVLMEnabled
+        let installed = AssistantVisionPolicy.installedVisionCandidates()
+
+        // If the user never picked a Lens model and the auto-default (for
+        // example SmolVLM2, which downloads on demand) is not installed on
+        // disk, adopt the strongest installed fitting vision model instead of
+        // failing on missing files.
+        if let resolved = AssistantVisionPolicy.resolvedLensSelection(
+            storedSelectionID: selection,
+            hasExplicitSelection: AppSettings.shared.hasPickedCameraVisualModel,
+            installedVisionModels: installed,
+            availableBytes: available,
+            allowFastVLMFallback: allowFastVLM
+        ) {
+            let targetID = resolved.isDefaultFastVLM
+                ? LocalModelRegistry.defaultVisionSelectionID
+                : resolved.repoID
+            LocalModelRegistry.setVisionSelection(targetID)
+            Diagnostics.shared.notice(
+                "Lens auto-resolved uninstalled default · previous=\(selection) · selected=\(targetID)",
+                category: "lens"
+            )
+            return targetID
+        }
+
         guard !LocalModelRegistry.isDefaultVisionSelection(selection) else {
             return storedSelection
         }
@@ -854,17 +882,27 @@ final class AnalysisService: ObservableObject {
         let required = LensInferenceLoop.requiredVisionLoadBytes(
             repoID: descriptor.repoID
         )
-        let available = UInt64(max(0, MemoryAdvisor.availableMemoryForModel))
         guard available < required else { return storedSelection }
 
-        let bundled = BundledVLMInstaller.bundledRepoID
+        let fallback = AssistantVisionPolicy.safeLensFallback(
+            excludingRepoID: descriptor.repoID,
+            availableBytes: available,
+            installedVisionModels: installed,
+            allowFastVLMFallback: allowFastVLM
+        )
         let fallbackSelection: String
-        if LlamaCppVLMService.stagedDirectory(for: bundled) != nil {
-            fallbackSelection = bundled
+        let fallbackName: String
+        if let fallback {
+            fallbackSelection = fallback.isDefaultFastVLM
+                ? LocalModelRegistry.defaultVisionSelectionID
+                : fallback.repoID
+            fallbackName = fallback.displayName
+        } else if LlamaCppVLMService.stagedDirectory(for: BundledVLMInstaller.bundledRepoID) != nil {
+            fallbackSelection = BundledVLMInstaller.bundledRepoID
+            fallbackName = "SmolVLM2"
         } else {
-            // FastVLM is the zero-download last resort and still falls through
-            // to OCR if one of its optional components is unavailable.
             fallbackSelection = LocalModelRegistry.defaultVisionSelectionID
+            fallbackName = "FastVLM"
         }
 
         LocalModelRegistry.setVisionSelection(fallbackSelection)
@@ -874,7 +912,7 @@ final class AnalysisService: ObservableObject {
         )
         ToastCenter.shared.info(
             "Lens switched to a safe model",
-            detail: "\(descriptor.displayName) remains available in Assistant. Lens is using \(fallbackSelection == bundled ? "SmolVLM2" : "FastVLM") to avoid an out-of-memory restart."
+            detail: "\(descriptor.displayName) remains available in Assistant. Lens is using \(fallbackName) to avoid an out-of-memory restart."
         )
         return fallbackSelection
     }

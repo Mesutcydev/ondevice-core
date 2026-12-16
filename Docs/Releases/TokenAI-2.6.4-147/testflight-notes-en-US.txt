@@ -1,0 +1,9 @@
+What to test in Token AI 2.6.4 (build 147):
+
+SMARTER VISION ROUTING (NO UNNECESSARY SMOLVLM FALLBACK):
+• Vision-capable GGUF models (MiniCPM-V 4.7, LFM3-VL, LFM3-Omni, Gemma 3, and imported GGUF+mmproj models) now analyze chat photos natively with their own projector on demand instead of unloading or falling back to SmolVLM2.
+• Dual-role MLX vision models (Qwen3.5, Ternary Bonsai 2, etc.) promote cleanly into native shared vision when you attach images in Chat, waiting for Metal memory reclaim and falling back gracefully to text if memory is tight.
+• Image grounding for text-only chat models and Lens auto-fallbacks now pick your active vision model, explicit Lens selection, or strongest installed fitting VLM before falling back to SmolVLM2.
+• Improved discovery for imported GGUF+mmproj vision pairs and Hub-cached VLMs.
+
+Also includes all 2.6.3 updates (Qwen4 NVFP4/LES relaunch visibility in Models → On device and vector model/provider brand logos).

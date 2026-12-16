@@ -1,0 +1,9 @@
+What to test in this build (2.6.2, build 142), on top of build 141:
+
+QWEN4 LES ON IPHONE — Fixed hybrid CPU offloading for Qwen4 35B LES streamed experts so the 18 GB expert carriers stay paged on CPU while only the non-expert trunk sits on Metal, plus per-shard prefetch bounds and stricter split-file validation.
+
+RUNTIME DETAILS & MEMORY — Tuned Qwen4 NVFP4 Q8-trunk Metal memory sizing (3.7 GB) so the expert cache budget stays safe. Switching away from MoE models now clears stale cache numbers, dense models hide MoE cache controls, and diagnostics report the real device memory ceiling.
+
+DIAGNOSTICS & DOWNLOADS — MoE expert cache telemetry (direct I/O and hit rate) now logs into diagnostics breadcrumbs, LES header detection is faster on load, isolated quant folders survive app updates, and NVFP4 rows include full descriptions.
+
+Everything else is unchanged from 141.
