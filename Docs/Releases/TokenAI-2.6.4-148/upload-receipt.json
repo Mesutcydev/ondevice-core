@@ -1,0 +1,15 @@
+{
+  "uploadId": "7b11a264-abce-4c73-a61a-11d31d23ad81",
+  "buildId": "7b11a264-abce-4c73-a61a-11d31d23ad81",
+  "fileId": "59567c44-4523-4c0c-b5a5-a2d9bc21f426",
+  "fileName": "TokenAI.ipa",
+  "fileSize": 98642691,
+  "sha256": "648bcef2e22f1f12a9fd4c6860d7b4cccd14c2c99f5927873518d240269fbc39",
+  "uploaded": true,
+  "buildVersion": "148",
+  "preReleaseVersion": "2.6.4",
+  "processingState": "VALID",
+  "internalBuildState": "IN_BETA_TESTING",
+  "externalBuildState": "READY_FOR_BETA_SUBMISSION",
+  "testflightNotesLocalesAttached": 15
+}

@@ -1,0 +1,11 @@
+What to test in Token AI 2.6.4 (build 148):
+
+VISION ROUTING & RELIABILITY:
+• Attach a photo in Chat with a vision-capable GGUF model, then send a follow-up question: earlier images are reused so multi-turn image chats are faster and stay accurate.
+• When memory headroom is low, an image turn now falls back to a grounding model instead of failing; check the answer still arrives.
+• Vision model preference now ranks by model family and size, not download size; verify your expected installed vision model is chosen for image grounding and Lens.
+• Imported local GGUF + mmproj vision models are recognized in Lens fallback and Chat image grounding; confirm they appear and load correctly.
+• Qwen4 NVFP4 / LES models: loading and answering are unchanged.
+• After a fresh launch, check Models → On device lists installed models and the sidebar opens in the expected grid/list layout.
+
+Also includes all 2.6.3 and 2.6.4 (build 147) updates.
