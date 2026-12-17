@@ -485,4 +485,98 @@ final class AssistantVisionPolicyTests: XCTestCase {
         XCTAssertEqual(prepared.imageDatas, [img])
         XCTAssertEqual(prepared.messages.first?.contentForModel, "<__media__>")
     }
+
+    // MARK: - Capability tier ranking
+
+    func testParameterBillionsParsesCommonSizeMarkers() {
+        XCTAssertEqual(AssistantVisionPolicy.parameterBillions(displayName: "Qwen 3 VL 4B", repoID: "mlx-community/Qwen3-VL-4B-Instruct-4bit"), 4)
+        XCTAssertEqual(AssistantVisionPolicy.parameterBillions(displayName: "MiniCPM-V 4.7 1B", repoID: "openbmb/MiniCPM-V-4_7"), 1)
+        XCTAssertEqual(AssistantVisionPolicy.parameterBillions(displayName: "SmolVLM 2 500M (Q8 GGUF)", repoID: "ggml-org/SmolVLM2-500M"), 0.5)
+        XCTAssertEqual(AssistantVisionPolicy.parameterBillions(displayName: "Qwen 3.5 9B", repoID: "mlx-community/Qwen3.5-9B"), 9)
+        XCTAssertNil(AssistantVisionPolicy.parameterBillions(displayName: "Mystery Vision", repoID: "local/mystery"))
+    }
+
+    func testCapabilityTierIgnoresQuantizationBytesWithinSameFamilySize() {
+        let fourBit = AssistantVisionPolicy.inferredCapabilityTier(
+            displayName: "Qwen 3 VL 4B", repoID: "mlx-community/Qwen3-VL-4B-Instruct-4bit", rankBytes: 4_600_000_000
+        )
+        let eightBit = AssistantVisionPolicy.inferredCapabilityTier(
+            displayName: "Qwen 3 VL 4B", repoID: "mlx-community/Qwen3-VL-4B-Instruct-8bit", rankBytes: 9_800_000_000
+        )
+        XCTAssertEqual(fourBit, eightBit)
+
+        let twoBit = AssistantVisionPolicy.inferredCapabilityTier(
+            displayName: "Bonsai 27B", repoID: "prism-ml/Bonsai-27B-mlx-1bit", rankBytes: 5_500_000_000
+        )
+        let nineB = AssistantVisionPolicy.inferredCapabilityTier(
+            displayName: "Qwen 3.5 9B", repoID: "mlx-community/Qwen3.5-9B", rankBytes: 9_000_000_000
+        )
+        XCTAssertGreaterThan(twoBit, nineB, "Capacity tier uses parameters, not quantized byte size")
+    }
+
+    func testGroundingPlanOrdersByCapabilityTierNotRawBytes() {
+        // Gemma 3 4B (4.0 params, +25 family) ranks above Qwen3-VL 2B
+        // (2.0 params, +30 family) even when the 2B quantization is larger on disk.
+        let gemma4B = AssistantVisionPolicy.VisionCandidate(
+            id: "mlx-community/gemma-3-4b-it-8bit",
+            repoID: "mlx-community/gemma-3-4b-it-8bit",
+            displayName: "Gemma 3 4B IT (8-bit)",
+            runtime: .mlx,
+            requiredVisionBytes: 5_900_000_000,
+            capabilityRankBytes: 5_900_000_000
+        )
+        let qwen2B = AssistantVisionPolicy.VisionCandidate(
+            id: "mlx-community/Qwen3-VL-2B-Instruct-8bit",
+            repoID: "mlx-community/Qwen3-VL-2B-Instruct-8bit",
+            displayName: "Qwen 3 VL 2B (8-bit)",
+            runtime: .mlx,
+            requiredVisionBytes: 6_000_000_000,
+            capabilityRankBytes: 6_000_000_000
+        )
+        let smol = makeSmolVLM()
+        let plan = AssistantVisionPolicy.groundingPlan(
+            activeModel: nil,
+            configuredLensSelectionID: smol.repoID,
+            hasExplicitLensSelection: false,
+            installedVisionModels: [smol, qwen2B, gemma4B],
+            deviceVisionCeilingBytes: 6_200_000_000,
+            allowFastVLMFallback: false
+        )
+        XCTAssertEqual(plan.map(\.candidate.repoID), [gemma4B.repoID, qwen2B.repoID, smol.repoID])
+    }
+
+    func testCapabilityTierFallsBackMonotonicallyToBytesWhenNameIsOpaque() {
+        let small = AssistantVisionPolicy.inferredCapabilityTier(displayName: "CustomVLM", repoID: "local/a", rankBytes: 2_000_000_000)
+        let large = AssistantVisionPolicy.inferredCapabilityTier(displayName: "CustomVLM", repoID: "local/b", rankBytes: 8_000_000_000)
+        XCTAssertGreaterThan(large, small)
+        XCTAssertGreaterThanOrEqual(AssistantVisionPolicy.inferredCapabilityTier(displayName: "CustomVLM", repoID: "local/c", rankBytes: 0), 0)
+    }
+
+    // MARK: - Multimodal prefix reuse
+
+    func testCommonMultimodalPrefixKeepsMatchingTextAndImageChunks() {
+        typealias Signature = LlamaCppVLM.MultimodalChunkSignature
+        let header = Signature(kind: .text([1, 2, 3]), nPos: 3)
+        let image = Signature(kind: .image(hash: 42), nPos: 64)
+        let cached = [header, image, Signature(kind: .text([9, 10]), nPos: 2)]
+        let current = [header, image, Signature(kind: .text([9, 10, 11]), nPos: 3)]
+
+        let prefix = LlamaCppVLM.commonMultimodalPrefix(cached: cached, current: current)
+        XCTAssertEqual(prefix.chunks, 2)
+        XCTAssertEqual(prefix.positions, 67)
+
+        // Different image bytes invalidate the image chunk and everything after.
+        let changedImage = [header, Signature(kind: .image(hash: 43), nPos: 64), current[2]]
+        let changed = LlamaCppVLM.commonMultimodalPrefix(cached: cached, current: changedImage)
+        XCTAssertEqual(changed.chunks, 1)
+        XCTAssertEqual(changed.positions, 3)
+
+        // Completely different prompt reuses nothing.
+        let none = LlamaCppVLM.commonMultimodalPrefix(
+            cached: cached,
+            current: [Signature(kind: .text([7]), nPos: 1)]
+        )
+        XCTAssertEqual(none.chunks, 0)
+        XCTAssertEqual(none.positions, 0)
+    }
 }

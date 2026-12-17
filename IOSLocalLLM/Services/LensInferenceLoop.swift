@@ -1046,26 +1046,33 @@ final class LensInferenceLoop: ObservableObject {
         let hfHubBase = docs.appendingPathComponent("huggingface")
             .appendingPathComponent("hub")
             .appendingPathComponent("models--\(dashedRepo)")
-        var candidates: [URL] = [
-            docs.appendingPathComponent("huggingface")
+        var candidates: [(url: URL, requiresIdentityMatch: Bool)] = [
+            (docs.appendingPathComponent("huggingface")
                 .appendingPathComponent("models")
-                .appendingPathComponent(repoID),
-            docs.appendingPathComponent("HFModels").appendingPathComponent(repoID),
-            docs.appendingPathComponent("HFModels").appendingPathComponent(flattened),
-            docs.appendingPathComponent("HFModels").appendingPathComponent(dirName),
+                .appendingPathComponent(repoID), false),
+            (docs.appendingPathComponent("HFModels").appendingPathComponent(repoID), false),
+            (docs.appendingPathComponent("HFModels").appendingPathComponent(flattened), false),
+            (docs.appendingPathComponent("HFModels").appendingPathComponent(dirName), true),
             // Assistant catalog downloads land here. Dual-role packages must
             // be consumed in place by Lens instead of downloaded again.
-            docs.appendingPathComponent("LLMModels").appendingPathComponent(dirName),
-            docs.appendingPathComponent("FastVLMModels").appendingPathComponent(dirName),
-            hfHubBase,
+            (docs.appendingPathComponent("LLMModels").appendingPathComponent(dirName), true),
+            (docs.appendingPathComponent("FastVLMModels").appendingPathComponent(dirName), true),
+            (hfHubBase, false),
         ]
         let snapshotsDir = hfHubBase.appendingPathComponent("snapshots")
         if let entries = try? FileManager.default.contentsOfDirectory(atPath: snapshotsDir.path) {
             for snap in entries {
-                candidates.append(snapshotsDir.appendingPathComponent(snap))
+                candidates.append((snapshotsDir.appendingPathComponent(snap), false))
             }
         }
-        return candidates.first(where: ModelCacheProbe.isUsableModelDirectory)
+        return candidates.first { candidate in
+            guard ModelCacheProbe.isUsableModelDirectory(candidate.url) else { return false }
+            if candidate.requiresIdentityMatch,
+               !InstalledModelRegistry.directoryBelongsToRepo(candidate.url, repoID: repoID) {
+                return false
+            }
+            return true
+        }?.url
     }
 
     private static func isRepoCachedLocally(_ repoID: String) -> Bool {

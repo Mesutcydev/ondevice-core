@@ -1376,6 +1376,20 @@ final class InstalledModelRegistry: ObservableObject {
         try? FileManager.default.removeItem(at: storageURL)
     }
 
+    /// Identity check for staged folders resolved through lossy
+    /// last-path-component candidates (`HFModels/<basename>`,
+    /// `LLMModels/<basename>`, …). A `.repoID` sidecar written at download or
+    /// import time must not name a different repository; folders without a
+    /// sidecar (legacy layouts) remain eligible.
+    static nonisolated func directoryBelongsToRepo(_ dir: URL, repoID: String) -> Bool {
+        let sidecar = dir.appendingPathComponent(".repoID")
+        guard let data = try? Data(contentsOf: sidecar),
+              let raw = String(data: data, encoding: .utf8) else { return true }
+        let recorded = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !recorded.isEmpty else { return true }
+        return recorded.caseInsensitiveCompare(repoID) == .orderedSame
+    }
+
     func record(forRepoID repoID: String) -> InstalledModelRecord? {
         records.first { $0.repoID.caseInsensitiveCompare(repoID) == .orderedSame }
     }

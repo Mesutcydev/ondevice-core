@@ -936,4 +936,25 @@ final class Qwen4SupportTests: XCTestCase {
         XCTAssertEqual(downloader.totalBytes, Int64(weights.count + readme.count))
         XCTAssertEqual(downloader.downloadedBytes, downloader.totalBytes)
     }
+
+    func test_directoryBelongsToRepoUsesSidecarWhenPresent() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("staged-identity-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // No sidecar → legacy folder remains eligible.
+        XCTAssertTrue(InstalledModelRegistry.directoryBelongsToRepo(root, repoID: "org/model-a"))
+
+        // Matching sidecar → eligible (case-insensitive).
+        try "org/Model-A".write(to: root.appendingPathComponent(".repoID"), atomically: true, encoding: .utf8)
+        XCTAssertTrue(InstalledModelRegistry.directoryBelongsToRepo(root, repoID: "org/model-a"))
+
+        // Different repository claiming the same folder name → collision rejected.
+        XCTAssertFalse(InstalledModelRegistry.directoryBelongsToRepo(root, repoID: "other/model-a"))
+
+        // Blank sidecar is treated as absent.
+        try "  \n".write(to: root.appendingPathComponent(".repoID"), atomically: true, encoding: .utf8)
+        XCTAssertTrue(InstalledModelRegistry.directoryBelongsToRepo(root, repoID: "other/model-a"))
+    }
 }

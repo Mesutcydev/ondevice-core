@@ -39,10 +39,13 @@ targets:
       - path: ../../IOSLocalLLM/Services/DownloadLiveActivity.swift
       - path: ResponseRenderingReview.swift
       - path: ../../IOSLocalLLM/Views/Assistant/AssistantStructuredAnswer.swift
+      - path: ../../IOSLocalLLM/Utilities/AnswerComponents.swift
+      - path: ../../IOSLocalLLM/Views/AnswerComponentCards.swift
       - path: ../../IOSLocalLLM/Views/Assistant/CodeBlock.swift
       - path: ../../IOSLocalLLM/Models/AssistantSourceFile.swift
       - path: ../../IOSLocalLLM/Views/DiffView.swift
       - path: ../../IOSLocalLLM/Models/KoduTheme.swift
+      - path: ../../IOSLocalLLM/Models/ModelStoragePaths.swift
       - path: ../../IOSLocalLLM/Views/Studio/StudioTokens.swift
       - path: ../../IOSLocalLLM/Services/LegalAcceptanceManager.swift
       - path: ../../IOSLocalLLM/Utilities/HapticManager.swift

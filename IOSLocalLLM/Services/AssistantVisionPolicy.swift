@@ -53,6 +53,74 @@ enum AssistantVisionPolicy {
         return required > 0 && availableBytes >= required
     }
 
+    // MARK: - Capability ranking
+
+    /// Orders candidates strongest-first: explicit capability tier, then the
+    /// legacy byte-based capacity proxy, then a stable repo-ID tiebreak.
+    static func strongestFirst(_ lhs: VisionCandidate, _ rhs: VisionCandidate) -> Bool {
+        if lhs.capabilityTier != rhs.capabilityTier {
+            return lhs.capabilityTier > rhs.capabilityTier
+        }
+        if lhs.capabilityRankBytes != rhs.capabilityRankBytes {
+            return lhs.capabilityRankBytes > rhs.capabilityRankBytes
+        }
+        return lhs.repoID.localizedCaseInsensitiveCompare(rhs.repoID) == .orderedAscending
+    }
+
+    /// Parses a parameter count in billions from a model name or repo ID
+    /// (`"Qwen3-VL-4B"` → 4, `"SmolVLM 2 500M"` → 0.5). Returns nil when no
+    /// size marker is present.
+    static func parameterBillions(displayName: String, repoID: String) -> Double? {
+        let pattern = #"(\d+(?:\.\d+)?)\s*([BbMm])\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        for text in [displayName, repoID] {
+            let ns = text as NSString
+            let range = NSRange(location: 0, length: ns.length)
+            guard let match = regex.firstMatch(in: text, range: range),
+                  match.numberOfRanges == 3,
+                  let value = Double(ns.substring(with: match.range(at: 1))),
+                  value > 0 else { continue }
+            let unit = ns.substring(with: match.range(at: 2)).uppercased()
+            return unit == "M" ? value / 1000.0 : value
+        }
+        return nil
+    }
+
+    /// Small family preference added to the parameter-count tier so equal-size
+    /// models order by known family strength. Larger parameter counts dominate
+    /// on purpose; family only breaks near-ties.
+    static func familyCapabilityBonus(displayName: String, repoID: String) -> Int {
+        let raw = (displayName + " " + repoID).lowercased()
+        let compact = raw
+            .replacingOccurrences(of: "-", with: "")
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "_", with: "")
+            .replacingOccurrences(of: ".", with: "")
+        if compact.contains("smolvlm") || compact.contains("fastvlm") { return 0 }
+        if compact.contains("minicpmv") { return 35 }
+        if compact.contains("qwen3vl") || compact.contains("qwen35")
+            || compact.contains("qwen25vl") || compact.contains("qwen2vl") { return 30 }
+        if compact.contains("gemma3") || compact.contains("gemma4") { return 25 }
+        if compact.contains("lfm3") || compact.contains("lfm2") { return 20 }
+        if compact.contains("bonsai") { return 20 }
+        if compact.contains("internvl") || compact.contains("pixtral")
+            || compact.contains("llava") || compact.contains("vision") { return 15 }
+        return 10
+    }
+
+    /// Capability tier from recognizable family/size metadata. Without a
+    /// parsed parameter count (for example an imported model with an opaque
+    /// name) it degrades monotonically with the byte-based capacity proxy.
+    static func inferredCapabilityTier(displayName: String, repoID: String, rankBytes: Int64) -> Int {
+        let bonus = familyCapabilityBonus(displayName: displayName, repoID: repoID)
+        if let params = parameterBillions(displayName: displayName, repoID: repoID) {
+            let clamped = min(max(params, 0), 500)
+            return Int((clamped * 100).rounded()) + bonus
+        }
+        let bytes = max(0, min(rankBytes, 500_000_000_000))
+        return Int(bytes / 100_000_000) + max(0, bonus / 2)
+    }
+
     // MARK: - Candidate modeling
 
     struct VisionCandidate: Equatable, Sendable {
@@ -65,8 +133,13 @@ enum AssistantVisionPolicy {
         let requiredVisionBytes: UInt64
         /// Quality / capacity proxy used to prefer stronger fitting vision
         /// models over tiny fallbacks when the user hasn't made an explicit
-        /// Lens choice.
+        /// Lens choice. Kept as a secondary tiebreaker behind `capabilityTier`.
         let capabilityRankBytes: Int64
+        /// Explicit capability tier derived from the model family and parameter
+        /// count when recognizable (falling back to a byte-derived tier), so
+        /// quantization size alone cannot make a quantized large model outrank
+        /// a smaller but stronger family/size.
+        let capabilityTier: Int
         let isInstalled: Bool
         let isBundledSmolVLM: Bool
         let isDefaultFastVLM: Bool
@@ -81,6 +154,7 @@ enum AssistantVisionPolicy {
             runtime: ModelRuntime,
             requiredVisionBytes: UInt64,
             capabilityRankBytes: Int64,
+            capabilityTier: Int? = nil,
             isInstalled: Bool = true,
             isBundledSmolVLM: Bool = false,
             isDefaultFastVLM: Bool = false,
@@ -92,6 +166,11 @@ enum AssistantVisionPolicy {
             self.runtime = runtime
             self.requiredVisionBytes = requiredVisionBytes
             self.capabilityRankBytes = capabilityRankBytes
+            self.capabilityTier = capabilityTier ?? AssistantVisionPolicy.inferredCapabilityTier(
+                displayName: displayName,
+                repoID: repoID,
+                rankBytes: capabilityRankBytes
+            )
             self.isInstalled = isInstalled
             self.isBundledSmolVLM = isBundledSmolVLM
             self.isDefaultFastVLM = isDefaultFastVLM
@@ -194,12 +273,7 @@ enum AssistantVisionPolicy {
                     && !$0.isDefaultFastVLM
                     && $0.fits(budgetBytes: deviceVisionCeilingBytes)
             }
-            .sorted { lhs, rhs in
-                if lhs.capabilityRankBytes != rhs.capabilityRankBytes {
-                    return lhs.capabilityRankBytes > rhs.capabilityRankBytes
-                }
-                return lhs.repoID.localizedCaseInsensitiveCompare(rhs.repoID) == .orderedAscending
-            }
+            .sorted(by: AssistantVisionPolicy.strongestFirst)
         for model in strongerFitting {
             appendIfNew(model, reason: .bestInstalledVision)
         }
@@ -243,12 +317,7 @@ enum AssistantVisionPolicy {
                     && !$0.isDefaultFastVLM
                     && $0.fits(budgetBytes: availableBytes)
             }
-            .sorted { lhs, rhs in
-                if lhs.capabilityRankBytes != rhs.capabilityRankBytes {
-                    return lhs.capabilityRankBytes > rhs.capabilityRankBytes
-                }
-                return lhs.repoID.localizedCaseInsensitiveCompare(rhs.repoID) == .orderedAscending
-            }
+            .sorted(by: AssistantVisionPolicy.strongestFirst)
         if let best = strongerFitting.first {
             return best
         }

@@ -156,15 +156,20 @@ final class LlamaCppVLMService: ObservableObject {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let flattened = repoID.replacingOccurrences(of: "/", with: "_")
         let dirName = repoID.split(separator: "/").last.map(String.init) ?? repoID
-        let candidates: [URL] = [
-            docs.appendingPathComponent("HFModels").appendingPathComponent(repoID),
-            docs.appendingPathComponent("HFModels").appendingPathComponent(flattened),
-            docs.appendingPathComponent("HFModels").appendingPathComponent(dirName),
-            docs.appendingPathComponent("LLMModels").appendingPathComponent(dirName),
-            docs.appendingPathComponent("GGUFModels").appendingPathComponent(flattened),
+        let candidates: [(url: URL, requiresIdentityMatch: Bool)] = [
+            (docs.appendingPathComponent("HFModels").appendingPathComponent(repoID), false),
+            (docs.appendingPathComponent("HFModels").appendingPathComponent(flattened), false),
+            (docs.appendingPathComponent("HFModels").appendingPathComponent(dirName), true),
+            (docs.appendingPathComponent("LLMModels").appendingPathComponent(dirName), true),
+            (docs.appendingPathComponent("GGUFModels").appendingPathComponent(flattened), false),
         ]
-        for dir in candidates {
-            if hasGGUFPair(in: dir) { return dir }
+        for candidate in candidates {
+            guard hasGGUFPair(in: candidate.url) else { continue }
+            if candidate.requiresIdentityMatch,
+               !InstalledModelRegistry.directoryBelongsToRepo(candidate.url, repoID: repoID) {
+                continue
+            }
+            return candidate.url
         }
         return nil
     }

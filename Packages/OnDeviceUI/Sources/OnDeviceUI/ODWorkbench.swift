@@ -268,6 +268,7 @@ public struct OnDeviceWorkbench: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var visited: Set<ODTab> = []
     @State private var drawerMotion = ODDrawerMotion()
+    @State private var hasSyncedDrawerPresentation = false
 
     /// Close to the iPhone display radius, so the card reads as the screen itself
     /// sliding aside (the reference drawer), not a panel with small corners.
@@ -402,14 +403,13 @@ public struct OnDeviceWorkbench: View {
         .environment(\.layoutDirection, resolvedLanguage.isRightToLeft ? .rightToLeft : .leftToRight)
         .preferredColorScheme(store.appearance.colorScheme)
         .environment(\.odAppearance, store.appearance)
-        .onAppear {
-            drawerMotion.snap(to: store.conversationsPresented)
-        }
-        .onChange(of: store.conversationsPresented) { _, presented in
+        .onChange(of: store.conversationsPresented, initial: true) { _, presented in
+            let isInitialSync = !hasSyncedDrawerPresentation
+            hasSyncedDrawerPresentation = true
             drawerMotion.syncExternalPresentation(
                 presented,
                 reduceMotion: reduceMotion,
-                initial: false
+                initial: isInitialSync
             )
         }
         .sensoryFeedback(.impact(weight: .light, intensity: 0.55), trigger: store.conversationsPresented)

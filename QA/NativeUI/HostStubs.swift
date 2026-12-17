@@ -130,6 +130,14 @@ struct BridgePairingView: View { var body: some View { Text("Review destination:
 // Explicit review fixtures for the production API-server view. No sockets or real keys.
 final class AppSettings: ObservableObject {
     var hapticsEnabled = false
+    var appearance = "system"
+    var resolvedColorScheme: ColorScheme? {
+        switch appearance {
+        case "light": return .light
+        case "dark", "oled": return .dark
+        default: return nil
+        }
+    }
     static let shared = AppSettings()
     @Published var localAPIEnabled = false
     @Published var localAPIPort = 11434
@@ -172,6 +180,34 @@ struct AssistantModelPickerView: View {
                     }
                 }
         }
+    }
+}
+
+/// Review-only square toggle stand-in (production type lives in the full
+/// KoduComponents file, which pulls in dependencies the review host stubs).
+struct KToggle: View {
+    @Binding var isOn: Bool
+    init(isOn: Binding<Bool>) { self._isOn = isOn }
+    var body: some View { Toggle("", isOn: $isOn).labelsHidden() }
+}
+
+/// Review-only catalog family predicates for the hand-written chat template.
+/// The full model catalogs depend on the production catalog types the review
+/// host intentionally stubs out.
+enum MiniCPM5Catalog {
+    static func isFamily(_ identity: String) -> Bool {
+        let lower = identity.lowercased()
+        return lower.contains("minicpm5")
+            || lower.contains("minicpm-5")
+            || lower.contains("minicpm_5")
+    }
+}
+enum Qwen4Catalog {
+    static func isFamily(_ identity: String) -> Bool {
+        let lower = identity.lowercased()
+        return lower.contains("qwen4")
+            || lower.contains("qwen-4")
+            || lower.contains("qwen_4")
     }
 }
 

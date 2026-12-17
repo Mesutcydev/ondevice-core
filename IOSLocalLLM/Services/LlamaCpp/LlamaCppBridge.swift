@@ -123,6 +123,10 @@ final class LlamaCppVLM: @unchecked Sendable {
         let ctx: OpaquePointer
     }
     private let onDemandProjectorCache = OSAllocatedUnfairLock<CachedOnDemandProjector?>(initialState: nil)
+    /// Chunk layout of the last successfully evaluated on-demand multimodal
+    /// prompt, whose prefix may still live in the KV cache for reuse on the
+    /// next image-bearing turn.
+    private let multimodalSequence = OSAllocatedUnfairLock<MultimodalSequenceState?>(initialState: nil)
     /// Hybrid recurrent architectures (e.g. Qwen4's 30 Gated DeltaNet + 10 QSA
     /// layers) refuse partial `llama_memory_seq_rm` rollbacks. Keeping up to two
     /// bounded sequence-state checkpoints (system prefix + last turn boundary)
@@ -182,7 +186,14 @@ final class LlamaCppVLM: @unchecked Sendable {
     }
 
     func attachOnDemandVisionProjector(_ path: String?) {
-        onDemandMmprojPathState.withLock { $0 = path }
+        let previousPath = onDemandMmprojPathState.withLock { state -> String? in
+            let previous = state
+            state = path
+            return previous
+        }
+        if previousPath != path {
+            multimodalSequence.withLock { $0 = nil }
+        }
         // Detaching or re-pointing the projector frees a cached one, unless a
         // generation currently owns the native gate (it frees on exit).
         let busy = textGenerationActive.withLock { $0 }
@@ -1104,6 +1115,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         defer { textGenerationActive.withLock { $0 = false } }
         prewarmCancelFlag.withLock { $0 = false }
         freeCachedOnDemandProjector()
+        multimodalSequence.withLock { $0 = nil }
 
         let vocab = llama_model_get_vocab(m)
         let fullPrefix = systemBody + systemSuffix
@@ -1319,6 +1331,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         cancelFlag.withLock { $0 = false }
         // Pure-text decoding never needs the on-demand projector resident.
         freeCachedOnDemandProjector()
+        multimodalSequence.withLock { $0 = nil }
 
         // Per-request sampler chain in llama.cpp's canonical order
         // (penalties → top-k → top-p → temp → dist).
@@ -1905,6 +1918,90 @@ final class LlamaCppVLM: @unchecked Sendable {
         case tooLong
     }
 
+    /// Identity of one tokenized multimodal prompt chunk used to detect a
+    /// reusable KV prefix across turns. Text chunks compare by token IDs;
+    /// image chunks compare by a content hash plus their position span (which
+    /// encodes the encoded resolution/token count).
+    struct MultimodalChunkSignature: Equatable {
+        enum Kind: Equatable {
+            case text([llama_token])
+            case image(hash: UInt64)
+        }
+        let kind: Kind
+        let nPos: Int
+    }
+
+    /// Cached prompt chunk layout whose prefix is still live in the KV cache.
+    struct MultimodalSequenceState: Equatable {
+        let projectorPath: String
+        let chunks: [MultimodalChunkSignature]
+    }
+
+    /// Longest complete-chunk prefix shared by two prompt layouts, plus the
+    /// number of KV positions that prefix occupies.
+    static func commonMultimodalPrefix(
+        cached: [MultimodalChunkSignature],
+        current: [MultimodalChunkSignature]
+    ) -> (chunks: Int, positions: Int) {
+        var chunks = 0
+        var positions = 0
+        let limit = min(cached.count, current.count)
+        while chunks < limit, cached[chunks] == current[chunks] {
+            positions += max(0, current[chunks].nPos)
+            chunks += 1
+        }
+        return (chunks, positions)
+    }
+
+    private static func imageContentHash(_ data: Data) -> UInt64 {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in data {
+            hash ^= UInt64(byte)
+            hash &*= 0x100000001b3
+        }
+        return hash
+    }
+
+    /// Builds signatures for every chunk of a tokenized prompt, or nil when
+    /// the chunk list is not cacheable (unknown chunk type, image count
+    /// mismatch, or null chunk handles).
+    static func multimodalChunkSignatures(
+        chunks: OpaquePointer?,
+        imageDatas: [Data]
+    ) -> [MultimodalChunkSignature]? {
+        guard let chunks else { return nil }
+        let nChunks = Int(mtmd_input_chunks_size(chunks))
+        var signatures: [MultimodalChunkSignature] = []
+        signatures.reserveCapacity(nChunks)
+        var imageOrdinal = 0
+        for index in 0..<nChunks {
+            guard let chunk = mtmd_input_chunks_get(chunks, index) else { return nil }
+            let type = mtmd_input_chunk_get_type(chunk)
+            let nPos = Int(mtmd_input_chunk_get_n_pos(chunk))
+            if type == MTMD_INPUT_CHUNK_TYPE_TEXT {
+                var count = 0
+                let tokensPtr = mtmd_input_chunk_get_tokens_text(chunk, &count)
+                let tokens: [llama_token]
+                if let tokensPtr {
+                    tokens = Array(UnsafeBufferPointer(start: tokensPtr, count: count))
+                } else {
+                    tokens = []
+                }
+                signatures.append(MultimodalChunkSignature(kind: .text(tokens), nPos: nPos))
+            } else if type == MTMD_INPUT_CHUNK_TYPE_IMAGE, imageOrdinal < imageDatas.count {
+                signatures.append(MultimodalChunkSignature(
+                    kind: .image(hash: imageContentHash(imageDatas[imageOrdinal])),
+                    nPos: nPos
+                ))
+                imageOrdinal += 1
+            } else {
+                return nil
+            }
+        }
+        guard imageOrdinal == imageDatas.count else { return nil }
+        return signatures
+    }
+
     static func multimodalFitDecision(
         roles: [ChatMessage.Role],
         promptTokens: Int,
@@ -1953,6 +2050,9 @@ final class LlamaCppVLM: @unchecked Sendable {
         guard acquired else { throw LlamaCppError.generationInProgress }
         defer { textGenerationActive.withLock { $0 = false } }
         cancelFlag.withLock { $0 = false }
+        // Invalidate the previous turn's reusable chunk layout up front; it is
+        // restored only after this turn's prompt evaluation and decode succeed.
+        multimodalSequence.withLock { $0 = nil }
 
         let projectorBytes = Int64(
             (try? URL(fileURLWithPath: mmprojPath).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
@@ -2046,6 +2146,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         var workingMessages = messages
         var evaluatedPast: llama_pos = 0
         var promptTokenCount = 0
+        var promptChunkSignatures: [MultimodalChunkSignature]?
 
         while true {
             if cancelFlag.withLock({ $0 }) { throw LlamaCppError.cancelled }
@@ -2101,26 +2202,90 @@ final class LlamaCppVLM: @unchecked Sendable {
             }
 
             if cancelFlag.withLock({ $0 }) { throw LlamaCppError.cancelled }
-            llama_memory_clear(llama_get_memory(c), false)
-            invalidateTokenCache()
 
-            var nPast: llama_pos = 0
+            // Detect whether the leading complete chunks of this prompt match
+            // the previous image turn's cached chunk layout. Standard-profile
+            // models support partial KV rollback, so matching chunks (often
+            // every earlier image chunk) can be kept and only the new suffix
+            // evaluated, skipping repeated vision-tower encodes.
+            let signatures = Self.multimodalChunkSignatures(chunks: chunks, imageDatas: prepared.imageDatas)
+            let allowPrefixReuse = profile == .standard && !usesStateCheckpoints && signatures != nil
             let evalBatch = Int32(min(512, max(64, configuredPrefillBatchSize)))
-            let evalStatus = mtmd_helper_eval_chunks(
-                initialMtmd,
-                c,
-                chunks,
-                /* n_past */ 0,
-                /* seq_id */ 0,
-                /* n_batch */ evalBatch,
-                /* logits_last */ true,
-                &nPast
-            )
-            guard evalStatus == 0 else {
-                throw LlamaCppError.decodeFailed(evalStatus)
+            var reusedPrefix = false
+            var nPast: llama_pos = 0
+
+            if allowPrefixReuse, let signatures,
+               let cached = multimodalSequence.withLock({ $0 }),
+               cached.projectorPath == mmprojPath,
+               !cached.chunks.isEmpty {
+                let prefix = Self.commonMultimodalPrefix(cached: cached.chunks, current: signatures)
+                let nChunks = Int(mtmd_input_chunks_size(chunks))
+                if prefix.chunks > 0, prefix.positions > 0, prefix.chunks < nChunks,
+                   llama_memory_seq_rm(llama_get_memory(c), 0, llama_pos(prefix.positions), -1) {
+                    invalidateTokenCache()
+                    nPast = llama_pos(prefix.positions)
+                    var evalOK = true
+                    var evalStatus: Int32 = 0
+                    for index in prefix.chunks..<nChunks {
+                        guard let chunk = mtmd_input_chunks_get(chunks, index) else {
+                            evalOK = false
+                            evalStatus = -1
+                            break
+                        }
+                        let isLast = index == nChunks - 1
+                        let status = mtmd_helper_eval_chunk_single(
+                            initialMtmd,
+                            c,
+                            chunk,
+                            nPast,
+                            /* seq_id */ 0,
+                            evalBatch,
+                            /* logits_last */ isLast,
+                            &nPast
+                        )
+                        if status != 0 {
+                            evalOK = false
+                            evalStatus = status
+                            break
+                        }
+                    }
+                    if evalOK {
+                        reusedPrefix = true
+                        Diagnostics.shared.breadcrumb(
+                            "GGUF multimodal prefix reuse · chunks=\(prefix.chunks)/\(nChunks) · kvPositions=\(prefix.positions) · promptTokens=\(nTokens)",
+                            category: "assistant"
+                        )
+                    } else {
+                        Diagnostics.shared.breadcrumb(
+                            "GGUF multimodal prefix reuse failed (status=\(evalStatus)) — full prefill",
+                            category: "assistant"
+                        )
+                    }
+                }
+            }
+
+            if !reusedPrefix {
+                llama_memory_clear(llama_get_memory(c), false)
+                invalidateTokenCache()
+                var freshPast: llama_pos = 0
+                let evalStatus = mtmd_helper_eval_chunks(
+                    initialMtmd,
+                    c,
+                    chunks,
+                    /* n_past */ 0,
+                    /* seq_id */ 0,
+                    /* n_batch */ evalBatch,
+                    /* logits_last */ true,
+                    &freshPast
+                )
+                guard evalStatus == 0 else {
+                    throw LlamaCppError.decodeFailed(evalStatus)
+                }
+                nPast = freshPast
             }
             evaluatedPast = nPast
             promptTokenCount = nTokens
+            promptChunkSignatures = allowPrefixReuse ? signatures : nil
             break
         }
 
@@ -2203,6 +2368,14 @@ final class LlamaCppVLM: @unchecked Sendable {
             if !tail.isEmpty { onToken(tail) }
         }
 
+        // Record the successfully evaluated chunk layout so the next
+        // image-bearing turn can reuse matching leading chunks from the KV.
+        if let promptChunkSignatures {
+            multimodalSequence.withLock { state in
+                state = MultimodalSequenceState(projectorPath: mmprojPath, chunks: promptChunkSignatures)
+            }
+        }
+
         return GGUFTextResult(
             tokensPerSecond: Self.tokensPerSec(tokens: tokensGenerated, start: startTime),
             hitTokenLimit: hitTokenLimit,
@@ -2230,6 +2403,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         defer { textGenerationActive.withLock { $0 = false } }
         cancelFlag.withLock { $0 = false }
         freeCachedOnDemandProjector()
+        multimodalSequence.withLock { $0 = nil }
         let limit = contextSize
         let priorSequence = tokenCache.withLock { state -> [llama_token]? in
             guard state.usableForContinue, !state.sequence.isEmpty,

@@ -5,6 +5,20 @@ and intends to use semantic version tags for source releases.
 
 ## [Unreleased]
 
+- Vision candidate ranking now uses explicit capability tiers (model family +
+  parsed parameter count, byte proxy as tiebreak) instead of raw quantized
+  memory size; added unit tests for tier parsing and ordering.
+- Multimodal GGUF chat reuses the KV prefix of the previous image turn when the
+  leading prompt chunks (including earlier image embeddings) are unchanged
+  (`llama_memory_seq_rm` + per-chunk suffix eval), skipping repeated vision
+  tower encodes; falls back to full prefill on any mismatch/failure and skips
+  hybrid-checkpoint models.
+- Staged-folder resolution for lossy basename candidates (`HFModels/<name>`,
+  `LLMModels/<name>`, `FastVLMModels/<name>`) now verifies the folder's
+  `.repoID` sidecar so cross-org folders cannot be picked by mistake.
+- QA/NativeUI review host compiles again (added missing production sources and
+  review-only catalog/toggle/settings stubs); drawer initial sync uses an
+  explicit flag instead of the `oldValue == presented` check.
 - Vision routing hardening: the on-demand GGUF `mmproj` projector is retried at
   image-send time when headroom opens up, detached with a graceful grounding
   fallback when live memory drops below its admission envelope, and cached
