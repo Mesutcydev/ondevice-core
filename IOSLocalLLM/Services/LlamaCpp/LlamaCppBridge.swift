@@ -243,6 +243,9 @@ final class LlamaCppVLM: @unchecked Sendable {
             $0.sequence = []
             $0.usableForContinue = false
         }
+        // Any KV invalidation also invalidates a reusable multimodal chunk
+        // layout (the cached prefix is only valid while its KV positions live).
+        multimodalSequence.withLock { $0 = nil }
     }
 
     /// Drops serialized sequence-state checkpoints (called on memory warnings)
@@ -2050,9 +2053,14 @@ final class LlamaCppVLM: @unchecked Sendable {
         guard acquired else { throw LlamaCppError.generationInProgress }
         defer { textGenerationActive.withLock { $0 = false } }
         cancelFlag.withLock { $0 = false }
-        // Invalidate the previous turn's reusable chunk layout up front; it is
-        // restored only after this turn's prompt evaluation and decode succeed.
-        multimodalSequence.withLock { $0 = nil }
+        // Detach the previous turn's reusable chunk layout for comparison and
+        // clear it up front; a new layout is recorded only after this turn's
+        // prompt evaluation and decode both succeed.
+        let previousSequence = multimodalSequence.withLock { state -> MultimodalSequenceState? in
+            let previous = state
+            state = nil
+            return previous
+        }
 
         let projectorBytes = Int64(
             (try? URL(fileURLWithPath: mmprojPath).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
@@ -2215,7 +2223,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             var nPast: llama_pos = 0
 
             if allowPrefixReuse, let signatures,
-               let cached = multimodalSequence.withLock({ $0 }),
+               let cached = previousSequence,
                cached.projectorPath == mmprojPath,
                !cached.chunks.isEmpty {
                 let prefix = Self.commonMultimodalPrefix(cached: cached.chunks, current: signatures)
@@ -2233,21 +2241,28 @@ final class LlamaCppVLM: @unchecked Sendable {
                             break
                         }
                         let isLast = index == nChunks - 1
+                        // Pass the starting position by value and a separate
+                        // inout result so the C call never aliases one variable
+                        // (text chunks accumulate into new_n_past; image chunks
+                        // assign it from n_past).
+                        let startPast = nPast
+                        var newPast = nPast
                         let status = mtmd_helper_eval_chunk_single(
                             initialMtmd,
                             c,
                             chunk,
-                            nPast,
+                            startPast,
                             /* seq_id */ 0,
                             evalBatch,
                             /* logits_last */ isLast,
-                            &nPast
+                            &newPast
                         )
                         if status != 0 {
                             evalOK = false
                             evalStatus = status
                             break
                         }
+                        nPast = newPast
                     }
                     if evalOK {
                         reusedPrefix = true
