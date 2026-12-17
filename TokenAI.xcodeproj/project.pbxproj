@@ -82,6 +82,7 @@
 		213E6A366BA236DB7BB4608B /* Edge0_35BModelConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 923A334676F13AB4136FECB4 /* Edge0_35BModelConfiguration.swift */; };
 		21439C47CB124C0E35816A77 /* FileAttachmentService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EFBE333A4FA88639E95BCC4 /* FileAttachmentService.swift */; };
 		21FE0975B0AD514C841F11F9 /* Edge0MemoryBudgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D3F7F0733C9A4D2B4F82651 /* Edge0MemoryBudgetTests.swift */; };
+		2238D2D786C60F854C8FE3E2 /* libPods-IOSLocalLLMTests.a in Frameworks */ = {isa = PBXBuildFile; fileRef = AE2EE764DE98E4EB45F653D7 /* libPods-IOSLocalLLMTests.a */; };
 		22552991D67B7D6F0B348921 /* Edge0MLAStateParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F5BEE7719378B05355D8C26 /* Edge0MLAStateParityTests.swift */; };
 		22BB75919EE45B9A5CD4A236 /* ModelCacheProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6BE23DE243B747D2618356D /* ModelCacheProbe.swift */; };
 		2338CA138D6D1B40A1271AF2 /* DiagnosticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33832ECBD407295767EB5554 /* DiagnosticsTests.swift */; };
@@ -176,6 +177,7 @@
 		454532BAB35E83FD409DFA9A /* AnalysisPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F5E20F5D71D69FB1658B4B /* AnalysisPanelView.swift */; };
 		4619576DF396D01BCACE96ED /* LocalAPIClientSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71700217AC48FFBB53975BE9 /* LocalAPIClientSetup.swift */; };
 		462B9851AC93571E74B86306 /* TextRegionDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72B88409EA660277589E5470 /* TextRegionDetector.swift */; };
+		4653421D2F2E632F262AB5C2 /* libPods-IOSLocalLLM.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 6C77F033372FA92C228BF575 /* libPods-IOSLocalLLM.a */; };
 		474D0910D17535B3DBE27E35 /* CoreAIClassifierWorkbenchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5504544E27776DB0BC775E2D /* CoreAIClassifierWorkbenchTests.swift */; };
 		47DEE347FB2D4A61E1B25944 /* RuntimeError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BFB23F2048252EFC339E054 /* RuntimeError.swift */; };
 		48F439DC70112C7A78D31A57 /* Sampler.swift in Sources */ = {isa = PBXBuildFile; fileRef = B37DA16F8A9E1998F9F4A878 /* Sampler.swift */; };
@@ -296,7 +298,6 @@
 		7E8D6120440F2B8F40A339EA /* SmolVLM2Rescue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59CD53FFB378A6392DE5E536 /* SmolVLM2Rescue.swift */; };
 		7EAB923400191EE36CA43641 /* VoiceAgentOrb in Frameworks */ = {isa = PBXBuildFile; productRef = 5BB0651DF7F8AD5989B07CA8 /* VoiceAgentOrb */; };
 		7F07D86A4617D91B2649486D /* Edge0KDAParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59C28799C519753627C653B3 /* Edge0KDAParityTests.swift */; };
-		7F778711FF0A7DB5EFB0BC72 /* libPods-IOSLocalLLMTests.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 99AEB902435023303DCC072F /* libPods-IOSLocalLLMTests.a */; };
 		802905515C212176CBB19A63 /* FastVLMConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95A202D567777BEA2A2ED228 /* FastVLMConfig.swift */; };
 		80662045A418FB5520370CD2 /* VoiceSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47707C98DEFFF54ABAEB4F79 /* VoiceSettingsView.swift */; };
 		80CE4F0C1D59D0C0F9579F9C /* VisualModelPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14746314F35714536F68166 /* VisualModelPickerView.swift */; };
@@ -366,7 +367,6 @@
 		93E2C345DF891DBC06EEBABE /* WipeKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F87B9ECF4E7E54CD73A876 /* WipeKeychainTests.swift */; };
 		93E320B84094B9DA298A11CF /* SpeechTimingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F06410374C7AB44C7905632A /* SpeechTimingTests.swift */; };
 		945E0090D649F7DEFC02CB7A /* DiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D69ED73B1D0846A41601C9FA /* DiffView.swift */; };
-		94CB5281726ED3CD709912EE /* libPods-IOSLocalLLM.a in Frameworks */ = {isa = PBXBuildFile; fileRef = FDFC3269B8BA59617CA2BC55 /* libPods-IOSLocalLLM.a */; };
 		94DA9819F5D3401BF45DAA9E /* VoiceSettingsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1986E7E9C8D68EB07F3E7EC /* VoiceSettingsViewModel.swift */; };
 		95566B63E1A501C1F729D015 /* StoredConversationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0838A84A7762B7387C631BDF /* StoredConversationTests.swift */; };
 		95CDC8D1B5FEEBC87A645845 /* Edge0Tokenizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2B27AE66D43FAAA9C3AB7C8 /* Edge0Tokenizer.swift */; };
@@ -711,7 +711,6 @@
 		0CFC7284F333700EC46AFC35 /* ModelArenaStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelArenaStore.swift; sourceTree = "<group>"; };
 		0DB21C5FF51D77E4F2CBB70A /* VoiceModelBundleValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceModelBundleValidator.swift; sourceTree = "<group>"; };
 		0E11A4E2CF62A57BA42492F4 /* SearchQueryBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchQueryBuilder.swift; sourceTree = "<group>"; };
-		0E29DEA72C654A122709F3B1 /* Pods-IOSLocalLLM.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-IOSLocalLLM.release.xcconfig"; path = "Target Support Files/Pods-IOSLocalLLM/Pods-IOSLocalLLM.release.xcconfig"; sourceTree = "<group>"; };
 		0EF58893179C851E1962A838 /* IOSLocalLLM-Catalyst.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "IOSLocalLLM-Catalyst.entitlements"; sourceTree = "<group>"; };
 		0F9EC2584E28F75328C5486A /* Edge0_35BRepacker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edge0_35BRepacker.swift; sourceTree = "<group>"; };
 		0FC8E7FEF7335C45FD1FCCAD /* PhonemizerEN.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonemizerEN.swift; sourceTree = "<group>"; };
@@ -723,6 +722,7 @@
 		11241EF7572BCC964C086B39 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		1140B0E80082D3718EA6C218 /* ParentalControlsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParentalControlsView.swift; sourceTree = "<group>"; };
 		12DEBCCF0518B87E56F45950 /* CodingWorkspaceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodingWorkspaceModels.swift; sourceTree = "<group>"; };
+		143456916DC1D52A7EE9F55A /* Pods-IOSLocalLLMTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-IOSLocalLLMTests.release.xcconfig"; path = "Target Support Files/Pods-IOSLocalLLMTests/Pods-IOSLocalLLMTests.release.xcconfig"; sourceTree = "<group>"; };
 		144324EA89036D21EEBA5F26 /* MiniCPM5SupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniCPM5SupportTests.swift; sourceTree = "<group>"; };
 		14F5FB1D95A89FEFB894810C /* MiniCPMV47VisionBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniCPMV47VisionBackend.swift; sourceTree = "<group>"; };
 		1662CBF2351A021BFE51470D /* IOSLocalLLM-AppStore.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "IOSLocalLLM-AppStore.entitlements"; sourceTree = "<group>"; };
@@ -930,7 +930,6 @@
 		66A0417F9AF8B0CB7F85F22D /* Edge0ExpertLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edge0ExpertLoader.swift; sourceTree = "<group>"; };
 		66DFC534FC5F8B4259B157DA /* NanbeigeMLXModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NanbeigeMLXModel.swift; sourceTree = "<group>"; };
 		670903576E6CB93BED4C30B1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		67DE38E9E0ECD1B42EFF45BC /* Pods-IOSLocalLLMTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-IOSLocalLLMTests.debug.xcconfig"; path = "Target Support Files/Pods-IOSLocalLLMTests/Pods-IOSLocalLLMTests.debug.xcconfig"; sourceTree = "<group>"; };
 		67F1A15FE3612AED530890B9 /* Edge0PrerouterParityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edge0PrerouterParityTests.swift; sourceTree = "<group>"; };
 		687F5F37A18A34C1C094FDAB /* SystemSpeechServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemSpeechServiceTests.swift; sourceTree = "<group>"; };
 		689A08D0BDA1A327B86EA2ED /* Bonsai2VLMModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bonsai2VLMModel.swift; sourceTree = "<group>"; };
@@ -944,6 +943,7 @@
 		6A4D60AA96240E39F393B9B6 /* StudioAddSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioAddSheet.swift; sourceTree = "<group>"; };
 		6B062BB80646FD425D1EE1FD /* ImageGenerationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageGenerationView.swift; sourceTree = "<group>"; };
 		6B0B160A43F49B21FC135E66 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
+		6C77F033372FA92C228BF575 /* libPods-IOSLocalLLM.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-IOSLocalLLM.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		6C8C52D7CF08FD1F791DB1DD /* CodingWorkspaceVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodingWorkspaceVault.swift; sourceTree = "<group>"; };
 		6E5C8C46C6B150E0F1BCCF14 /* WebTriggerKeywords.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = WebTriggerKeywords.json; sourceTree = "<group>"; };
 		6EA3179B1522B6D30F3127FC /* LlamaCppBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LlamaCppBridge.swift; sourceTree = "<group>"; };
@@ -1021,6 +1021,7 @@
 		90B5F2D93A20F437242E48CC /* MacroChain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacroChain.swift; sourceTree = "<group>"; };
 		90BEFD7AFA7422290AA1BAFD /* BridgePairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgePairingView.swift; sourceTree = "<group>"; };
 		90F2FF06BD8F68A8CFA8AA16 /* WebToolModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebToolModels.swift; sourceTree = "<group>"; };
+		9150252EC537F209013D8957 /* Pods-IOSLocalLLMTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-IOSLocalLLMTests.debug.xcconfig"; path = "Target Support Files/Pods-IOSLocalLLMTests/Pods-IOSLocalLLMTests.debug.xcconfig"; sourceTree = "<group>"; };
 		919050CCBD69EB59D5A56D8D /* OpenMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "OpenMono-Regular.ttf"; sourceTree = "<group>"; };
 		91FB187C99C72AE440152E7C /* AppleFoundationModelService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleFoundationModelService.swift; sourceTree = "<group>"; };
 		92079503D1B63D6768BD2376 /* CodingWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodingWorkspaceView.swift; sourceTree = "<group>"; };
@@ -1043,7 +1044,6 @@
 		97BCF118C3EECC2D95B210E8 /* BackgroundDownloadCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundDownloadCoordinatorTests.swift; sourceTree = "<group>"; };
 		9836CCB1884CF295CB02AB58 /* CoreAIConversationPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreAIConversationPlanner.swift; sourceTree = "<group>"; };
 		993980E25479F64BC21F50BB /* ModelStoragePaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelStoragePaths.swift; sourceTree = "<group>"; };
-		99AEB902435023303DCC072F /* libPods-IOSLocalLLMTests.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-IOSLocalLLMTests.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		99F4055229F5FF75BC06F549 /* VoiceAudioSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAudioSessionManager.swift; sourceTree = "<group>"; };
 		9A1A2C777C4C298C2D35DE55 /* SnippetPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnippetPickerView.swift; sourceTree = "<group>"; };
 		9A923BED748899B8D881106A /* OmniVideoLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmniVideoLayoutTests.swift; sourceTree = "<group>"; };
@@ -1082,15 +1082,16 @@
 		AAF31D17257D4A8303ADA316 /* MLXVisionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MLXVisionService.swift; sourceTree = "<group>"; };
 		AB62D9CD4AC1D4E90AB4B882 /* Configuration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration.swift; sourceTree = "<group>"; };
 		ABA2C9C89D8D299768D391D8 /* VoiceSessionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceSessionState.swift; sourceTree = "<group>"; };
+		ABF4578E5B3610108D58588E /* Pods-IOSLocalLLM.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-IOSLocalLLM.release.xcconfig"; path = "Target Support Files/Pods-IOSLocalLLM/Pods-IOSLocalLLM.release.xcconfig"; sourceTree = "<group>"; };
 		ACA2C709472C1220206B4EE1 /* Edge0CatalogIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edge0CatalogIntegrationTests.swift; sourceTree = "<group>"; };
 		AD0F4A377DA778139537D29D /* CoreAIHFDownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreAIHFDownloadManager.swift; sourceTree = "<group>"; };
 		AD347E3DF7D07ECA84B38838 /* CoreAIDownloadControlsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreAIDownloadControlsView.swift; sourceTree = "<group>"; };
+		AE2EE764DE98E4EB45F653D7 /* libPods-IOSLocalLLMTests.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-IOSLocalLLMTests.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		AE43F9B32FD2A9EE8EA4476F /* Edge0StagingCollector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edge0StagingCollector.swift; sourceTree = "<group>"; };
 		AE55A96641C5EF56BB86227F /* Edge0RuntimeBackendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edge0RuntimeBackendTests.swift; sourceTree = "<group>"; };
 		AE9C06C6B9EC1E4A2FCEA6BF /* Bonsai2MLXModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bonsai2MLXModel.swift; sourceTree = "<group>"; };
 		AEE649C58113C4E027787FF9 /* LocalModelImportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalModelImportService.swift; sourceTree = "<group>"; };
 		AF391EEA7F562D1F6DEEA2AD /* ClassifierModelLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClassifierModelLibrary.swift; sourceTree = "<group>"; };
-		AFBA6C981CC907BFB62713B6 /* Pods-IOSLocalLLM.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-IOSLocalLLM.debug.xcconfig"; path = "Target Support Files/Pods-IOSLocalLLM/Pods-IOSLocalLLM.debug.xcconfig"; sourceTree = "<group>"; };
 		B01F203A556A4F6ED280245C /* Edge0BenchmarkStatistics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edge0BenchmarkStatistics.swift; sourceTree = "<group>"; };
 		B03DAFF00CE8E773058B5ECB /* IOSLocalLLMApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSLocalLLMApp.swift; sourceTree = "<group>"; };
 		B04405F32BAA310FB57006DE /* CoreAIClassifierRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreAIClassifierRuntime.swift; sourceTree = "<group>"; };
@@ -1196,7 +1197,6 @@
 		DB6135DCE4F4416760AC4DF8 /* AssistantModelPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantModelPickerView.swift; sourceTree = "<group>"; };
 		DBE911DCCF94C6B1C26DAC4D /* CodingWorkspacePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodingWorkspacePreview.swift; sourceTree = "<group>"; };
 		DC1908B8930F684FB09F2F31 /* FastVLMService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FastVLMService.swift; sourceTree = "<group>"; };
-		DC93DA006A47AA005309693D /* Pods-IOSLocalLLMTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-IOSLocalLLMTests.release.xcconfig"; path = "Target Support Files/Pods-IOSLocalLLMTests/Pods-IOSLocalLLMTests.release.xcconfig"; sourceTree = "<group>"; };
 		DDBCCA6CF8D87841AAF04E8C /* OnboardingOnePager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingOnePager.swift; sourceTree = "<group>"; };
 		DDF27C34D6DCECD3894B2ED6 /* ClassifierMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClassifierMachine.swift; sourceTree = "<group>"; };
 		DE5EA204FDCEFC997A0BB53E /* VAE.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VAE.swift; sourceTree = "<group>"; };
@@ -1272,7 +1272,7 @@
 		FC489AB618A02C748B2E9170 /* ChatMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessage.swift; sourceTree = "<group>"; };
 		FCE028FB83F4698312E9895A /* Edge0DiagnosticPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edge0DiagnosticPreferencesTests.swift; sourceTree = "<group>"; };
 		FD5F1C4EEF38CBFB73DAF0DD /* CodingFileDiffView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodingFileDiffView.swift; sourceTree = "<group>"; };
-		FDFC3269B8BA59617CA2BC55 /* libPods-IOSLocalLLM.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-IOSLocalLLM.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		FDC8FD7F77B6FDCA5DBD6848 /* Pods-IOSLocalLLM.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-IOSLocalLLM.debug.xcconfig"; path = "Target Support Files/Pods-IOSLocalLLM/Pods-IOSLocalLLM.debug.xcconfig"; sourceTree = "<group>"; };
 		FE63DE2807CFFF673373F9BC /* WebContentSanitizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebContentSanitizer.swift; sourceTree = "<group>"; };
 		FEC8D788A4FA6138E0FD7B8E /* BenchmarkService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchmarkService.swift; sourceTree = "<group>"; };
 		FED55D8E445311857A184A12 /* Edge0_35BModelParityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edge0_35BModelParityTests.swift; sourceTree = "<group>"; };
@@ -1299,15 +1299,15 @@
 				83843ABD3DD004B894C63FF1 /* llama.xcframework in Frameworks */,
 				4D037D21BE468CD6B7E6AA84 /* ODMiniCPM.xcframework in Frameworks */,
 				8DA64795870EC0CCC9C0EF25 /* whisper.xcframework in Frameworks */,
-				94CB5281726ED3CD709912EE /* libPods-IOSLocalLLM.a in Frameworks */,
+				4653421D2F2E632F262AB5C2 /* libPods-IOSLocalLLM.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		E9320ECA23AE69CB3F2505DA /* Frameworks */ = {
+		9E0D9C1398DE1DF3AC834F8D /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				7F778711FF0A7DB5EFB0BC72 /* libPods-IOSLocalLLMTests.a in Frameworks */,
+				2238D2D786C60F854C8FE3E2 /* libPods-IOSLocalLLMTests.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2173,10 +2173,10 @@
 			isa = PBXGroup;
 			children = (
 				9C3506032599DE4295F8AB52 /* Target Support Files */,
-				AFBA6C981CC907BFB62713B6 /* Pods-IOSLocalLLM.debug.xcconfig */,
-				0E29DEA72C654A122709F3B1 /* Pods-IOSLocalLLM.release.xcconfig */,
-				67DE38E9E0ECD1B42EFF45BC /* Pods-IOSLocalLLMTests.debug.xcconfig */,
-				DC93DA006A47AA005309693D /* Pods-IOSLocalLLMTests.release.xcconfig */,
+				FDC8FD7F77B6FDCA5DBD6848 /* Pods-IOSLocalLLM.debug.xcconfig */,
+				ABF4578E5B3610108D58588E /* Pods-IOSLocalLLM.release.xcconfig */,
+				9150252EC537F209013D8957 /* Pods-IOSLocalLLMTests.debug.xcconfig */,
+				143456916DC1D52A7EE9F55A /* Pods-IOSLocalLLMTests.release.xcconfig */,
 			);
 			path = Pods;
 			sourceTree = "<group>";
@@ -2373,8 +2373,8 @@
 				8835BA2DA06BF0D1C8CBCA7D /* llama.xcframework */,
 				0B1D0B1E0D488D7DB9458EF7 /* ODMiniCPM.xcframework */,
 				377E5279070E90B8067B9DBB /* whisper.xcframework */,
-				FDFC3269B8BA59617CA2BC55 /* libPods-IOSLocalLLM.a */,
-				99AEB902435023303DCC072F /* libPods-IOSLocalLLMTests.a */,
+				6C77F033372FA92C228BF575 /* libPods-IOSLocalLLM.a */,
+				AE2EE764DE98E4EB45F653D7 /* libPods-IOSLocalLLMTests.a */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -2431,7 +2431,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 762FD801DE0D4C6A8F0E9865 /* Build configuration list for PBXNativeTarget "IOSLocalLLM" */;
 			buildPhases = (
-				65B8EA28DB09AC259724D724 /* [CP] Check Pods Manifest.lock */,
+				20636FDD8B9D0738D9CE7768 /* [CP] Check Pods Manifest.lock */,
 				E5C908198662D19E2C365EBD /* Verify experimental LFM3 runtime */,
 				DC853E72460DDAF9F1B39CA4 /* Sources */,
 				145A80CE46E556901E0F69CE /* Copy third-party notices */,
@@ -2487,9 +2487,9 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 5060C10D4CCBBABF7ADC2411 /* Build configuration list for PBXNativeTarget "IOSLocalLLMTests" */;
 			buildPhases = (
-				8A8DB24EA15D3520FC6BBDDA /* [CP] Check Pods Manifest.lock */,
+				88F858B05786119CD19FFE37 /* [CP] Check Pods Manifest.lock */,
 				32850F5B1257C425821FE16A /* Sources */,
-				E9320ECA23AE69CB3F2505DA /* Frameworks */,
+				9E0D9C1398DE1DF3AC834F8D /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -2654,7 +2654,7 @@
 			shellPath = /bin/sh;
 			shellScript = "set -e\nDEST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nmkdir -p \"$DEST/LICENSES\"\ncp \"${SRCROOT}/THIRD_PARTY_NOTICES.md\" \"$DEST/THIRD_PARTY_NOTICES.md\"\nrsync -a --delete \"${SRCROOT}/LICENSES/\" \"$DEST/LICENSES/\"\n";
 		};
-		65B8EA28DB09AC259724D724 /* [CP] Check Pods Manifest.lock */ = {
+		20636FDD8B9D0738D9CE7768 /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -2695,7 +2695,7 @@
 			shellPath = /bin/sh;
 			shellScript = "set -e\nif [ \"${ONDEVICE_APPSTORE:-NO}\" = \"YES\" ] || { [ \"${CONFIGURATION}\" = \"Release\" ] && [ \"${ONDEVICE_RESEARCH_BUILD:-NO}\" != \"YES\" ]; }; then\n  python3 \"${SRCROOT}/scripts/collect_sideload_notices.py\" \\\n    \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\" \\\n    --checkouts-root \"${ONDEVICE_PACKAGE_CHECKOUTS:-${BUILD_DIR%/Build/Products}/SourcePackages/checkouts}\"\nfi\n";
 		};
-		8A8DB24EA15D3520FC6BBDDA /* [CP] Check Pods Manifest.lock */ = {
+		88F858B05786119CD19FFE37 /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -3446,7 +3446,7 @@
 		};
 		48711BE620166EF3D4FC3BC1 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 0E29DEA72C654A122709F3B1 /* Pods-IOSLocalLLM.release.xcconfig */;
+			baseConfigurationReference = ABF4578E5B3610108D58588E /* Pods-IOSLocalLLM.release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
@@ -3455,7 +3455,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(ONDEVICE_CATALYST_ENTITLEMENTS)";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 147;
+				CURRENT_PROJECT_VERSION = 148;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				ENABLE_TESTABILITY = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -3506,7 +3506,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 147;
+				CURRENT_PROJECT_VERSION = 148;
 				INFOPLIST_FILE = DownloadActivityExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -3530,7 +3530,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 147;
+				CURRENT_PROJECT_VERSION = 148;
 				INFOPLIST_FILE = DownloadActivityExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -3551,7 +3551,7 @@
 		};
 		770E30C66F1C5B2749490786 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = AFBA6C981CC907BFB62713B6 /* Pods-IOSLocalLLM.debug.xcconfig */;
+			baseConfigurationReference = FDC8FD7F77B6FDCA5DBD6848 /* Pods-IOSLocalLLM.debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
@@ -3560,7 +3560,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(ONDEVICE_CATALYST_ENTITLEMENTS)";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 147;
+				CURRENT_PROJECT_VERSION = 148;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -3695,7 +3695,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 147;
+				CURRENT_PROJECT_VERSION = 148;
 				INFOPLIST_FILE = IOSLocalLLMShareExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -3715,7 +3715,7 @@
 		};
 		A7180B022B55CFFFE1A22217 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = DC93DA006A47AA005309693D /* Pods-IOSLocalLLMTests.release.xcconfig */;
+			baseConfigurationReference = 143456916DC1D52A7EE9F55A /* Pods-IOSLocalLLMTests.release.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
@@ -3751,7 +3751,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 147;
+				CURRENT_PROJECT_VERSION = 148;
 				INFOPLIST_FILE = IOSLocalLLMShareExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -3771,7 +3771,7 @@
 		};
 		EFF37119F99098EDB2C96A7F /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 67DE38E9E0ECD1B42EFF45BC /* Pods-IOSLocalLLMTests.debug.xcconfig */;
+			baseConfigurationReference = 9150252EC537F209013D8957 /* Pods-IOSLocalLLMTests.debug.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
