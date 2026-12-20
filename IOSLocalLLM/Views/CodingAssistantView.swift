@@ -2604,6 +2604,7 @@ struct CodingAssistantView: View {
                 } else {
                     appSettings.assistantThinking = newValue
                 }
+                assistant.refreshGGUFSystemPrewarmIfIdle()
             }
         )
     }

@@ -121,7 +121,7 @@ enum OnDeviceCompatibility {
         // the unknown-family gate and showed a bogus "tight fit" badge on
         // high-RAM iPhones regardless of the actual RAM verdict.
         "nanbeige",
-        "qwen2", "qwen3", "qwen4", "qwen-4",
+        "qwen2", "qwen3", "qwen4", "qwen-4", "pack-of-pups",
         "llama-3", "llama3", "hermes", "dolphin",
         "phi-3", "phi-4",
         "gemma-2", "gemma-3", "gemma-4",

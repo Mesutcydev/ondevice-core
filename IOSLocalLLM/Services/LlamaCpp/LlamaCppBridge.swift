@@ -268,6 +268,11 @@ final class LlamaCppVLM: @unchecked Sendable {
     /// Request an idle system-prompt prewarm to exit cleanly before a real turn.
     func cancelPrewarm() { prewarmCancelFlag.withLock { $0 = true } }
 
+    /// Clears an earlier prewarm cancel before scheduling a new prewarm.
+    /// `prewarmPrefix` itself must not clear it: a task that starts late would
+    /// otherwise undo a cancel that a real generation has just sent.
+    func armPrewarm() { prewarmCancelFlag.withLock { $0 = false } }
+
     // MARK: - Backend init (one-shot per process)
 
     private static var backendInitDone = false
@@ -362,9 +367,16 @@ final class LlamaCppVLM: @unchecked Sendable {
         return joined.isEmpty ? nil : String(joined.prefix(400))
     }
 
-    private static func ensureBackendInit() {
+    /// Starts llama.cpp's backends before the first GGUF load needs them.
+    /// Registering the Metal backend compiles the shader libraries embedded in
+    /// the framework, which otherwise lands inside "Preparing". Safe to call
+    /// more than once; a load that arrives mid-way waits on `backendInitLock`.
+    static func warmUpBackend() { ensureBackendInit(reason: "warmup") }
+
+    private static func ensureBackendInit(reason: String = "load") {
         backendInitLock.lock(); defer { backendInitLock.unlock() }
         if !backendInitDone {
+            let start = DispatchTime.now().uptimeNanoseconds
             // Native mtmd debug output can contain the full image prompt.
             // Keep mtmd silent and only capture GGML_LOG_LEVEL_ERROR lines
             // during model/context load (never during prompt tokenization or
@@ -393,6 +405,10 @@ final class LlamaCppVLM: @unchecked Sendable {
             mtmd_log_set({ _, _, _ in }, nil)
             llama_backend_init()
             backendInitDone = true
+            Diagnostics.shared.breadcrumb(
+                "GGUF backend init · ms=\((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000) · reason=\(reason)",
+                category: "assistant"
+            )
         }
     }
 
@@ -1107,16 +1123,18 @@ final class LlamaCppVLM: @unchecked Sendable {
     @discardableResult
     func prewarmPrefix(systemBody: String, systemSuffix: String) -> Bool {
         guard miniCPMText == nil, mtmdCtx == nil, let m = model, let c = ctx else {
-            return false
+            return Self.prewarmSkipped("unsupported or uninitialized")
         }
         let acquired = textGenerationActive.withLock { active -> Bool in
             guard !active else { return false }
             active = true
             return true
         }
-        guard acquired else { return false }
+        guard acquired else { return Self.prewarmSkipped("context busy") }
         defer { textGenerationActive.withLock { $0 = false } }
-        prewarmCancelFlag.withLock { $0 = false }
+        if Task.isCancelled || prewarmCancelFlag.withLock({ $0 }) || cancelFlag.withLock({ $0 }) {
+            return Self.prewarmSkipped("cancelled before start")
+        }
         freeCachedOnDemandProjector()
         multimodalSequence.withLock { $0 = nil }
 
@@ -1125,7 +1143,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         guard let tokens = Self.tokenize(fullPrefix, vocab: vocab),
               tokens.count >= 16,
               tokens.count + 256 < Int(configuredContextSize) else {
-            return false
+            return Self.prewarmSkipped("prefix out of bounds")
         }
         let alreadyWarm = tokenCache.withLock { state -> Bool in
             state.sequence.count >= tokens.count && state.sequence.starts(with: tokens)
@@ -1154,6 +1172,11 @@ final class LlamaCppVLM: @unchecked Sendable {
         llama_memory_clear(mem, false)
         invalidateTokenCache()
 
+        Diagnostics.shared.breadcrumb(
+            "GGUF prewarm start · tokens=\(tokens.count)",
+            category: "assistant"
+        )
+
         let batchSize = configuredPrefillBatchSize
         var promptBatch = llama_batch_init(Int32(batchSize), 0, 1)
         defer { llama_batch_free(promptBatch) }
@@ -1161,7 +1184,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         func decodeRange(from start: Int, to end: Int) -> Bool {
             var offset = start
             while offset < end {
-                if prewarmCancelFlag.withLock({ $0 }) {
+                if Task.isCancelled || prewarmCancelFlag.withLock({ $0 }) || cancelFlag.withLock({ $0 }) {
                     return false
                 }
                 let count = min(batchSize, end - offset)
@@ -1174,7 +1197,9 @@ final class LlamaCppVLM: @unchecked Sendable {
                     promptBatch.seq_id[localIndex]?.pointee = 0
                     promptBatch.logits[localIndex] = 0
                 }
-                guard llama_decode(c, promptBatch) == 0 else {
+                let status = llama_decode(c, promptBatch)
+                guard status == 0 else {
+                    Self.prewarmSkipped("decode failed · status=\(status)")
                     return false
                 }
                 offset += count
@@ -1198,10 +1223,10 @@ final class LlamaCppVLM: @unchecked Sendable {
             return false
         }
 
-        if prewarmCancelFlag.withLock({ $0 }) {
+        if Task.isCancelled || prewarmCancelFlag.withLock({ $0 }) || cancelFlag.withLock({ $0 }) {
             llama_memory_clear(mem, false)
             invalidateTokenCache()
-            return false
+            return Self.prewarmSkipped("cancelled before commit")
         }
 
         tokenCache.withLock { state in
@@ -1211,7 +1236,17 @@ final class LlamaCppVLM: @unchecked Sendable {
         if usesStateCheckpoints {
             saveCheckpoint(ctx: c, tokens: tokens, slot: .system)
         }
+        Diagnostics.shared.breadcrumb(
+            "GGUF prewarm complete · tokens=\(tokens.count)",
+            category: "assistant"
+        )
         return true
+    }
+
+    @discardableResult
+    private static func prewarmSkipped(_ reason: String) -> Bool {
+        Diagnostics.shared.breadcrumb("GGUF prewarm skipped · \(reason)", category: "assistant")
+        return false
     }
 
     private static func tokenize(_ text: String, vocab: OpaquePointer?) -> [llama_token]? {
@@ -1437,7 +1472,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         let c: OpaquePointer
         var decodeFrom = 0
         if reuseContext, let existing = ctx {
-            let priorSequence = tokenCache.withLock { $0.sequence }
+            let (priorSequence, checkpointCount) = tokenCache.withLock { ($0.sequence, $0.checkpoints.count) }
             let shared = GGUFPrefixCache.reuseOffset(
                 cached: priorSequence,
                 next: tokens,
@@ -1457,6 +1492,13 @@ final class LlamaCppVLM: @unchecked Sendable {
                     c = existing
                     decodeFrom = restored
                 } else {
+                    if !priorSequence.isEmpty || checkpointCount > 0 {
+                        let reason = shared > 0 ? "trim refused" : "no shared prefix"
+                        Diagnostics.shared.breadcrumb(
+                            "GGUF prefix miss · \(reason) · cached=\(priorSequence.count) · shared=\(shared) · next=\(tokens.count) · checkpoints=\(checkpointCount)",
+                            category: "assistant"
+                        )
+                    }
                     llama_memory_clear(mem, false)
                     c = existing
                     decodeFrom = 0

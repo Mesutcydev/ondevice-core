@@ -730,6 +730,7 @@ final class ODBridge: ObservableObject {
             } else {
                 AppSettings.shared.assistantThinking = enabled
             }
+            assistant.refreshGGUFSystemPrewarmIfIdle()
             refresh()
 
         case .loadModelInWorkspace(let id, let kind):

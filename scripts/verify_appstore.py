@@ -194,6 +194,11 @@ def check_source():
     if nvfp4_repo and nvfp4_rev:
         require(nvfp4_rev.group(1) in audited(nvfp4_repo.group(1)),
                 f"{nvfp4_repo.group(1)} is pinned in Qwen4Catalog but not audited at {nvfp4_rev.group(1)[:8]}")
+    pups_repo = re.search(r'packOfPupsRepoID\s*=\s*"([^"]+)"', qwen4_catalog)
+    pups_rev = re.search(r'packOfPupsRevision\s*=\s*"([0-9a-f]{40})"', qwen4_catalog)
+    if pups_repo and pups_rev:
+        require(pups_rev.group(1) in audited(pups_repo.group(1)),
+                f"{pups_repo.group(1)} is pinned in Qwen4Catalog but not audited at {pups_rev.group(1)[:8]}")
     minicpm5_catalog = (ROOT / "IOSLocalLLM/Models/MiniCPM5Catalog.swift").read_text()
     minicpm5_repo = re.search(r'repoID\s*=\s*"([^"]+)"', minicpm5_catalog)
     minicpm5_rev = re.search(r'revision\s*=\s*"([0-9a-f]{40})"', minicpm5_catalog)

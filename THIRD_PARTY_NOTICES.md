@@ -375,6 +375,24 @@ use restrictions remain release checks described in the App Store audit.
   Apache-2.0 license above still governs the weights). Same base model and
   license as above.
 
+### Pack of Pups (optional download, GGUF)
+
+- Preset (`pack-of-pups-q2k-gguf`, high-memory iPhone/iPad & Mac): self-hosted
+  re-conversion at
+  https://huggingface.co/Hugme06/Pack-of-Pups-GGUF, audited revision
+  `364d0f8aa8e71092dfddc8c2fe13369fb9beda31`. The downloader fetches the four
+  split shards (`Pack-of-Pups-Q2_K-00001-of-00004.gguf` through
+  `Pack-of-Pups-Q2_K-00004-of-00004.gguf`) and `LICENSE`.
+- Upstream model: https://huggingface.co/LoyalAI/Pack-of-Pups (LoyalAI,
+  Apache-2.0), a ternary fine-tune of Qwen/Qwen4-35B-A3B (Alibaba Qwen Team,
+  [Apache-2.0](LICENSES/Models/Qwen4-35B-A3B-LICENSE.txt)). Started from
+  https://huggingface.co/DogukanUrker/Pack-of-Pups-PTQ1_S-GGUF with routed
+  experts un-rotated and stored as Q2_K while keeping the Q8_0 trunk and the
+  4.5 GB ternary (`PTQ1_0`) n-gram table byte for byte.
+- Runtime: executes `qwen4exp` + `GGML_TYPE_PTQ1_0` via the tracked
+  `llama.cpp` `b13145` runtime (`scripts/build_qwen4_runtime.sh` with
+  `Patches/llama.cpp-b13032-ptq1_0.patch`); no publisher Python code is shipped.
+
 ### MiniCPM5-15B-A2.5B (optional download, GGUF)
 
 - Publisher: OpenBMB; https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B-GGUF

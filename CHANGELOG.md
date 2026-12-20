@@ -5,6 +5,21 @@ and intends to use semantic version tags for source releases.
 
 ## [Unreleased]
 
+- Added the **Pack of Pups** catalog preset (`pack-of-pups-q2k-gguf`,
+  `Hugme06/Pack-of-Pups-GGUF` @ `364d0f8a`, 18.6 GB in 4 shards + `LICENSE`,
+  Apache-2.0): LoyalAI's ternary Qwen4-35B-A3B fine-tune with un-rotated Q2_K
+  routed experts, Q8_0 non-expert trunk (~3.7 GB on Metal), and 4.5 GB ternary
+  (`PTQ1_0`) lazy per-layer n-gram table on 12 GB+ iPhones and Apple Silicon
+  Macs. Wired Qwen 4 family detection, chat template, 12 GB RAM download guard,
+  Q8_0 hybrid Metal trunk estimate, audited revision pin, and notices.
+- Updated `ChatTemplate.qwen4` (used by Qwen 4 and Pack of Pups) to emit the
+  official leading `"Reasoning effort is set to high/off."` system turn so
+  disabling Thinking actually suppresses reasoning, aligned GGUF system-prompt
+  prewarm (`systemPromptPrefixParts`) and composer thinking toggles to re-warm
+  for the active effort setting, fixed the `armPrewarm()` late-start cancel
+  race, promoted prewarm to `.userInitiated` with miss/skip diagnostics, and
+  added background `LlamaCppVLM.warmUpBackend()` Metal shader compilation at
+  launch when an installed GGUF assistant is selected.
 - Vision candidate ranking now uses explicit capability tiers (model family +
   parsed parameter count, byte proxy as tiebreak) instead of raw quantized
   memory size; added unit tests for tier parsing and ordering.

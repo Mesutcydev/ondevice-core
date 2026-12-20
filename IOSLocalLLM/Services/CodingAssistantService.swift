@@ -337,15 +337,19 @@ enum GGUFPrefixCache {
         isTrailingNewline: (T) -> Bool = { _ in false }
     ) -> Int? {
         guard tokens.count > minimumTokens + 4 else { return nil }
-        guard let eot = tokens.indices.dropFirst().first(where: { isEndOfTurn(tokens[$0]) }) else {
-            return nil
+        // Scan past short leading preamble turns (such as Qwen 4's ~10-token
+        // reasoning-effort system turn) so the boundary lands at the end of
+        // the real system prompt.
+        for eot in tokens.indices.dropFirst() where isEndOfTurn(tokens[eot]) {
+            var end = eot + 1
+            if end < tokens.count - 1, isTrailingNewline(tokens[end]) {
+                end += 1
+            }
+            if end >= minimumTokens && end < tokens.count - 1 {
+                return end
+            }
         }
-        var end = eot + 1
-        if end < tokens.count - 1, isTrailingNewline(tokens[end]) {
-            end += 1
-        }
-        guard end >= minimumTokens, end < tokens.count - 1 else { return nil }
-        return end
+        return nil
     }
 
     /// Index immediately after the final end-of-turn marker before the
@@ -1663,7 +1667,7 @@ final class CodingAssistantService: ObservableObject {
     /// the "Preparing" vs "Downloading" label in the load progress pill.
     /// Mirrors the logic in `preStagedDirectory` — anything we'd accept
     /// as a load source counts as "cached" here too.
-    private static func isModelCachedLocally(_ model: AssistantModel) -> Bool {
+    static func isModelCachedLocally(_ model: AssistantModel) -> Bool {
         preStagedDirectory(for: model) != nil
     }
 
@@ -2635,6 +2639,10 @@ final class CodingAssistantService: ObservableObject {
                 let isQwen4NVFP4Q8T = Qwen4Catalog.isNVFP4Q8T(loadingModel.id)
                     || Qwen4Catalog.isNVFP4Q8T(loadingModel.repoID)
                     || Qwen4Catalog.isNVFP4Q8T(modelURL.lastPathComponent)
+                    // Pack of Pups ships the same Q8_0 non-expert trunk (~3.7 GB on Metal).
+                    || Qwen4Catalog.isPackOfPups(loadingModel.id)
+                    || Qwen4Catalog.isPackOfPups(loadingModel.repoID)
+                    || Qwen4Catalog.isPackOfPups(modelURL.lastPathComponent)
                 let isQwen4Q4KXL = loadingModel.id == Qwen4Catalog.udQ4KXLPresetID
                     || modelURL.lastPathComponent.lowercased().contains("q4_k_xl")
                 let estimatedMetalWeightBytes: Int64 = moeExpertsOnCPU
@@ -5041,7 +5049,8 @@ final class CodingAssistantService: ObservableObject {
         model: AssistantModel,
         profile: GGUFGenerationProfile
     ) {
-        ggufPrewarmTask?.cancel()
+        let priorPrewarm = ggufPrewarmTask
+        priorPrewarm?.cancel()
         ggufPrewarmTask = nil
         guard profile == .qwen4 || profile == .minicpm5 else { return }
         guard loaded.usesGPU,
@@ -5052,7 +5061,6 @@ final class CodingAssistantService: ObservableObject {
             return
         }
         let template = model.chatTemplate
-        guard !template.systemPrefix.isEmpty else { return }
         let persona = PersonaStore.shared.active
         let budget = currentInputBudget
         let offersTools = ToolRunner.toolsEnabled(
@@ -5071,13 +5079,33 @@ final class CodingAssistantService: ObservableObject {
         if offersTools, let addendum = ggufSystemPromptAddendumProvider?(), !addendum.isEmpty {
             systemContent += "\n\n" + addendum
         }
-        let systemBody = "\(template.systemPrefix)\(systemContent)"
-        let systemSuffix = template.systemSuffix
+        let enableThinking = activeThinkingSwitch && effectiveGenerationSettings.thinkingEnabled
+        guard let prefixParts = template.systemPromptPrefixParts(
+            systemContent: systemContent,
+            enableThinking: enableThinking
+        ) else {
+            Diagnostics.shared.breadcrumb("GGUF prewarm skipped · template has no system prefix", category: "assistant")
+            return
+        }
+        let systemBody = prefixParts.body
+        let systemSuffix = prefixParts.suffix
         let modelID = model.id
-        ggufPrewarmTask = Task.detached(priority: .utility) { [weak self] in
-            // Short pause so the UI finishes settling after load and an
-            // immediate user Send takes priority without contention.
-            try? await Task.sleep(nanoseconds: 250_000_000)
+        loaded.armPrewarm()
+        let scheduledAt = DispatchTime.now().uptimeNanoseconds
+        Diagnostics.shared.breadcrumb(
+            "GGUF prewarm scheduled · characters=\(systemBody.count + systemSuffix.count) · thinking=\(enableThinking)",
+            category: "assistant"
+        )
+        // userInitiated: at utility the task sat idle for seconds on iPhone
+        // and only ran once the user had already sent their first message.
+        ggufPrewarmTask = Task.detached(priority: .userInitiated) { [weak self] in
+            if let priorPrewarm {
+                await priorPrewarm.value
+            }
+            Diagnostics.shared.breadcrumb(
+                "GGUF prewarm task began · waitedMs=\((DispatchTime.now().uptimeNanoseconds - scheduledAt) / 1_000_000) · cancelled=\(Task.isCancelled)",
+                category: "assistant"
+            )
             guard !Task.isCancelled else { return }
             let canRun = await MainActor.run { [weak self] () -> Bool in
                 guard let self,

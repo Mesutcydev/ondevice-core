@@ -365,7 +365,10 @@ struct ChatTemplate: Codable, Hashable {
         enableThinking: Bool = false,
         leaveLastAssistantOpen: Bool = false
     ) -> String {
-        var parts: [String] = []
+        let isQwen4 = format == "qwen4"
+        var parts: [String] = isQwen4
+            ? [Self.qwen4EffortTurn(thinking: supportsThinking && enableThinking)]
+            : []
         var pendingSystem: [String] = []
 
         func flushPendingSystem(into userContent: String) -> String {
@@ -454,6 +457,29 @@ struct ChatTemplate: Codable, Hashable {
         parts.append(prompt)
 
         return parts.joined()
+    }
+
+    /// Formats only the leading system message (split into body + closing suffix)
+    /// so GGUF background prewarm produces a prefix that matches Turn 1
+    /// byte-for-byte — including Qwen 4's leading reasoning-effort turn — while
+    /// preserving the BPE split point before `systemSuffix` for per-turn addenda.
+    /// Returns `nil` for templates without a dedicated system role (e.g. Gemma).
+    func systemPromptPrefixParts(
+        systemContent: String,
+        enableThinking: Bool = false
+    ) -> (body: String, suffix: String)? {
+        guard !systemPrefix.isEmpty else { return nil }
+        let lead = format == "qwen4"
+            ? Self.qwen4EffortTurn(thinking: supportsThinking && enableThinking)
+            : ""
+        return (body: "\(lead)\(systemPrefix)\(systemContent)", suffix: systemSuffix)
+    }
+
+    /// Qwen 4's official template (and Pack of Pups) always opens with this
+    /// system turn. Without "off" the model ignores the `<think></think>`
+    /// prefill and reasons anyway.
+    private static func qwen4EffortTurn(thinking: Bool) -> String {
+        "<|im_start|>system\nReasoning effort is set to \(thinking ? "high" : "off").<|im_end|>\n"
     }
 }
 

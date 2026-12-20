@@ -126,6 +126,24 @@ enum Qwen4Catalog {
     static let nvfp4Q8TLESBytes: Int64 = 43_874_603_712
     static let nvfp4Q8TLESFileAllowlist = nvfp4Q8TLESFilenames + ["README.md"]
 
+    // MARK: - Pack of Pups (LoyalAI ternary Qwen4-35B-A3B fine-tune)
+    //
+    // LoyalAI's ternary fine-tune of Qwen4-35B-A3B (Apache-2.0). Loyal ships a
+    // custom pack for vLLM; this self-hosted GGUF starts from DogukanUrker's
+    // bit-exact PTQ1_S repack (checked against Loyal's files): routed experts
+    // are un-rotated (Loyal's signs + block-512 Hadamard) and stored as Q2_K,
+    // while the Q8_0 trunk (~3.7 GB on Metal) and the 4.5 GB ternary (PTQ1_0)
+    // n-gram table are kept byte for byte. Same SSD-streamed MoE residency as
+    // the Qwen4 presets with a lazy n-gram table.
+    static let packOfPupsPresetID = "pack-of-pups-q2k-gguf"
+    static let packOfPupsRepoID = "Hugme06/Pack-of-Pups-GGUF"
+    static let packOfPupsRevision = "364d0f8aa8e71092dfddc8c2fe13369fb9beda31"
+    static let packOfPupsFilenames: [String] = (1...4).map {
+        String(format: "Pack-of-Pups-Q2_K-%05d-of-00004.gguf", $0)
+    }
+    static let packOfPupsBytes: Int64 = 18_641_671_064
+    static let packOfPupsFileAllowlist = packOfPupsFilenames + ["LICENSE"]
+
     /// The 12 GB minimum RAM gate applies to the UD-IQ1_S preset row and to
     /// bare custom downloads of the shared repo — but never to the 4-bit
     /// sibling preset, which is gated by `.macOnly` instead.
@@ -133,11 +151,33 @@ enum Qwen4Catalog {
         id == udIQ1SPresetID || (isUDIQ1S(repoID) && id != udQ4KXLPresetID)
     }
 
+    /// True for any Qwen4-family mobile/high-RAM preset or bare custom download
+    /// (UD-IQ1_S, NVFP4 Q8T / LES, Pack of Pups) that requires a 12 GB+ device.
+    /// Excludes the `.macOnly` UD-Q4_K_XL sibling, which is gated by
+    /// `platformCompatibility` instead.
+    static func requiresHighMemoryDownload(id: String, repoID: String) -> Bool {
+        isIQ1SPresetDownload(id: id, repoID: repoID)
+            || id == nvfp4Q8TPresetID
+            || id == nvfp4Q8TLESPresetID
+            || id == packOfPupsPresetID
+            || isNVFP4Q8T(repoID)
+            || isPackOfPups(repoID)
+    }
+
     /// True for the published NVFP4 Q8-trunk repo (a different repo from
     /// unsloth's multi-quantization GGUF collection).
     static func isNVFP4Q8T(_ identity: String) -> Bool {
         identity.lowercased().contains("hugme06/qwen4-35b-a3b-nvfp4-gguf")
             || identity.lowercased().contains("qwen4-35b-a3b-nvfp4-q8t")
+    }
+
+    /// True for LoyalAI's Pack of Pups Qwen4-35B-A3B fine-tune repo, preset ID,
+    /// or shard filenames.
+    static func isPackOfPups(_ identity: String) -> Bool {
+        let lower = identity.lowercased()
+        return lower.contains("pack-of-pups")
+            || lower.contains("pack_of_pups")
+            || lower.contains("pack of pups")
     }
 
     /// Bounded baseline context window; adaptive growth widens it on Macs or
@@ -152,7 +192,7 @@ enum Qwen4Catalog {
     /// Requires a 12 GB+ iPhone (e.g. iPhone 17/18 Pro Max) or Apple Silicon Mac.
     static let minimumPhysicalMemory: Int64 = 11_000_000_000
     static let memoryRequirement =
-        "Qwen4-35B-A3B requires a device with at least 12 GB RAM (such as iPhone 18 Pro Max or Apple Silicon Mac) and 22–44 GB of free storage (depending on the version) for SSD-streamed inference."
+        "Qwen4-35B-A3B and Pack of Pups require a device with at least 12 GB RAM (such as iPhone 18 Pro Max or Apple Silicon Mac) and 19–44 GB of free storage (depending on the version) for SSD-streamed inference."
 
     static var isEnabled: Bool {
         #if QWEN4_RUNTIME
@@ -162,11 +202,21 @@ enum Qwen4Catalog {
         #endif
     }
 
+    /// Pack of Pups relies on both `qwen4exp` + lazy PLE (`QWEN4_RUNTIME`) and
+    /// the PTQ1_0 ternary tensor type (`BONSAI25_PTQ1`) for its 4.5 GB n-gram table.
+    static var isPackOfPupsEnabled: Bool {
+        isEnabled && Bonsai25Catalog.isEnabled
+    }
+
     /// True for Qwen4 repo IDs, filenames, or GGUF architecture strings
-    /// (`qwen4exp`). Guarded against matching `qwen-4b` / `qwen3-4b`.
+    /// (`qwen4exp`), including Pack of Pups (a Qwen4-35B-A3B fine-tune).
+    /// Guarded against matching `qwen-4b` / `qwen3-4b`.
     static func isFamily(_ identity: String) -> Bool {
         let lower = identity.lowercased()
-        if lower.contains("qwen4exp") || lower.contains("qwen4_moe") || lower.contains("qwen4-moe") {
+        if isPackOfPups(lower)
+            || lower.contains("qwen4exp")
+            || lower.contains("qwen4_moe")
+            || lower.contains("qwen4-moe") {
             return true
         }
         let pattern = #"qwen[-_]?4(?![0-9]?b\b)"#
@@ -179,6 +229,9 @@ enum Qwen4Catalog {
     }
 
     static func unavailableReason(for identity: String) -> String? {
+        if isPackOfPups(identity), !isPackOfPupsEnabled {
+            return "Pack of Pups requires the llama.cpp Qwen4 + PTQ1_0 runtime; this build uses an earlier one."
+        }
         guard !isEnabled, isFamily(identity) else { return nil }
         return "Qwen4 requires the llama.cpp b13032 runtime; this build uses an earlier one."
     }
@@ -199,7 +252,7 @@ enum Qwen4Catalog {
     /// Appended to `AssistantModelCatalog.sourcePresets`.
     static var presets: [AssistantModel] {
         guard isEnabled else { return [] }
-        return [
+        var list: [AssistantModel] = [
             AssistantModel(
                 id: "qwen4-35b-a3b-ud-iq1-s",
                 repoID: udIQ1SRepoID,
@@ -270,5 +323,24 @@ enum Qwen4Catalog {
                 storageDirectoryName: nvfp4Q8TLESStorageDirectoryName
             ),
         ]
+        if isPackOfPupsEnabled {
+            list.append(
+                AssistantModel(
+                    id: packOfPupsPresetID,
+                    repoID: packOfPupsRepoID,
+                    displayName: "Pack of Pups",
+                    subtitle: "Q2_K experts · ternary n-gram · 18.6 GB · SSD MoE · 12 GB+ iOS & Mac",
+                    approxRAMBytes: 4_600_000_000,
+                    tags: ["reason", "thinking", "code", "moe", "agent", "fast"],
+                    contextWindowTokens: defaultContextTokens,
+                    downloadSizeBytes: packOfPupsBytes,
+                    platformCompatibility: .highMemoryMobileAndMac,
+                    capabilities: [.newRelease, .thinking],
+                    supportsTools: true,
+                    runtime: .llamaCpp
+                )
+            )
+        }
+        return list
     }
 }

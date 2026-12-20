@@ -208,6 +208,9 @@ enum Qwen4Catalog {
         return lower.contains("qwen4")
             || lower.contains("qwen-4")
             || lower.contains("qwen_4")
+            || lower.contains("pack-of-pups")
+            || lower.contains("pack_of_pups")
+            || lower.contains("pack of pups")
     }
 }
 

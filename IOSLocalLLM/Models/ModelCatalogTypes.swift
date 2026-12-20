@@ -1088,6 +1088,7 @@ enum LocalModelRegistry {
     }
 
     private static func inferredAssistantContextWindow(for repoID: String) -> Int {
+        if Qwen4Catalog.isFamily(repoID) { return Qwen4Catalog.defaultContextTokens }
         let lower = repoID.lowercased()
         if lower.contains("qwen3") { return 32768 }
         if lower.contains("qwen2.5") || lower.contains("llama-3") || lower.contains("phi-3.5") {
@@ -1098,7 +1099,7 @@ enum LocalModelRegistry {
     }
 
     private static func inferredAssistantSupportsTools(for repoID: String) -> Bool {
-        if MiniCPM5Catalog.isFamily(repoID) { return true }
+        if Qwen4Catalog.isFamily(repoID) || MiniCPM5Catalog.isFamily(repoID) { return true }
         let lower = repoID.lowercased()
         return [
             "qwen", "llama", "gemma", "mistral", "ministral",

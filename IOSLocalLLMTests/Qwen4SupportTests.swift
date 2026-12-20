@@ -11,6 +11,11 @@ final class Qwen4SupportTests: XCTestCase {
         XCTAssertTrue(Qwen4Catalog.isFamily("Qwen/Qwen4-35B-A3B"))
         XCTAssertTrue(Qwen4Catalog.isFamily("qwen4exp"))
         XCTAssertTrue(Qwen4Catalog.isFamily("local_Qwen-4-35B-A3B-UD-IQ1_S"))
+        XCTAssertTrue(Qwen4Catalog.isFamily("Hugme06/Pack-of-Pups-GGUF"))
+        XCTAssertTrue(Qwen4Catalog.isFamily("pack-of-pups-q2k-gguf"))
+        XCTAssertTrue(Qwen4Catalog.isPackOfPups("Hugme06/Pack-of-Pups-GGUF"))
+        XCTAssertTrue(Qwen4Catalog.isPackOfPups("Pack-of-Pups-Q2_K-00001-of-00004.gguf"))
+        XCTAssertFalse(Qwen4Catalog.isPackOfPups("unsloth/Qwen4-35B-A3B-GGUF"))
 
         // Must NOT false-positive on 4B models from earlier Qwen generations.
         XCTAssertFalse(Qwen4Catalog.isFamily("mlx-community/Qwen3-4B-Instruct-2507-4bit"))
@@ -29,7 +34,11 @@ final class Qwen4SupportTests: XCTestCase {
         #if QWEN4_RUNTIME
         XCTAssertTrue(Qwen4Catalog.isEnabled)
         XCTAssertNil(Qwen4Catalog.unavailableReason(for: Qwen4Catalog.udIQ1SRepoID))
+        #if BONSAI25_PTQ1
+        XCTAssertEqual(Qwen4Catalog.presets.count, 5)
+        #else
         XCTAssertEqual(Qwen4Catalog.presets.count, 4)
+        #endif
         XCTAssertEqual(Qwen4Catalog.presets.first?.runtime, .llamaCpp)
         XCTAssertTrue(AssistantModelCatalog.presets.contains { $0.repoID == Qwen4Catalog.udIQ1SRepoID })
         #endif
@@ -81,6 +90,62 @@ final class Qwen4SupportTests: XCTestCase {
         XCTAssertEqual(row.downloader?.destination.lastPathComponent, "Qwen4-35B-A3B-NVFP4-GGUF")
         XCTAssertNotEqual(row.downloader?.destination.lastPathComponent,
                           Qwen4Catalog.udIQ1SRepoID.split(separator: "/").last.map(String.init))
+        #endif
+    }
+
+    // MARK: - Pack of Pups preset (LoyalAI ternary Qwen4-35B-A3B fine-tune)
+
+    func test_packOfPupsCatalogMetadataAndDownloadGate() {
+        XCTAssertEqual(Qwen4Catalog.packOfPupsFilenames.count, 4)
+        XCTAssertEqual(Qwen4Catalog.packOfPupsFilenames.first, "Pack-of-Pups-Q2_K-00001-of-00004.gguf")
+        XCTAssertEqual(Qwen4Catalog.packOfPupsFilenames.last, "Pack-of-Pups-Q2_K-00004-of-00004.gguf")
+        XCTAssertEqual(Qwen4Catalog.packOfPupsFileAllowlist.count, 5)
+        XCTAssertTrue(Qwen4Catalog.packOfPupsFileAllowlist.contains("LICENSE"))
+        XCTAssertEqual(Qwen4Catalog.packOfPupsBytes, 18_641_671_064)
+        XCTAssertEqual(Qwen4Catalog.packOfPupsRevision.count, 40)
+        XCTAssertNotNil(OnDeviceCompatibility.recognizedFamily(repoID: Qwen4Catalog.packOfPupsRepoID, kind: .text))
+        XCTAssertTrue(Qwen4Catalog.requiresHighMemoryDownload(
+            id: Qwen4Catalog.packOfPupsPresetID,
+            repoID: Qwen4Catalog.packOfPupsRepoID
+        ))
+        XCTAssertTrue(Qwen4Catalog.requiresHighMemoryDownload(
+            id: Qwen4Catalog.packOfPupsRepoID,
+            repoID: Qwen4Catalog.packOfPupsRepoID
+        ))
+        XCTAssertTrue(Qwen4Catalog.requiresHighMemoryDownload(
+            id: Qwen4Catalog.nvfp4Q8TPresetID,
+            repoID: Qwen4Catalog.nvfp4Q8TRepoID
+        ))
+        XCTAssertFalse(Qwen4Catalog.requiresHighMemoryDownload(
+            id: Qwen4Catalog.udQ4KXLPresetID,
+            repoID: Qwen4Catalog.udIQ1SRepoID
+        ))
+
+        #if QWEN4_RUNTIME && BONSAI25_PTQ1
+        XCTAssertTrue(Qwen4Catalog.isPackOfPupsEnabled)
+        XCTAssertNil(Qwen4Catalog.unavailableReason(for: Qwen4Catalog.packOfPupsRepoID))
+        let pups = Qwen4Catalog.presets.first { $0.id == Qwen4Catalog.packOfPupsPresetID }
+        XCTAssertNotNil(pups)
+        XCTAssertEqual(pups?.repoID, Qwen4Catalog.packOfPupsRepoID)
+        XCTAssertEqual(pups?.runtime, .llamaCpp)
+        XCTAssertEqual(pups?.downloadSizeBytes, Qwen4Catalog.packOfPupsBytes)
+        XCTAssertEqual(pups?.platformCompatibility, .highMemoryMobileAndMac)
+        XCTAssertEqual(pups?.supportsTools, true)
+        XCTAssertLessThanOrEqual(pups?.approxRAMBytes ?? .max, MemoryAdvisor.maximumHighMemoryIPhoneProcessCeiling)
+        XCTAssertTrue(AssistantModelCatalog.presets.contains { $0.id == Qwen4Catalog.packOfPupsPresetID })
+        #endif
+    }
+
+    @MainActor
+    func test_packOfPupsDownloadWiring() throws {
+        #if QWEN4_RUNTIME && BONSAI25_PTQ1
+        let row = try XCTUnwrap(ModelDownloadCenter.shared.models.first {
+            $0.id == Qwen4Catalog.packOfPupsPresetID
+        })
+        XCTAssertEqual(row.sourceRepoID, Qwen4Catalog.packOfPupsRepoID)
+        XCTAssertEqual(row.downloader?.branch, Qwen4Catalog.packOfPupsRevision)
+        XCTAssertEqual(row.downloader?.fileAllowlist, Qwen4Catalog.packOfPupsFileAllowlist)
+        XCTAssertEqual(row.downloader?.destination.lastPathComponent, "Pack-of-Pups-GGUF")
         #endif
     }
 
@@ -234,15 +299,38 @@ final class Qwen4SupportTests: XCTestCase {
             ChatMessage(role: .user, content: "2+2?"),
         ]
 
-        // Thinking OFF emits `<think></think>` and strips reasoning before the latest user turn.
+        // Thinking OFF emits leading effort turn + `<think></think>` and strips reasoning before the latest user turn.
         let offPrompt = template.format(messages: messages, enableThinking: false)
+        XCTAssertTrue(offPrompt.hasPrefix("<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n"))
         XCTAssertTrue(offPrompt.hasSuffix("<|im_start|>assistant\n<think></think>"))
         XCTAssertFalse(offPrompt.contains("old thought"))
         XCTAssertTrue(offPrompt.contains("<|im_start|>assistant\n<think></think>Hello!<|im_end|>\n"))
 
-        // Thinking ON opens `<think>`.
+        // Thinking ON emits high effort turn and opens `<think>`.
         let onPrompt = template.format(messages: messages, enableThinking: true)
+        XCTAssertTrue(onPrompt.hasPrefix("<|im_start|>system\nReasoning effort is set to high.<|im_end|>\n"))
         XCTAssertTrue(onPrompt.hasSuffix("<|im_start|>assistant\n<think>"))
+
+        // Pack of Pups resolves to Qwen 4's template and prewarm prefixes match Turn 1 verbatim for both thinking modes.
+        let pupsTemplate = ChatTemplate.detect(for: Qwen4Catalog.packOfPupsRepoID)
+        XCTAssertEqual(pupsTemplate.format, "qwen4")
+        let systemContent = "You are a helpful on-device assistant."
+        let turn1 = [
+            ChatMessage(role: .system, content: systemContent),
+            ChatMessage(role: .user, content: "Hello"),
+        ]
+        for tpl in [template, pupsTemplate] {
+            for thinking in [false, true] {
+                let parts = tpl.systemPromptPrefixParts(systemContent: systemContent, enableThinking: thinking)
+                XCTAssertNotNil(parts)
+                let prewarmPrefix = (parts?.body ?? "") + (parts?.suffix ?? "")
+                let fullPrompt = tpl.format(messages: turn1, enableThinking: thinking)
+                XCTAssertTrue(
+                    fullPrompt.hasPrefix(prewarmPrefix),
+                    "prewarm mismatch for \(tpl.format) thinking=\(thinking)"
+                )
+            }
+        }
 
         // Tool turns use ChatML tool role.
         let toolMessages = [
@@ -624,6 +712,17 @@ final class Qwen4SupportTests: XCTestCase {
             isTrailingNewline: { $0 == nl }
         )
         XCTAssertEqual(turnBoundary, longPrompt.count - 3)
+
+        // Leading short Qwen 4 reasoning-effort turn (~10 tokens) is skipped so
+        // systemTurnBoundary lands after the real system prompt.
+        let effortPrompt: [Int32] = [bos] + Array(1...9) + [eot, nl] + Array(10...49) + [eot, nl] + [500, 501, 502]
+        let effortSysBoundary = GGUFPrefixCache.systemTurnBoundary(
+            in: effortPrompt,
+            minimumTokens: 32,
+            isEndOfTurn: { $0 == bos || $0 == eot },
+            isTrailingNewline: { $0 == nl }
+        )
+        XCTAssertEqual(effortSysBoundary, 54) // [bos] + 9 + [eot, nl] + 40 + [eot, nl]
         _ = longPrompt.removeLast()
     }
 
