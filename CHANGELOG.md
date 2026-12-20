@@ -5,6 +5,8 @@ and intends to use semantic version tags for source releases.
 
 ## [Unreleased]
 
+## [2.6.4] - 2026-12-20
+
 - Added the **Pack of Pups** catalog preset (`pack-of-pups-q2k-gguf`,
   `Hugme06/Pack-of-Pups-GGUF` @ `364d0f8a`, 18.6 GB in 4 shards + `LICENSE`,
   Apache-2.0): LoyalAI's ternary Qwen4-35B-A3B fine-tune with un-rotated Q2_K
@@ -59,25 +61,6 @@ and intends to use semantic version tags for source releases.
   template/original intent validator (`scripts/verify_brand_assets.py`) and a
   consistent Anthropic vendor mapping; drawer initial state syncs via
   `onAppear` instead of an `oldValue == presented` trick.
-- Removed the experimental Game Mode opt-in (`LSSupportsGameMode`, shipped in
-  TestFlight build 137): on-device verification showed iOS only activates
-  Game Mode for Games-category apps, and enabling it in a non-game app risks
-  App Review rejection — removed for guideline compliance. TestFlight build
-  137 remains untouched; builds 138+ ship without the key.
-- Runtime details sheet gains competitor-parity controls: live Expert cache
-  and available-memory readouts, a manual Expert cache size override
-  (Auto / 256 MB … 3 GB, clamped into the same Jetsam-safe envelope as the
-  auto budget), and a Fast mode toggle that swaps the Qwen4 35B selection
-  between the NVFP4 Q8-trunk tier and the UD-IQ1_S speed tier.
-- SmolVLM2 is no longer bundled in the app (−520 MB): it installs on demand
-  from the Download Center's curated row on first Lens use.
-- Fixed the prefill chunk log counter (it ran across checkpoint-split
-  ranges while the start line reported a per-range estimate) and added a
-  10 s cooldown to model-switch retries so a stale saved default can't
-  trigger multi-observer rollback loops.
-
-## [2.6.4] - 2026-12-16
-
 - Replaced SmolVLM2-first vision routing with capability-first vision handling
   (`AssistantVisionPolicy`): vision-capable GGUF models (`MiniCPM-V 4.7`,
   `LFM3-VL`, `LFM3-Omni`, `Gemma 3`, and imported GGUF+`mmproj` pairs) now

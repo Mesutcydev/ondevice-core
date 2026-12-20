@@ -1,0 +1,20 @@
+Token AI is a universal iPhone and iPad app for iOS 27 or later (including iPhone Duo layouts) that runs open AI models on the device. No account, login, subscription, or in-app purchase is required. Model weights are downloaded separately on demand, so downloading a model requires a network connection and free storage.
+
+Quick test steps:
+1. Complete onboarding and accept the terms.
+2. Open the leading sidebar menu, choose Models -> Discover, and download a small compatible model such as "Qwen3 0.6B · Official iOS" (or any compact MLX / GGUF model).
+3. Activate the model for Chat and start a conversation. Lens, Voice, and Image Studio use their own optional on-device models from the same Models screen. Camera, photo library, microphone, and speech recognition permissions are requested only when those features are opened.
+
+What's new in 2.6.4 (build 149):
+- Optional Pack of Pups preset (LoyalAI's 18.6 GB ternary fine-tune of Qwen4-35B-A3B, Apache-2.0) alongside the Qwen4 35B A3B presets, gated to 12 GB+ devices with SSD-streamed MoE execution.
+- Native multimodal vision routing: vision-capable GGUF models (e.g., MiniCPM-V 4.7, LFM3-VL, LFM3-Omni, Gemma 3, imported GGUF + mmproj pairs) and dual-role MLX VLMs process chat photos directly with capability-tier ranking, live memory gating, graceful grounding fallback, and cross-turn multimodal KV prefix reuse.
+- Faster GGUF startup and thinking control: background Metal shader warm-up at launch when an installed GGUF assistant is selected, Qwen 4 / Pack of Pups official reasoning-effort prompt formatting, and automatic prompt prefix re-warm when toggling Thinking.
+- Hardened LES streamed-expert loading, staged-folder identity verification, and reliability fixes.
+
+Capabilities & privacy notes:
+- Private Cloud Compute: This App Store build includes the com.apple.developer.private-cloud-compute entitlement for Apple's Private Cloud Compute option; local on-device execution remains the default and Private Cloud Compute is strictly opt-in.
+- Local API Server: Optional, off by default, bearer-authenticated, scoped to the device or a trusted local network, and stops automatically when the app enters the background.
+- Remote API providers, web search, and GitHub tools are off by default, separately controlled by the user, and display active network usage clearly. The app has no analytics, ads, or iCloud sync.
+- Localization: The interface is localized in 14+ languages (English, Arabic with RTL layout, German, Greek, Spanish, French, Hindi, Italian, Japanese, Korean, Portuguese, Romanian, Russian, Turkish, and Simplified Chinese) selectable in Settings -> Appearance -> Language. Some technical diagnostics remain in English.
+
+Screenshots show the production interface with sample conversations and are not performance benchmarks. Available models and inference speed depend on device memory.
