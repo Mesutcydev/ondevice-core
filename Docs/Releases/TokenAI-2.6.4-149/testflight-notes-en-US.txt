@@ -1,0 +1,9 @@
+What to test in Token AI 2.6.4 (build 149):
+
+NEW MODEL & FASTER GGUF STARTUP:
+• Pack of Pups (18.6 GB, 4 shards) is now available in Models for 12 GB+ iPhones and Apple silicon Macs (Q2_K experts, Q8_0 Metal trunk, 4.5 GB ternary PTQ1_0 lazy n-gram table).
+• Cold launch with an installed GGUF assistant selected now warms Metal shaders in the background so first model preparation is noticeably faster.
+• On Qwen 4 and Pack of Pups, toggling Thinking off/on now applies the official reasoning-effort turn and re-warms the system prompt prefix while you type.
+
+VISION ROUTING & RELIABILITY (FROM 148):
+• Multi-turn image chats with vision-capable GGUF models reuse earlier image KV prefixes for faster follow-ups, with capability-tier ranking and graceful memory fallback.
