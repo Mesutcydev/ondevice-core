@@ -42,7 +42,7 @@ and `LiquidAI/LFM3-VL-2B-DFlash2-GGUF`, Q4_0 with Q8_0 selector tables, ~232 MB
 each) download into `Documents/Drafters/` as `.utility` companion packs and
 accelerate LFM3 1.7B and LFM3 VL 2B on Metal using `llama.cpp` b13145's
 `draft-dflash2` driver with lossless verification (greedy match or rejection
-sampling) and `n_rs_seq=16` shortconv rollback; see `Docs/LFM3_DFLASH2_AUDIT.md`.
+sampling) and exact shortconv rollback (`draft_n_max=7` / `n_rs_seq=8` on iOS to stay on one 8-row Metal MMA tile; `15` / `16` on Mac Catalyst), injecting only the verified prefix; see `Docs/LFM3_DFLASH2_AUDIT.md`.
 LFM3 audio and d1 models are not implemented.
 
 ## Experimental build

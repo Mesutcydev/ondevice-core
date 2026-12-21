@@ -931,7 +931,8 @@ final class LlamaCppVLM: @unchecked Sendable {
         var activeContextBatch = max(512, UInt32(max(64, prefillBatchSize)))
         var activeLoadMTP = speculativeMTP && speculativeSidecarPath == nil
         let isLFM3Target = LFM3Catalog.isFamily(llmPath) && !LFM3Catalog.isOmni(llmPath) && !LFM3Catalog.isDrafter(llmPath)
-        var activeNRsSeq: UInt32 = (dflash2DrafterPath != nil && isLFM3Target && layers > 0) ? 16 : 0
+        let targetDFlash2DraftMax = Self.defaultDFlash2DraftMax
+        var activeNRsSeq: UInt32 = (dflash2DrafterPath != nil && isLFM3Target && layers > 0) ? UInt32(targetDFlash2DraftMax + 1) : 0
         // Parse KV geometry at most once (only when adaptive context growth is
         // requested) instead of re-opening the primary GGUF on fallback retries.
         let cachedKVBytesPerToken: Int64 = growth != nil ? Self.kvBytesPerToken(path: llmPath) : 0
@@ -1168,6 +1169,18 @@ final class LlamaCppVLM: @unchecked Sendable {
         )
     }
 
+    /// Single 8-row Metal MMA tile on iOS (`GGML_METAL_MMA_TILE_ROWS = 8` in
+    /// ggml-metal-common.cpp): `draft_n_max = 7` keeps both the 8-token verify
+    /// batch and 8-token draft block on `rt = 1` (`GGML_METAL_MMA_KIND_BLK` for
+    /// Q4_0/Q8_0), halving 128K `lm_head` and radix `top_k` work vs 15.
+    private static var defaultDFlash2DraftMax: Int32 {
+        #if targetEnvironment(macCatalyst)
+        15
+        #else
+        7
+        #endif
+    }
+
     private func attachDFlash2IfEligible(
         draftPath: String?,
         isLFM3Target: Bool,
@@ -1180,9 +1193,12 @@ final class LlamaCppVLM: @unchecked Sendable {
         context: UInt32,
         activeContextBatch: UInt32
     ) {
+        let requestedDraftMax = Self.defaultDFlash2DraftMax
         // Attach companion DFlash2 drafter for LFM3 targets on Metal when
-        // recurrent-state rollback (n_rs_seq >= 15) is active.
-        guard let draftPath, isLFM3Target, usesGPU, activeNRsSeq >= 15, llama_n_rs_seq(c) >= 15 else {
+        // recurrent-state rollback covers the full verify batch.
+        guard let draftPath, isLFM3Target, usesGPU,
+              activeNRsSeq >= UInt32(requestedDraftMax),
+              llama_n_rs_seq(c) >= UInt32(requestedDraftMax) else {
             return
         }
         let specHandle: OpaquePointer? = draftPath.withCString { cPath in
@@ -1195,7 +1211,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             params.n_threads_batch = configuredThreadsBatch
             params.n_ctx = context
             params.n_ubatch = max(512, activeContextBatch)
-            params.draft_n_max = 15
+            params.draft_n_max = requestedDraftMax
             params.builtin_mtp = 0
             params.spec_kind = Int32(TOKAI_SPEC_KIND_DFLASH2.rawValue)
             params.probabilistic = 1
@@ -3417,6 +3433,10 @@ final class LlamaCppVLM: @unchecked Sendable {
         var specAlive = true
         var specSteps = 0
         var specAcceptedTotal = 0
+        var draftSec = 0.0
+        var verifySec = 0.0
+        var sampleSec = 0.0
+        var injectSec = 0.0
 
         let firstToken = tokai_spec_sampler_sample(smpl, c, -1)
         guard firstToken != LLAMA_TOKEN_NULL else {
@@ -3451,10 +3471,12 @@ final class LlamaCppVLM: @unchecked Sendable {
             let draftBudget = min(maxDraft, generationLimit - tokensGenerated, Int(configuredContextSize) - nPast - 2)
             var nDraft = 0
             if specAlive, draftBudget >= 1 {
+                let tDraft = CFAbsoluteTimeGetCurrent()
                 nDraft = Int(tokai_spec_draft_dflash2(
                     spec, sampled, llama_pos(nPast), Int32(draftBudget),
                     samplerSpec.temperature, seed, useRejection ? 1 : 0, &draftBuf
                 ))
+                draftSec += CFAbsoluteTimeGetCurrent() - tDraft
             }
 
             let verifyCount = nDraft + 1
@@ -3476,32 +3498,37 @@ final class LlamaCppVLM: @unchecked Sendable {
                 verifyBatch.logits[i] = 1
             }
 
+            let tVerify = CFAbsoluteTimeGetCurrent()
             let status = llama_decode(c, verifyBatch)
+            verifySec += CFAbsoluteTimeGetCurrent() - tVerify
             guard status == 0 else {
                 invalidateTokenCache()
                 if specAlive { tokai_spec_clear(spec) }
                 throw LlamaCppError.decodeFailed(status)
             }
 
-            if specAlive {
-                let rc = verifyTokens.withUnsafeBufferPointer { tBuf in
-                    verifyPos.withUnsafeBufferPointer { pBuf in
-                        tokai_spec_process(spec, tBuf.baseAddress, pBuf.baseAddress, Int32(verifyCount))
-                    }
-                }
-                if rc != 0 {
-                    specAlive = false
-                    Diagnostics.shared.breadcrumb("GGUF DFlash2 disabled · verify process failed", category: "assistant")
-                }
-            }
-
             if nDraft == 0 {
-                kvDecodedIDs.append(sampled)
-                nPast += 1
+                let tSample = CFAbsoluteTimeGetCurrent()
                 let next = tokai_spec_sampler_sample(smpl, c, 0)
+                sampleSec += CFAbsoluteTimeGetCurrent() - tSample
                 guard next != LLAMA_TOKEN_NULL else {
                     throw LlamaCppError.noOutput
                 }
+                if specAlive {
+                    let tInject = CFAbsoluteTimeGetCurrent()
+                    let rc = verifyTokens.withUnsafeBufferPointer { tBuf in
+                        verifyPos.withUnsafeBufferPointer { pBuf in
+                            tokai_spec_process(spec, tBuf.baseAddress, pBuf.baseAddress, 1)
+                        }
+                    }
+                    injectSec += CFAbsoluteTimeGetCurrent() - tInject
+                    if rc != 0 {
+                        specAlive = false
+                        Diagnostics.shared.breadcrumb("GGUF DFlash2 disabled · verify process failed", category: "assistant")
+                    }
+                }
+                kvDecodedIDs.append(sampled)
+                nPast += 1
                 tokai_spec_sampler_accept(smpl, next)
                 if llama_vocab_is_eog(vocab, next) {
                     hitTokenLimit = false
@@ -3515,14 +3542,33 @@ final class LlamaCppVLM: @unchecked Sendable {
                 continue
             }
 
+            let tSample = CFAbsoluteTimeGetCurrent()
             let acceptedCount = Int(tokai_spec_verify(
                 specAlive ? spec : nil, smpl, c, &draftBuf, Int32(nDraft),
                 useRejection ? 1 : 0, &acceptedBuf
             ))
+            sampleSec += CFAbsoluteTimeGetCurrent() - tSample
             guard acceptedCount >= 1, acceptedCount <= verifyCount else {
                 invalidateTokenCache()
                 if specAlive { tokai_spec_clear(spec) }
                 throw LlamaCppError.decodeFailed(-1)
+            }
+
+            // Inject only the accepted prefix from ctx_tgt's layer_inp_dev
+            // buffer BEFORE rolling back target memory, avoiding wasted draft
+            // injection and per-step draft KV rollback.
+            if specAlive {
+                let tInject = CFAbsoluteTimeGetCurrent()
+                let rc = verifyTokens.withUnsafeBufferPointer { tBuf in
+                    verifyPos.withUnsafeBufferPointer { pBuf in
+                        tokai_spec_process(spec, tBuf.baseAddress, pBuf.baseAddress, Int32(acceptedCount))
+                    }
+                }
+                injectSec += CFAbsoluteTimeGetCurrent() - tInject
+                if rc != 0 {
+                    specAlive = false
+                    Diagnostics.shared.breadcrumb("GGUF DFlash2 disabled · verify process failed", category: "assistant")
+                }
             }
 
             if acceptedCount <= nDraft {
@@ -3531,10 +3577,6 @@ final class LlamaCppVLM: @unchecked Sendable {
                     invalidateTokenCache()
                     if specAlive { tokai_spec_clear(spec) }
                     throw LlamaCppError.decodeFailed(-1)
-                }
-                if specAlive, tokai_spec_seq_rm(spec, rollbackPos) != 0 {
-                    specAlive = false
-                    Diagnostics.shared.breadcrumb("GGUF DFlash2 disabled · rollback failed", category: "assistant")
                 }
             }
 
@@ -3609,8 +3651,13 @@ final class LlamaCppVLM: @unchecked Sendable {
         }
 
         let avg = specSteps > 0 ? Double(specAcceptedTotal + specSteps) / Double(specSteps) : 1.0
+        let denom = Double(max(1, specSteps))
+        let draftStepMs = String(format: "%.1f", (draftSec * 1000.0) / denom)
+        let verifyStepMs = String(format: "%.1f", (verifySec * 1000.0) / denom)
+        let sampleStepMs = String(format: "%.1f", (sampleSec * 1000.0) / denom)
+        let injectStepMs = String(format: "%.1f", (injectSec * 1000.0) / denom)
         Diagnostics.shared.breadcrumb(
-            "GGUF DFlash2 stats · steps=\(specSteps) · accepted=\(specAcceptedTotal) · tokens=\(tokensGenerated) · avg=\(String(format: "%.2f", avg)) · alive=\(specAlive)",
+            "GGUF DFlash2 stats · steps=\(specSteps) · accepted=\(specAcceptedTotal) · tokens=\(tokensGenerated) · avg=\(String(format: "%.2f", avg)) · nMax=\(maxDraft) · ms/step draft=\(draftStepMs) verify=\(verifyStepMs) sample=\(sampleStepMs) inject=\(injectStepMs) · alive=\(specAlive)",
             category: "assistant"
         )
 
