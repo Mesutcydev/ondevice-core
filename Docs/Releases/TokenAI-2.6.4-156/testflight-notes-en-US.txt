@@ -1,0 +1,9 @@
+What to test in Token AI 2.6.4 (build 156):
+
+CLEAR DFLASH2 MARKINGS IN DOWNLOAD LIBRARY:
+• DFlash2-compatible models now display a distinct orange "DFlash2" badge:
+  – LFM3 1.7B (QAD 4-bit · Text · DFlash2 ready)
+  – LFM3 VL 2B (Vision · DFlash2 ready)
+• Companion drafters now display an orange "DFlash2 Drafter" badge and clearer titles ("LFM3 1.7B · DFlash2 Drafter" and "LFM3 VL 2B · DFlash2 Drafter · Speed add-on").
+• Searching "dflash" in Models filters strictly to the 4 DFlash2-compatible entries (LFM3 Omni 2B stays unmarked since no Omni drafter is published).
+• Includes all build 155 mobile Metal DFlash2 optimizations (draft_n_max=7 single MMA tile on iOS, verify-before-inject, and per-step draft/verify/sample/inject timing telemetry in Diagnostics).
