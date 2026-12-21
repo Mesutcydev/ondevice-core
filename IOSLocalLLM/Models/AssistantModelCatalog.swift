@@ -151,7 +151,7 @@ enum AssistantModelCatalog {
             id: "lfm3-1.7b-qad",
             repoID: LFM3Catalog.text.repoID,
             displayName: "LFM3 1.7B",
-            subtitle: "QAD 4-bit · 1.05 GB · Liquid AI",
+            subtitle: "QAD 4-bit · 1.05 GB · Text · DFlash2 ready",
             approxRAMBytes: 2_000_000_000,
             tags: ["chat", "fast"],
             contextWindowTokens: 4_096,

@@ -1040,9 +1040,16 @@ final class ODBridge: ObservableObject {
         }
     }
 
-    private static func modelBadges(for model: DownloadableModel) -> [String] {
+    static func modelBadges(for model: DownloadableModel) -> [String] {
+        if LFM3Catalog.isDrafter(model.sourceRepoID) {
+            return model.capabilities.contains(.vision) ? ["DFlash2 Drafter", "Vision"] : ["DFlash2 Drafter"]
+        }
         let priority: [ModelCapability] = [.recommended, .best, .vision, .thinking, .fast, .coder, .multilingual, .newRelease]
-        return priority.filter { model.capabilities.contains($0) }.prefix(2).map(\.label)
+        let prioritized = priority.filter { model.capabilities.contains($0) }.map(\.label)
+        if LFM3Catalog.drafter(forTarget: model.sourceRepoID) != nil {
+            return ["DFlash2"] + Array(prioritized.prefix(1))
+        }
+        return Array(prioritized.prefix(2))
     }
 
     private static func memoryLabel() -> String? {

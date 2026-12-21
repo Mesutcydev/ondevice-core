@@ -1175,7 +1175,7 @@ final class ModelDownloadCenter: ObservableObject {
                 sizeLabel: "~1.25 GB",
                 approxRAMBytes: 2_500_000_000,
                 capabilities: [.newRelease, .thinking],
-                longDescription: "Liquid AI's image and text model. Downloads the 4-bit model and its matching vision projector. LFM Open License v1.0 applies, including a commercial revenue threshold.",
+                longDescription: "DFlash2 ready (pair with LFM3 VL 2B · DFlash2 Drafter). Liquid AI's image and text model. Downloads the 4-bit model and its matching vision projector. LFM Open License v1.0 applies, including a commercial revenue threshold.",
                 fileAllowlist: LFM3Catalog.vision.fileAllowlist,
                 runtime: .llamaCpp,
                 revision: LFM3Catalog.vision.revision
@@ -1263,14 +1263,14 @@ final class ModelDownloadCenter: ObservableObject {
         if LFM3Catalog.isEnabled {
             for drafter in LFM3Catalog.drafters {
                 let isVisionDrafter = drafter.targetRepoID == LFM3Catalog.vision.repoID
-                let title = isVisionDrafter ? "LFM3 VL 2B DFlash2 Drafter" : "LFM3 1.7B DFlash2 Drafter"
+                let title = isVisionDrafter ? "LFM3 VL 2B · DFlash2 Drafter" : "LFM3 1.7B · DFlash2 Drafter"
                 let targetName = isVisionDrafter ? "LFM3 VL 2B" : "LFM3 1.7B"
                 let caps: Set<ModelCapability> = isVisionDrafter ? [.newRelease, .fast, .vision] : [.newRelease, .fast]
                 let dest = ModelStoragePaths.drafterDirectory(named: drafter.storageDirectoryName)
                 models.append(DownloadableModel(
                     id: drafter.repoID,
                     displayName: title,
-                    subtitle: "Q4_0 · ~232 MB · drafter for \(targetName)",
+                    subtitle: "Speed add-on for \(targetName) · Q4_0 · ~232 MB",
                     sizeLabel: "~\(drafter.bytes.formattedBytes)",
                     category: .utility,
                     isRequired: false,

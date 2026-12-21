@@ -452,12 +452,13 @@ private struct ODModelBadge: View {
         case "Best": return "crown.fill"
         case "Vision": return "eye.fill"
         case "Thinking": return "lightbulb.fill"
-        case "Fast": return "bolt.fill"
+        case "Fast", "DFlash2", "DFlash2 Drafter": return "bolt.fill"
         default: return "sparkle"
         }
     }
     private var tint: Color {
         switch title {
+        case "DFlash2", "DFlash2 Drafter": return .orange
         case "Thinking": return .purple
         case "Vision": return .green
         case "Best", "Recommended": return .teal

@@ -136,6 +136,37 @@ final class LFM3CatalogTests: XCTestCase {
 
     #if canImport(UIKit)
     @MainActor
+    func test_dflash2MarkingDistinguishesSupportedTargetsAndDraftersFromOmni() {
+        guard LFM3Catalog.isEnabled else { return }
+        let models = ModelDownloadCenter.shared.models
+        if let text = models.first(where: { $0.sourceRepoID == LFM3Catalog.text.repoID }) {
+            XCTAssertEqual(ODBridge.modelBadges(for: text).first, "DFlash2")
+        } else {
+            XCTFail("Missing LFM3 text catalog entry")
+        }
+        if let vision = models.first(where: { $0.sourceRepoID == LFM3Catalog.vision.repoID }) {
+            XCTAssertEqual(ODBridge.modelBadges(for: vision), ["DFlash2", "Vision"])
+        } else {
+            XCTFail("Missing LFM3 vision catalog entry")
+        }
+        if let textDrafter = models.first(where: { $0.sourceRepoID == LFM3Catalog.textDrafter.repoID }) {
+            XCTAssertEqual(ODBridge.modelBadges(for: textDrafter), ["DFlash2 Drafter"])
+        } else {
+            XCTFail("Missing LFM3 text drafter catalog entry")
+        }
+        if let visionDrafter = models.first(where: { $0.sourceRepoID == LFM3Catalog.visionDrafter.repoID }) {
+            XCTAssertEqual(ODBridge.modelBadges(for: visionDrafter), ["DFlash2 Drafter", "Vision"])
+        } else {
+            XCTFail("Missing LFM3 vision drafter catalog entry")
+        }
+        if let omni = models.first(where: { $0.sourceRepoID == LFM3Catalog.omni.repoID }) {
+            let badges = ODBridge.modelBadges(for: omni)
+            XCTAssertFalse(badges.contains("DFlash2"))
+            XCTAssertFalse(badges.contains("DFlash2 Drafter"))
+        }
+    }
+
+    @MainActor
     func test_dflash2DraftersExposeUtilityEntriesOnlyWhenEnabled() {
         for drafter in LFM3Catalog.drafters {
             let entry = ModelDownloadCenter.shared.models.first { $0.sourceRepoID == drafter.repoID }
