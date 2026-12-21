@@ -1,0 +1,8 @@
+What to test in Token AI 2.6.4 (build 151):
+
+MCP PAIRING & BEARER TOKEN FIXES:
+• Pairing a local hub (such as vzrmcp) now validates that a Bearer token is present before saving, preventing silent HTTP 401 failures after Bonjour discovery.
+• Bearer-token servers now show clear status labels ("Bearer token required" / "Token rejected — update token") instead of "Sign in required", with an inline action to add/update the token or scan the pairing QR code.
+• Pasting a vzrmcp://pair link or QR JSON and tapping Save auto-parses the payload without requiring a separate tap on Parse, and strips any accidental leading "Bearer " prefix.
+• "Scan QR / Pair local hub" now opens the QR camera scanner directly when supported, and editing an existing server or opening a pairing deep link lets you re-pair/rotate tokens without creating duplicates.
+• Also includes all build 150 features: full-spec MCP client, LocalMCPKit Bonjour/QR/approvals, Linux Sandbox VM, Linux Model VMs, phone bridge, Mac workspace, and web packs.

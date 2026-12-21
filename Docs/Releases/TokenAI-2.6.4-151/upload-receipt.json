@@ -1,0 +1,18 @@
+{
+  "uploadId": "d9c32101-4b93-4ca0-bed4-8c160db32df5",
+  "buildId": "d9c32101-4b93-4ca0-bed4-8c160db32df5",
+  "fileId": "3d756d43-14d8-4bd6-83c5-e38377c17de3",
+  "fileName": "TokenAI.ipa",
+  "fileSize": 100676432,
+  "sha256": "9df32e4214fb9941c8c5e15558a3d7fd62da46621788d21be25d0f9b78acbedb",
+  "uploaded": true,
+  "buildVersion": "151",
+  "preReleaseVersion": "2.6.4",
+  "processingState": "VALID",
+  "internalBuildState": "IN_BETA_TESTING",
+  "externalBuildState": "READY_FOR_BETA_SUBMISSION",
+  "appStoreVersionId": "b608574b-e75c-4ad6-93aa-cb69ca79a103",
+  "appStoreVersionState": "PREPARE_FOR_SUBMISSION",
+  "buildAttachedToAppStoreVersion": true,
+  "testflightNotesLocalesAttached": ["en-US"]
+}
