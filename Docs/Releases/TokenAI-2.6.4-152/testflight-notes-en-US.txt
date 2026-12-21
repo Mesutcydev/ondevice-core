@@ -1,0 +1,9 @@
+What to test in Token AI 2.6.4 (build 152):
+
+MCP TOOL VISIBILITY & PROMPT FIXES:
+• Models now see all 35 vzrmcp tools (including vm_start, vm_exec, vm_status, vm_stop, vm_task, phone_*, mac_*, and web_fetch): expanded the MCP prompt budget and added a signature-only fallback so pack instructions and alphabetical order never hide Linux VM or web tools.
+• Chat now shows an MCP status bar whenever MCP tools are enabled and a server is configured ("MCP ready — tap to enable", disconnected status with one-tap Connect, or connected server/tool count).
+• Added a "Use in current chat" toggle directly in the MCP server detail screen so you can enable a server for the active chat right after connecting.
+• When a selected MCP server is disconnected (e.g., after relaunch), the model receives a factual note asking you to tap Connect instead of claiming MCP tools do not exist.
+• GGUF system-prompt prewarm (Qwen4 / Pack of Pups / MiniCPM5) now refreshes automatically when MCP tools finish loading.
+• Includes all build 151 Bearer-token pairing fixes and build 150 MCP/LocalMCPKit/Linux VM features.
