@@ -1082,6 +1082,89 @@ final class MCPClientContractTests: XCTestCase {
         XCTAssertEqual(workspace.state(for: server.id).tools.first?.name, "vm_status")
     }
 
+    @MainActor
+    func testPromptAddendumIncludesAll35ToolsAndReportsDisconnectedSelectedServer() async throws {
+        // 35 tools matching vzrmcp naming distribution (browser_*, mac_*, phone_*, vm_*, web_*).
+        let toolNames = [
+            "browser_click", "browser_close", "browser_eval", "browser_navigate", "browser_open",
+            "browser_read", "browser_screenshot", "browser_scroll", "browser_type", "browser_wait",
+            "mac_clipboard_read", "mac_clipboard_write", "mac_list_files", "mac_notify", "mac_read_file",
+            "mac_run_shortcut", "mac_search_files", "mac_write_file",
+            "phone_act", "phone_approve", "phone_list_devices", "phone_observe", "phone_policy_status",
+            "phone_recipe_delete", "phone_recipe_list", "phone_recipe_run", "phone_recipe_save", "phone_select_transport",
+            "phone_task",
+            "vm_exec", "vm_start", "vm_status", "vm_stop", "vm_task",
+            "web_fetch",
+        ]
+        let mockTools: [[String: Any]] = toolNames.map { name in
+            [
+                "name": name,
+                "description": "Execute \(name) on the connected vzrmcp hub with full validation and safety checks enabled for this session.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "target": ["type": "string"],
+                        "options": ["type": "object"],
+                    ],
+                    "required": ["target"],
+                ],
+            ]
+        }
+        MCPReviewURLProtocol.state.reset { request in
+            guard let body = request.httpBody,
+                  let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+                  let method = obj["method"] as? String else {
+                return .init(status: 202, headers: [:], body: Data())
+            }
+            let id = obj["id"] ?? 1
+            switch method {
+            case "server/discover":
+                return MCPReviewURLProtocol.json(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "unknown"]])
+            case "initialize":
+                return MCPReviewURLProtocol.json([
+                    "jsonrpc": "2.0", "id": id,
+                    "result": ["protocolVersion": "2025-11-25", "capabilities": ["tools": [:]], "serverInfo": ["name": "vzrmcp", "version": "1.0.0"]],
+                ], headers: ["Mcp-Session-Id": "s-35"])
+            case "tools/list":
+                return MCPReviewURLProtocol.json(["jsonrpc": "2.0", "id": id, "result": ["tools": mockTools]])
+            default:
+                return MCPReviewURLProtocol.json(["jsonrpc": "2.0", "id": id, "result": [:]])
+            }
+        }
+
+        let suiteName = "mcp-prompt-35-tools"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let store = MCPServerStore(defaults: defaults, credentials: MCPReviewCredentials())
+        store.setEnabled(true)
+        let server = MCPServerConfiguration(name: "vzrmcp", endpointURL: "http://127.0.0.1:7740/mcp", transport: .streamableHTTP, authMode: .none)
+        try store.save(server)
+        try store.acceptConsent(for: server.id, fingerprint: server.privacyFingerprint)
+
+        let workspace = MCPWorkspaceService(
+            store: store,
+            oauth: MCPOAuthManager(configuration: MCPReviewURLProtocol.configuration()),
+            sessionConfiguration: MCPReviewURLProtocol.configuration()
+        )
+        // Unselected server stays isolated from chat prompt.
+        XCTAssertEqual(workspace.promptAddendum(compact: false), "")
+
+        // Selected but disconnected reports factual status instead of empty string.
+        workspace.setServerSelected(server.id, selected: true)
+        let disconnectedNote = workspace.promptAddendum(compact: false)
+        XCTAssertTrue(disconnectedNote.contains("vzrmcp"))
+        XCTAssertTrue(disconnectedNote.contains("Disconnected"))
+
+        // Connected: ALL 35 tools (including vm_* and web_fetch at the end) must appear.
+        await workspace.connect(serverID: server.id)
+        let addendum = workspace.promptAddendum(compact: false)
+        XCTAssertTrue(addendum.contains("mcp_vzrmcp_vm_start"), "Expected vm_start in addendum:\n\(addendum)")
+        XCTAssertTrue(addendum.contains("mcp_vzrmcp_vm_exec"), "Expected vm_exec in addendum")
+        XCTAssertTrue(addendum.contains("mcp_vzrmcp_phone_task"), "Expected phone_task in addendum")
+        XCTAssertTrue(addendum.contains("mcp_vzrmcp_web_fetch"), "Expected web_fetch in addendum")
+        XCTAssertFalse(addendum.contains("more MCP tools available"), "Unexpected truncation:\n\(addendum)")
+    }
+
     // MARK: - Helpers
 
     private func makeConsentedServer(url: String, allowElicitation: Bool = true) -> MCPServerConfiguration {

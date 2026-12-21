@@ -238,6 +238,26 @@ struct MCPServerDetailView: View {
                 .accessibilityIdentifier("mcp.detail.connect")
             }
 
+            if store.isEnabled && server.isEnabled {
+                MCPRule()
+                Toggle(isOn: Binding(
+                    get: { workspace.selectedServerIDs.contains(serverID) },
+                    set: { enabled in
+                        if enabled && !server.hasConsent {
+                            consentServer = server
+                        } else {
+                            workspace.setServerSelected(serverID, selected: enabled)
+                        }
+                    }
+                )) {
+                    Label("Use in current chat", systemImage: "bubble.left.and.text.bubble.right")
+                        .font(.subheadline)
+                }
+                .tint(ODPalette.text)
+                .padding(ODLayout.settingsPageInset)
+                .accessibilityIdentifier("mcp.detail.useInChat")
+            }
+
             if case .authRequired = state.status, server.authMode != .oauth21 {
                 MCPRule()
                 MCPActionRow(

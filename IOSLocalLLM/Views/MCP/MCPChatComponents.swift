@@ -4,10 +4,24 @@ import OnDeviceUI
 struct MCPChatIndicator: View {
     let serverCount: Int
     let toolCount: Int
+    var availableServerCount: Int = 0
+    var disconnectedSummary: String? = nil
     var packs: [MCPCapabilityPack] = []
     var vmStateLabel: String? = nil
     var onOpenVMStage: (() -> Void)? = nil
+    var onConnect: (() -> Void)? = nil
     let onTap: () -> Void
+
+    private var summaryText: String {
+        if serverCount == 0 {
+            let label = availableServerCount == 1 ? "1 server" : "\(availableServerCount) servers"
+            return "MCP ready · \(label) — tap to enable"
+        }
+        if toolCount == 0, let disconnectedSummary {
+            return disconnectedSummary
+        }
+        return "\(serverCount) MCP \(serverCount == 1 ? "server" : "servers") · \(toolCount) \(toolCount == 1 ? "tool" : "tools")"
+    }
 
     var body: some View {
         HStack(spacing: StudioSpacing.s) {
@@ -15,7 +29,7 @@ struct MCPChatIndicator: View {
                 HStack(spacing: StudioSpacing.s) {
                     Image(systemName: "puzzlepiece.extension")
                         .font(.caption.weight(.medium))
-                    Text("\(serverCount) MCP \(serverCount == 1 ? "server" : "servers") · \(toolCount) \(toolCount == 1 ? "tool" : "tools")")
+                    Text(summaryText)
                         .font(.caption.weight(.medium))
                         .lineLimit(1)
                     Spacer(minLength: 4)
@@ -26,6 +40,16 @@ struct MCPChatIndicator: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("mcp.chat.indicator")
+
+            if serverCount > 0, toolCount == 0, let onConnect {
+                Button("Connect", action: onConnect)
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(ODPalette.text.opacity(0.09), in: Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("mcp.chat.connect")
+            }
 
             if packs.contains(.linuxVM), let onOpenVMStage {
                 Button(action: onOpenVMStage) {
@@ -120,7 +144,10 @@ struct MCPChatPickerSheet: View {
                         .padding(ODLayout.settingsPageInset)
                     }
                 } else {
-                    ODSettingsSection(title: "Servers for this chat") {
+                    ODSettingsSection(
+                        title: "Servers for this chat",
+                        footer: "Tap the circle to expose a server's tools to the model in this chat only."
+                    ) {
                         ForEach(Array(store.servers.enumerated()), id: \.element.id) { index, server in
                             if index > 0 { MCPRule() }
                             let serverState = workspace.state(for: server.id)

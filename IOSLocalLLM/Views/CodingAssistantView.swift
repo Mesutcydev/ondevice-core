@@ -290,13 +290,43 @@ struct CodingAssistantView: View {
                         onSelect: { if isGenerating { stopGeneration() }; inputFocused = false; showGitHub = true },
                         onReview: { openGitHubReview() })
                 }
-                if mcpStore.isEnabled && !mcp.selectedServerIDs.isEmpty {
+                if mcpStore.isEnabled && (!mcp.selectedServerIDs.isEmpty || mcpStore.servers.contains(where: \.isEnabled)) {
+                    let selectedEnabled = mcpStore.servers.filter { $0.isEnabled && mcp.selectedServerIDs.contains($0.id) }
+                    let disconnectedSelected = selectedEnabled.filter { !mcp.state(for: $0.id).status.isConnected }
+                    let disconnectedLabel: String? = {
+                        guard !disconnectedSelected.isEmpty else { return nil }
+                        if disconnectedSelected.count == 1, let only = disconnectedSelected.first {
+                            let status = mcp.state(for: only.id).status.displayLabel(
+                                authMode: only.authMode,
+                                hasCredentials: mcpStore.hasCredentials(for: only.id)
+                            )
+                            return "\(only.name) · \(status)"
+                        }
+                        return "\(disconnectedSelected.count) MCP servers · Disconnected"
+                    }()
+                    let canQuickConnect = disconnectedSelected.contains { server in
+                        guard server.hasConsent else { return false }
+                        switch mcp.state(for: server.id).status {
+                        case .disconnected, .failed: return true
+                        case .connecting, .connected, .authRequired: return false
+                        }
+                    }
                     MCPChatIndicator(
                         serverCount: mcp.selectedServerIDs.count,
                         toolCount: mcp.activeToolBindings.count,
+                        availableServerCount: mcpStore.servers.filter(\.isEnabled).count,
+                        disconnectedSummary: disconnectedLabel,
                         packs: mcp.activePacks,
                         vmStateLabel: mcp.bridgeStage.surface == .linuxVM ? mcp.bridgeStage.vmHost?.stateLabel : nil,
                         onOpenVMStage: openActiveLinuxVMStage,
+                        onConnect: canQuickConnect ? {
+                            for server in disconnectedSelected where server.hasConsent {
+                                let status = mcp.state(for: server.id).status
+                                if case .authRequired = status { continue }
+                                if case .connecting = status { continue }
+                                Task { await mcp.connect(serverID: server.id) }
+                            }
+                        } : nil,
                         onTap: { if isGenerating { stopGeneration() }; inputFocused = false; showMCPPicker = true }
                     )
                 }
@@ -940,6 +970,9 @@ struct CodingAssistantView: View {
             if pendingToolMCP != nil || runningToolName?.hasPrefix("mcp_") == true {
                 stopGeneration()
             }
+        }
+        .onChange(of: mcp.activeToolNames) { _, _ in
+            assistant.refreshGGUFSystemPrewarmIfIdle()
         }
         // Consume bridge code from camera capture
         .onAppear {
