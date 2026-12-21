@@ -1,0 +1,13 @@
+What to test in Token AI 2.6.4 (build 157):
+
+TIME-TO-FIRST-TOKEN (TTFT) TUNING FOR GGUF AND LFM3:
+- Removed a ~190 ms MainActor stall between "GGUF generation start" and "GGUF tokenized" on every turn.
+- Throttled ODBridge MainActor disk scans and suppressed no-op UI state writes during chat send and streaming generation.
+- Enabled idle background system-prompt prewarm for LFM3 and standard GPU GGUF models (matching LFM3 native tools byte-for-byte) so Turn 1 skips cold ~880-token prefill when idle after load.
+- Raised dense GGUF prefill batch size from 256 to 512 on 12 GB+ iPhones (reusing the already-allocated micro-batch) and switched to single-pass tokenization.
+
+In Diagnostics, verify:
+- "GGUF prewarm complete" appears after loading LFM3-VL-2B / LFM3-1.7B while idle.
+- "prefillBatch=512" appears on GGUF assistant load.
+- Gap from "GGUF generation start" to "GGUF tokenized" drops well below 190 ms.
+- Includes all build 156 DFlash2 Download Library badges and build 155 mobile Metal DFlash2 optimizations.
