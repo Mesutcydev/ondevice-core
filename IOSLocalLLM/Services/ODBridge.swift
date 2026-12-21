@@ -100,7 +100,9 @@ final class ODBridge: ObservableObject {
     private var diskFlagsStamp: Date = .distantPast
     private var resumableReceiptIDs = Set<String>()
     private var installedImageIDs = Set<String>()
-    private static let diskFlagsInterval: TimeInterval = 2
+    private static let diskFlagsInterval: TimeInterval = 30
+    private var metricsStamp: Date = .distantPast
+    private static let metricsInterval: TimeInterval = 5
     /// Where each Hub download stood when this session first saw it running.
     private var transferStarts: [String: (bytes: Int64, date: Date)] = [:]
 
@@ -209,6 +211,15 @@ final class ODBridge: ObservableObject {
         publishSnapshot()
     }
 
+    private func assignIfChanged<Value: Equatable>(
+        _ keyPath: ReferenceWritableKeyPath<ODStore, Value>,
+        _ value: Value
+    ) {
+        if store[keyPath: keyPath] != value {
+            store[keyPath: keyPath] = value
+        }
+    }
+
     private func publishSnapshot() {
         let assistant = CodingAssistantService.shared
         let center = ModelDownloadCenter.shared
@@ -216,17 +227,20 @@ final class ODBridge: ObservableObject {
         let coreAIDownloads = CoreAIDownloadCenter.shared.downloads
         let imageService = ImageGenerationService.shared
         let loc = LocalizationService.shared
+        let isGenerating = assistant.state == .generating
 
-        store.appearance = ODAppearancePreference(rawValue: AppSettings.shared.appearance)
-            ?? .system
-        store.appSubtitle = loc.t("Your private AI workspace")
-        store.editionLabel = "MAX"
-        store.executionLabel = assistant.activeExecutionLocation == .applePrivateCloud
-            ? loc.t("Private Cloud")
-            : assistant.activeExecutionLocation == .externalCloud ? loc.t("API provider") : loc.t("On-device")
+        assignIfChanged(\.appearance, ODAppearancePreference(rawValue: AppSettings.shared.appearance) ?? .system)
+        assignIfChanged(\.appSubtitle, loc.t("Your private AI workspace"))
+        assignIfChanged(\.editionLabel, "MAX")
+        assignIfChanged(
+            \.executionLabel,
+            assistant.activeExecutionLocation == .applePrivateCloud
+                ? loc.t("Private Cloud")
+                : assistant.activeExecutionLocation == .externalCloud ? loc.t("API provider") : loc.t("On-device")
+        )
 
         // ── Models ───────────────────────────────────────────────────────
-        if diskFlagsDirty || Date().timeIntervalSince(diskFlagsStamp) >= Self.diskFlagsInterval {
+        if diskFlagsDirty || (!isGenerating && Date().timeIntervalSince(diskFlagsStamp) >= Self.diskFlagsInterval) {
             diskFlagsDirty = false
             diskFlagsStamp = Date()
             resumableReceiptIDs = Set(center.models.lazy
@@ -384,33 +398,49 @@ final class ODBridge: ObservableObject {
                 availableCommands: [.configure], isLibraryEntry: false,
                 vendor: activeVendor))
         }
-        store.selectedModelID = activePresentationID
+        assignIfChanged(\.selectedModelID, activePresentationID)
         // The composer's reasoning switch exists only when the local model's
         // own template reads it; the value is the per-model/app preference.
-        store.thinkingEnabled = assistant.activeExecutionLocation != .applePrivateCloud
-            && assistant.activeThinkingSwitch
-            ? assistant.effectiveGenerationSettings.thinkingEnabled : nil
+        assignIfChanged(
+            \.thinkingEnabled,
+            assistant.activeExecutionLocation != .applePrivateCloud
+                && assistant.activeThinkingSwitch
+                ? assistant.effectiveGenerationSettings.thinkingEnabled : nil
+        )
         // Refresh runs per token while streaming; publish only real changes.
         let personaStore = PersonaStore.shared
         let personas = personaStore.personas.map {
             ODPersona(id: $0.id, name: $0.name, subtitle: $0.subtitle, symbol: $0.icon)
         }
-        if store.personas != personas { store.personas = personas }
-        if store.selectedPersonaID != personaStore.active.id {
-            store.selectedPersonaID = personaStore.active.id
-        }
-        store.loadedModelID = !assistant.activeExecutionLocation.isCloud && Self.isResident(assistant.state) ? activePresentationID : nil
-        store.modelPhase = Self.phase(for: assistant)
+        assignIfChanged(\.personas, personas)
+        assignIfChanged(\.selectedPersonaID, personaStore.active.id)
+        assignIfChanged(\.loadedModelID, !assistant.activeExecutionLocation.isCloud && Self.isResident(assistant.state) ? activePresentationID : nil)
+        assignIfChanged(\.modelPhase, Self.phase(for: assistant))
 
         // ── Metrics — measured, never invented ───────────────────────────
-        store.metrics = ODDeviceMetrics(
-            memoryLabel: Self.memoryLabel(),
-            thermalLabel: Self.thermalLabel(loc),
-            modelStorageBytes: center.totalStorageUsed + coreAIInstallations.reduce(0) { $0 + max(0, $1.manifest.totalDownloadBytes) }
-                + ClassifierModelStore.shared.storageBytes,
-            diskFreeBytes: cachedDiskFree(),
-            diskTotalBytes: Self.totalDiskBytes
-        )
+        let modelStorageBytes = center.totalStorageUsed + coreAIInstallations.reduce(0) { $0 + max(0, $1.manifest.totalDownloadBytes) }
+            + ClassifierModelStore.shared.storageBytes
+        let shouldRefreshMetrics = store.selectedTab == .device
+            || store.metrics.memoryLabel == nil
+            || (!isGenerating && Date().timeIntervalSince(metricsStamp) >= Self.metricsInterval)
+        if shouldRefreshMetrics {
+            metricsStamp = Date()
+            assignIfChanged(\.metrics, ODDeviceMetrics(
+                memoryLabel: Self.memoryLabel(),
+                thermalLabel: Self.thermalLabel(loc),
+                modelStorageBytes: modelStorageBytes,
+                diskFreeBytes: cachedDiskFree(),
+                diskTotalBytes: Self.totalDiskBytes
+            ))
+        } else {
+            assignIfChanged(\.metrics, ODDeviceMetrics(
+                memoryLabel: store.metrics.memoryLabel,
+                thermalLabel: store.metrics.thermalLabel,
+                modelStorageBytes: modelStorageBytes,
+                diskFreeBytes: store.metrics.diskFreeBytes,
+                diskTotalBytes: Self.totalDiskBytes
+            ))
+        }
 
         // ── Conversations ────────────────────────────────────────────────
         let allConversations = ConversationStore.shared.conversations
@@ -451,33 +481,35 @@ final class ODBridge: ObservableObject {
                 )
             }
         }
-        store.selectedVoiceID = voiceSettings.selectedVoiceID
-        store.voiceEngineName = voice.currentEngineKind.displayName
-        store.voicePreviewID = voice.isPlaying ? previewVoiceID : nil
+        assignIfChanged(\.selectedVoiceID, voiceSettings.selectedVoiceID)
+        assignIfChanged(\.voiceEngineName, voice.currentEngineKind.displayName)
+        assignIfChanged(\.voicePreviewID, voice.isPlaying ? previewVoiceID : nil)
         if !voice.isPlaying { previewVoiceID = nil }
 
         let conversation = VoiceConversationService.shared
-        store.voicePhase = (startingVoice || conversation.isStarting) ? .preparing : conversation.isInterrupted ? .interrupted : Self.voicePhase(conversation.phase)
+        assignIfChanged(\.voicePhase, (startingVoice || conversation.isStarting) ? .preparing : conversation.isInterrupted ? .interrupted : Self.voicePhase(conversation.phase))
         // Existence, not presentation. Minimising must not end the session and
         // returning must not start a second one, so `voiceSessionPresented` is
         // owned by the UI and only cleared when the runtime really ends.
         let sessionRunning = conversation.hasSession
-        store.voiceSessionActive = sessionRunning
-        if !sessionRunning && conversation.phase == .idle && !startingVoice { store.voiceSessionPresented = false }
+        assignIfChanged(\.voiceSessionActive, sessionRunning)
+        if !sessionRunning && conversation.phase == .idle && !startingVoice {
+            assignIfChanged(\.voiceSessionPresented, false)
+        }
 
         // A cold multi-GB model can take a while before the first reply; say
         // so instead of a bare "Thinking".
         if sessionRunning, case .loading(let message) = assistant.state {
-            store.voiceSessionNotice = message
+            assignIfChanged(\.voiceSessionNotice, message)
         } else {
-            store.voiceSessionNotice = nil
+            assignIfChanged(\.voiceSessionNotice, nil)
         }
-        store.speakerEnabled = AppSettings.shared.voiceAnswerEnabled
-        store.microphoneEnabled = sessionRunning && !conversation.microphoneMuted
-        store.microphoneCapturing = conversation.isCapturingInput
-        store.voiceTranscript = conversation.presentationMessages.map {
+        assignIfChanged(\.speakerEnabled, AppSettings.shared.voiceAnswerEnabled)
+        assignIfChanged(\.microphoneEnabled, sessionRunning && !conversation.microphoneMuted)
+        assignIfChanged(\.microphoneCapturing, conversation.isCapturingInput)
+        assignIfChanged(\.voiceTranscript, conversation.presentationMessages.map {
             ODMessage(id: $0.id, role: $0.role == .user ? .user : .assistant, text: $0.content)
-        }
+        })
         // Not resident does not mean not installed. Start performs the existing
         // engine load and permission preflight; do not mislabel a cold engine.
         let preferredVoiceState: VoiceModelState = switch voiceSettings.selectedEngine {
@@ -489,18 +521,18 @@ final class ODBridge: ObservableObject {
         case .paradee: voice.paradeeState
         }
         switch preferredVoiceState {
-        case .ready: store.voiceAvailabilityMessage = nil
+        case .ready: assignIfChanged(\.voiceAvailabilityMessage, nil)
         case .unloaded:
-            store.voiceAvailabilityMessage = "Start to prepare your voice engine. Manage its download in Voice setup."
+            assignIfChanged(\.voiceAvailabilityMessage, "Start to prepare your voice engine. Manage its download in Voice setup.")
         case .loading:
-            store.voiceAvailabilityMessage = "Preparing your selected voice engine."
+            assignIfChanged(\.voiceAvailabilityMessage, "Preparing your selected voice engine.")
         case .failed:
-            store.voiceAvailabilityMessage = "The voice engine couldn’t load. Start to retry, or check Voice setup."
+            assignIfChanged(\.voiceAvailabilityMessage, "The voice engine couldn’t load. Start to retry, or check Voice setup.")
         }
-        store.audioRouteName = VoiceAudioSessionManager.shared.route.displayName
+        assignIfChanged(\.audioRouteName, VoiceAudioSessionManager.shared.route.displayName)
 
         // ── Lens ─────────────────────────────────────────────────────────
-        store.lensModelName = Self.lensModelName(loc)
+        assignIfChanged(\.lensModelName, Self.lensModelName(loc))
         let visionID = AppSettings.shared.cameraVisualModelID
         let selectedVision = center.models.first { $0.id == visionID || $0.sourceRepoID == visionID }
         let lensSignature = "\(visionID)#\(modelsSig)"
@@ -510,9 +542,9 @@ final class ODBridge: ObservableObject {
             // Installation is independent from whether the runtime has been loaded.
             if LocalModelRegistry.isDefaultVisionSelection(visionID) {
                 let installation = FastVLMService.installStatus()
-                store.lensModelInstalled = installation.isFullyInstalled
-                store.lensModelStatus = installation.isFullyInstalled
-                    ? "Installed vision model" : "FastVLM · \(installation.shortLabel)"
+                assignIfChanged(\.lensModelInstalled, installation.isFullyInstalled)
+                assignIfChanged(\.lensModelStatus, installation.isFullyInstalled
+                    ? "Installed vision model" : "FastVLM · \(installation.shortLabel)")
             } else {
                 // Use the same strict per-backend runnability check the
                 // vision picker uses. `DownloadableModel.isReady` only
@@ -521,31 +553,32 @@ final class ODBridge: ObservableObject {
                 // differently) showed "active" in the picker while Lens
                 // still claimed no model was installed.
                 let runStatus = selectedVision.map { VisualModelInstallStatus.runStatus(for: $0) }
-                store.lensModelInstalled = runStatus?.isReady == true
-                if store.lensModelInstalled {
-                    store.lensModelStatus = "Installed vision model"
+                let installed = runStatus?.isReady == true
+                assignIfChanged(\.lensModelInstalled, installed)
+                if installed {
+                    assignIfChanged(\.lensModelStatus, "Installed vision model")
                 } else if case .partial(let why) = runStatus {
-                    store.lensModelStatus = why
+                    assignIfChanged(\.lensModelStatus, why)
                 } else {
-                    store.lensModelStatus = "Vision model required · Choose a model"
+                    assignIfChanged(\.lensModelStatus, "Vision model required · Choose a model")
                 }
             }
         }
 
-        store.imageResultURL = imageService.resultURL
-        store.imageResultPrompt = imageService.resultPrompt
-        store.selectedImageModelID = imageService.selectedModelID
+        assignIfChanged(\.imageResultURL, imageService.resultURL)
+        assignIfChanged(\.imageResultPrompt, imageService.resultPrompt)
+        assignIfChanged(\.selectedImageModelID, imageService.selectedModelID)
         if imageService.isWorking {
-            store.imagePhase = .generating(step: imageService.statusMessage)
+            assignIfChanged(\.imagePhase, .generating(step: imageService.statusMessage))
         } else if case .failed(let message) = imageService.state {
-            store.imagePhase = .failed(message: message)
+            assignIfChanged(\.imagePhase, .failed(message: message))
         } else {
-            store.imagePhase = .idle
+            assignIfChanged(\.imagePhase, .idle)
         }
 
         // ── Capabilities — real availability only ────────────────────────
         var caps = ODCapabilities()
-        store.imageGenerationRestriction = ParentalControlManager.shared.imageGenerationRestriction
+        assignIfChanged(\.imageGenerationRestriction, ParentalControlManager.shared.imageGenerationRestriction)
         caps.canGenerateImages = routesInstalled && !imageService.isWorking
             && !ParentalControlManager.shared.blocksImageGeneration
         caps.canCancelImageGeneration = imageService.isWorking && !imageService.isCancelling
@@ -585,7 +618,7 @@ final class ODBridge: ObservableObject {
         caps.canOpenAPIServer = routesInstalled
         caps.canOpenCodeWorkspace = routesInstalled
         caps.modelCommands = [.details, .configure, .export, .delete]
-        store.capabilities = caps
+        assignIfChanged(\.capabilities, caps)
     }
 
     /// Closing a session while permission or engine preparation is pending

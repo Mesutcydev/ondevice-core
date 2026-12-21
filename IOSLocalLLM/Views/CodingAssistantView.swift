@@ -979,18 +979,24 @@ struct CodingAssistantView: View {
             let gitHubService = gitHub
             let mcpService = mcp
             let assistantService = assistant
-            assistantService.ggufSystemPromptAddendumProvider = { [weak gitHubService, weak mcpService, weak assistantService] in
+            assistantService.ggufSystemPromptAddendumProvider = { [weak gitHubService, weak mcpService, weak assistantService] usesLFM3NativeTools in
                 guard let assistantService else { return "" }
                 let compact = assistantService.currentInputBudget <= 2_048
                 var sections: [String] = []
                 if let gh = gitHubService?.promptAddendum(compact: compact), !gh.isEmpty {
-                    sections.append(gh)
+                    sections.append(
+                        CodingAssistantService.formatGitHubPromptAddendum(
+                            gh,
+                            usesLFM3NativeTools: usesLFM3NativeTools
+                        )
+                    )
                 }
-                if let mcpText = mcpService?.promptAddendum(compact: compact, usesLFM3Format: false), !mcpText.isEmpty {
+                if let mcpText = mcpService?.promptAddendum(compact: compact, usesLFM3Format: usesLFM3NativeTools), !mcpText.isEmpty {
                     sections.append(mcpText)
                 }
                 return sections.joined(separator: "\n\n")
             }
+            assistantService.refreshGGUFSystemPrewarmIfIdle()
             mcp.samplingHandler = { [weak assistantService] request in
                 guard let assistantService else { throw MCPError.cancelled }
                 return try await Self.runMCPSampling(request, assistant: assistantService)
@@ -3338,29 +3344,27 @@ struct CodingAssistantView: View {
             messages: dialog,
             inputBudget: budget
         ))
+        var workspaceSections: [String] = []
         if offersTools {
-            if usesLFM3NativeTools {
-                prompt = prompt.replacingOccurrences(of: ToolRunner.systemPromptAddendum, with: "")
-                    .replacingOccurrences(of: ToolRunner.coreAISystemPromptAddendum, with: "")
-            }
-            var repositoryTools = gitHub.promptAddendum(compact: coreAI || budget <= 2_048)
-            if usesLFM3NativeTools {
-                repositoryTools = repositoryTools.replacingOccurrences(
-                    of: "You may use the existing JSON tool format: {\"name\":\"read_file\",\"args\":{\"path\":\"README.md\"}}.",
-                    with: "Call the repository tools listed here in the native format: <tool_call>\n<function=read_file>\n<parameter=path>\nREADME.md\n</parameter>\n</function>\n</tool_call>")
-            }
-            if !repositoryTools.isEmpty { prompt += "\n\n" + repositoryTools }
+            let repositoryTools = CodingAssistantService.formatGitHubPromptAddendum(
+                gitHub.promptAddendum(compact: coreAI || budget <= 2_048),
+                usesLFM3NativeTools: usesLFM3NativeTools
+            )
+            if !repositoryTools.isEmpty { workspaceSections.append(repositoryTools) }
             let mcpTools = mcp.promptAddendum(compact: coreAI || budget <= 2_048, usesLFM3Format: usesLFM3NativeTools)
-            if !mcpTools.isEmpty { prompt += "\n\n" + mcpTools }
-            let uploads = availableGitHubImageAttachments.map(\.name) + gitHubUploadFiles.map(\.displayName)
-            if gitHub.isAvailable, !uploads.isEmpty {
-                prompt += "\nUser attachments available for upload_attachment: " + uploads.joined(separator: ", ")
-            }
-            // Liquid's template ends the system turn with the tool definitions.
-            if usesLFM3NativeTools {
-                prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n" + LFM3ToolProtocol.systemPrompt
-            }
+            if !mcpTools.isEmpty { workspaceSections.append(mcpTools) }
         }
+        let uploads = availableGitHubImageAttachments.map(\.name) + gitHubUploadFiles.map(\.displayName)
+        let uploadsNote = (offersTools && gitHub.isAvailable && !uploads.isEmpty)
+            ? "User attachments available for upload_attachment: " + uploads.joined(separator: ", ")
+            : nil
+        prompt = CodingAssistantService.applyingSystemPromptToolAddenda(
+            basePrompt: prompt,
+            offersTools: offersTools,
+            usesLFM3NativeTools: usesLFM3NativeTools,
+            workspaceAddendum: workspaceSections.joined(separator: "\n\n"),
+            attachmentUploadsNote: uploadsNote
+        )
         return [ChatMessage(role: .system, content: prompt)] + dialog
     }
 

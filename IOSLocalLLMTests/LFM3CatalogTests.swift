@@ -278,5 +278,49 @@ final class LFM3CatalogTests: XCTestCase {
         store.save(saved, for: LFM3Catalog.text.repoID, supportsThinking: true)
         XCTAssertEqual(store.effectiveSettings(for: LFM3Catalog.text.repoID, supportsThinking: true, appSettings: app).temperature, 0.7)
     }
+
+    func test_lfm3SystemPrewarmMatchesTurn1PrefixWithNativeTools() throws {
+        let basePrompt = CodingAssistantService.composeSystemPrompt(.init(
+            persona: "Be concise.",
+            memory: "",
+            tools: .full,
+            messages: [],
+            inputBudget: 8_192
+        ))
+        let repoHint = "You may use the existing JSON tool format: {\"name\":\"read_file\",\"args\":{\"path\":\"README.md\"}}."
+        let standardRepo = CodingAssistantService.formatGitHubPromptAddendum(repoHint, usesLFM3NativeTools: false)
+        XCTAssertEqual(standardRepo, repoHint)
+        let lfm3Repo = CodingAssistantService.formatGitHubPromptAddendum(repoHint, usesLFM3NativeTools: true)
+        XCTAssertTrue(lfm3Repo.contains("<tool_call>"))
+        XCTAssertFalse(lfm3Repo.contains("existing JSON tool format"))
+
+        let systemContent = CodingAssistantService.applyingSystemPromptToolAddenda(
+            basePrompt: basePrompt,
+            offersTools: true,
+            usesLFM3NativeTools: true,
+            workspaceAddendum: lfm3Repo
+        )
+        XCTAssertFalse(systemContent.contains(ToolRunner.systemPromptAddendum))
+        XCTAssertTrue(systemContent.hasSuffix(LFM3ToolProtocol.systemPrompt))
+
+        let messages = [
+            ChatMessage(role: .system, content: systemContent),
+            ChatMessage(role: .user, content: "Hello")
+        ]
+        for thinking in [false, true] {
+            let parts = try XCTUnwrap(
+                ChatTemplate.lfm3.systemPromptPrefixParts(
+                    systemContent: systemContent,
+                    enableThinking: thinking
+                )
+            )
+            let prewarmPrefix = parts.body + parts.suffix
+            let turn1Prompt = ChatTemplate.lfm3.format(messages: messages, enableThinking: thinking)
+            XCTAssertTrue(
+                turn1Prompt.hasPrefix(prewarmPrefix),
+                "LFM3 prewarm prefix mismatch for thinking=\(thinking)"
+            )
+        }
+    }
     #endif
 }

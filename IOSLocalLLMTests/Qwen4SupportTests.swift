@@ -563,6 +563,9 @@ final class Qwen4SupportTests: XCTestCase {
         XCTAssertEqual(GGUFPerformanceTuning.prefillBatchSize(profile: .qwen4, physicalRAM: 12_000_000_000), 1_024)
         XCTAssertEqual(GGUFPerformanceTuning.prefillBatchSize(profile: .qwen4, physicalRAM: 16_000_000_000), 1_024)
         XCTAssertEqual(GGUFPerformanceTuning.prefillBatchSize(profile: .qwen4, physicalRAM: 36_000_000_000), 2_048)
+        XCTAssertEqual(GGUFPerformanceTuning.prefillBatchSize(profile: .standard, physicalRAM: 8_000_000_000), 256)
+        XCTAssertEqual(GGUFPerformanceTuning.prefillBatchSize(profile: .standard, physicalRAM: 12_000_000_000), 512)
+        XCTAssertEqual(GGUFPerformanceTuning.prefillBatchSize(profile: .standard, physicalRAM: 16_000_000_000), 512)
         XCTAssertEqual(GGUFPerformanceTuning.contextBatchSize(forPrefillBatch: 256), 512)
         XCTAssertEqual(GGUFPerformanceTuning.contextBatchSize(forPrefillBatch: 2_048), 2_048)
 

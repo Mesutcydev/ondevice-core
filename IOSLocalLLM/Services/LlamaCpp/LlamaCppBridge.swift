@@ -1431,17 +1431,26 @@ final class LlamaCppVLM: @unchecked Sendable {
     private static func tokenize(_ text: String, vocab: OpaquePointer?) -> [llama_token]? {
         let promptCString = text.utf8CString
         let promptByteCount = Int32(promptCString.count - 1)
-        let required: Int32 = promptCString.withUnsafeBufferPointer { ptr in
-            llama_tokenize(vocab, ptr.baseAddress, promptByteCount, nil, 0, true, true)
-        }
-        guard required < 0 else { return nil }
-        var tokens = [llama_token](repeating: 0, count: Int(-required))
-        let written: Int32 = promptCString.withUnsafeBufferPointer { ptr in
+        var tokens = [llama_token](repeating: 0, count: max(64, Int(promptByteCount) + 4))
+        var written: Int32 = promptCString.withUnsafeBufferPointer { ptr in
             tokens.withUnsafeMutableBufferPointer { buffer in
                 llama_tokenize(
                     vocab, ptr.baseAddress, promptByteCount, buffer.baseAddress,
                     Int32(buffer.count), true, true
                 )
+            }
+        }
+        if written < 0 {
+            guard written != Int32.min else { return nil }
+            let required = -Int(written)
+            tokens = [llama_token](repeating: 0, count: required)
+            written = promptCString.withUnsafeBufferPointer { ptr in
+                tokens.withUnsafeMutableBufferPointer { buffer in
+                    llama_tokenize(
+                        vocab, ptr.baseAddress, promptByteCount, buffer.baseAddress,
+                        Int32(buffer.count), true, true
+                    )
+                }
             }
         }
         guard written > 0 else { return nil }
@@ -1577,20 +1586,31 @@ final class LlamaCppVLM: @unchecked Sendable {
         let formattedPrompt = prompt
 
         // utf8CString + explicit byte count: withCString/strlen would
-        // silently truncate a prompt containing an embedded NUL.
+        // silently truncate a prompt containing an embedded NUL. Pre-allocate
+        // an upper bound so tokenization finishes in one C++ pass instead of
+        // scanning and regex-splitting twice.
         let promptCString = formattedPrompt.utf8CString
         let promptByteCount = Int32(promptCString.count - 1)
-        let required: Int32 = promptCString.withUnsafeBufferPointer { ptr in
-            llama_tokenize(vocab, ptr.baseAddress, promptByteCount, nil, 0, true, true)
-        }
-        guard required < 0 else { throw LlamaCppError.tokenizeFailed(required) }
-        var tokens = [llama_token](repeating: 0, count: Int(-required))
-        let written: Int32 = promptCString.withUnsafeBufferPointer { ptr in
+        var tokens = [llama_token](repeating: 0, count: max(64, Int(promptByteCount) + 4))
+        var written: Int32 = promptCString.withUnsafeBufferPointer { ptr in
             tokens.withUnsafeMutableBufferPointer { buffer in
                 llama_tokenize(
                     vocab, ptr.baseAddress, promptByteCount, buffer.baseAddress,
                     Int32(buffer.count), true, true
                 )
+            }
+        }
+        if written < 0 {
+            guard written != Int32.min else { throw LlamaCppError.tokenizeFailed(written) }
+            let required = -Int(written)
+            tokens = [llama_token](repeating: 0, count: required)
+            written = promptCString.withUnsafeBufferPointer { ptr in
+                tokens.withUnsafeMutableBufferPointer { buffer in
+                    llama_tokenize(
+                        vocab, ptr.baseAddress, promptByteCount, buffer.baseAddress,
+                        Int32(buffer.count), true, true
+                    )
+                }
             }
         }
         guard written > 0 else { throw LlamaCppError.tokenizeFailed(written) }

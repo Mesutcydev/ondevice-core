@@ -383,6 +383,9 @@ enum GGUFPerformanceTuning {
     /// routed experts across all layers once per micro-batch; feeding 512 on
     /// 12 GB iPhones (already allocated by `ctxParams.n_ubatch`) avoids the 4x
     /// redundant expert sweep penalty of the legacy 128-token chunk size.
+    /// Dense Metal models (`.standard`, `.bonsai25`) on 12 GB iPhones reuse
+    /// the same already-allocated 512-token micro-batch (`contextBatchSize`)
+    /// to cut cold prefill sweeps in half without extra RAM.
     static func prefillBatchSize(
         profile: GGUFGenerationProfile,
         physicalRAM: Int64 = MemoryAdvisor.deviceTotalRAM
@@ -395,7 +398,7 @@ enum GGUFPerformanceTuning {
             if physicalRAM >= 11_000_000_000 { return 1_024 }
             return 512
         case .standard, .bonsai25:
-            return physicalRAM >= 16_000_000_000 ? 512 : 256
+            return physicalRAM >= 11_000_000_000 ? 512 : 256
         }
     }
 
@@ -1396,7 +1399,7 @@ final class CodingAssistantService: ObservableObject {
     /// Optional chat-host hook supplying active workspace system prompt addenda
     /// (for example the attached GitHub repository tool catalog) so idle
     /// system-prompt prewarm matches Turn 1 verbatim.
-    var ggufSystemPromptAddendumProvider: (() -> String)?
+    var ggufSystemPromptAddendumProvider: ((_ usesLFM3NativeTools: Bool) -> String)?
     /// Set at load time from the MTP policy; drives lossless speculative
     /// decoding when the runtime and memory envelope allow it.
     private var speculativeMTPEnabled = false
@@ -3781,6 +3784,7 @@ final class CodingAssistantService: ObservableObject {
                 ggufPrewarmTask = nil
             }
             let shouldCheckpointBeforeCue = replyStartsInsideThinking
+            let mtpFlag = speculativeMTPEnabled
             generateTask = Task.detached(priority: .userInitiated) {
                 defer { ggufThermalTask.cancel() }
                 if let pendingPrewarm {
@@ -3804,7 +3808,6 @@ final class CodingAssistantService: ObservableObject {
                     let resumeFromCache = resumeTruncatedReply
                         && reuseGGUFContext
                         && ggufModel.hasContinuableCache
-                    let mtpFlag = await MainActor.run { self.speculativeMTPEnabled }
                     let result = try {
                         if useGGUFVision {
                             return try ggufModel.generateMultimodal(
@@ -5079,11 +5082,49 @@ final class CodingAssistantService: ObservableObject {
         // old context is still freeing is unsafe in llama.cpp.
     }
 
+    nonisolated static func formatGitHubPromptAddendum(
+        _ repositoryTools: String,
+        usesLFM3NativeTools: Bool
+    ) -> String {
+        guard usesLFM3NativeTools else { return repositoryTools }
+        return repositoryTools.replacingOccurrences(
+            of: "You may use the existing JSON tool format: {\"name\":\"read_file\",\"args\":{\"path\":\"README.md\"}}.",
+            with: "Call the repository tools listed here in the native format: <tool_call>\n<function=read_file>\n<parameter=path>\nREADME.md\n</parameter>\n</function>\n</tool_call>"
+        )
+    }
+
+    nonisolated static func applyingSystemPromptToolAddenda(
+        basePrompt: String,
+        offersTools: Bool,
+        usesLFM3NativeTools: Bool,
+        workspaceAddendum: String,
+        attachmentUploadsNote: String? = nil
+    ) -> String {
+        guard offersTools else { return basePrompt }
+        var prompt = basePrompt
+        if usesLFM3NativeTools {
+            prompt = prompt
+                .replacingOccurrences(of: ToolRunner.systemPromptAddendum, with: "")
+                .replacingOccurrences(of: ToolRunner.coreAISystemPromptAddendum, with: "")
+        }
+        if !workspaceAddendum.isEmpty {
+            prompt += "\n\n" + workspaceAddendum
+        }
+        if let attachmentUploadsNote, !attachmentUploadsNote.isEmpty {
+            prompt += "\n" + attachmentUploadsNote
+        }
+        // Liquid's template ends the system turn with the tool definitions.
+        if usesLFM3NativeTools {
+            prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n" + LFM3ToolProtocol.systemPrompt
+        }
+        return prompt
+    }
+
     /// Pre-prefills the active persona's static system prompt in the background
-    /// right after a hybrid MoE GGUF finishes loading, so the user's first turn
+    /// right after a reusable GGUF finishes loading, so the user's first turn
     /// skips system-prompt prefill and starts answering sooner.
     /// Re-runs idle system-prompt prewarm when workspace tool addenda change
-    /// (e.g. a GitHub repository is attached) while a hybrid MoE GGUF is ready.
+    /// (e.g. a GitHub repository is attached) while a GGUF is ready.
     func refreshGGUFSystemPrewarmIfIdle() {
         guard case .ready = state,
               isLlamaCppExecution,
@@ -5099,7 +5140,7 @@ final class CodingAssistantService: ObservableObject {
         let priorPrewarm = ggufPrewarmTask
         priorPrewarm?.cancel()
         ggufPrewarmTask = nil
-        guard profile == .qwen4 || profile == .minicpm5 else { return }
+        guard profile == .qwen4 || profile == .minicpm5 || profile == .standard else { return }
         guard loaded.usesGPU,
               !loaded.usesMiniCPMStreamingText,
               DeviceSafetyMonitor.shared.effectiveThermalState == .nominal,
@@ -5115,17 +5156,24 @@ final class CodingAssistantService: ObservableObject {
             runtime: model.runtime,
             modelSupportsTools: model.supportsTools
         )
+        let usesLFM3NativeTools = model.runtime == .llamaCpp
+            && LFM3Catalog.isEnabled
+            && LFM3Catalog.isFamily(model.repoID)
         let tools: PromptContext.Tools = offersTools ? (budget <= 2_048 ? .compact : .full) : .none
-        var systemContent = Self.composeSystemPrompt(.init(
+        let baseSystemContent = Self.composeSystemPrompt(.init(
             persona: persona.systemPrompt,
             memory: MemoryStore.shared.contextBlock(forPersonaID: persona.id),
             tools: tools,
             messages: [],
             inputBudget: budget
         ))
-        if offersTools, let addendum = ggufSystemPromptAddendumProvider?(), !addendum.isEmpty {
-            systemContent += "\n\n" + addendum
-        }
+        let workspaceAddendum = offersTools ? (ggufSystemPromptAddendumProvider?(usesLFM3NativeTools) ?? "") : ""
+        let systemContent = Self.applyingSystemPromptToolAddenda(
+            basePrompt: baseSystemContent,
+            offersTools: offersTools,
+            usesLFM3NativeTools: usesLFM3NativeTools,
+            workspaceAddendum: workspaceAddendum
+        )
         let enableThinking = activeThinkingSwitch && effectiveGenerationSettings.thinkingEnabled
         guard let prefixParts = template.systemPromptPrefixParts(
             systemContent: systemContent,

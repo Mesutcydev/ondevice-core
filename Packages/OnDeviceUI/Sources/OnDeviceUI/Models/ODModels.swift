@@ -336,7 +336,7 @@ public enum ODModelCommand: String, CaseIterable, Identifiable {
 }
 
 /// Host capabilities govern enabled controls. They do not start any services.
-public struct ODCapabilities {
+public struct ODCapabilities: Equatable {
     public var canPinConversations = false
     public var canRecordLensClips = false
     public var canOpenMacBridge = false
