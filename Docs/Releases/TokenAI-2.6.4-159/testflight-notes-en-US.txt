@@ -1,0 +1,13 @@
+What to test in Token AI 2.6.4 (build 159):
+
+DFLASH2 REGRESSION FIX AND KEPT BUILD 158 WINS:
+- Reverted the Metal 4 tensor16 kernels back to llama.cpp's K-split mul_mv_mma path and returned iOS DFlash2 to draft_n_max=7 (n_rs_seq=8, rt=1) after build 158 showed tensor16 was slower than mul_mv_mma on iPhone 18 Pro.
+- Kept the O(|token_count|) direct-indexed repetition-penalty fast path (cut CPU sample= from ~15.6 ms to 0.1-0.3 ms/step in build 158).
+- Kept explicit llama_synchronize inside DFlash2 verify timing so Diagnostics separates GPU verify= from pure CPU sample=.
+- Kept thermal: fair idle system-prompt prewarm for compact standard models (delivered 37 ms Turn-1 TTFT in build 158).
+- Re-schedules idle system-prompt prewarm when starting a New Chat while a GGUF stays loaded.
+
+In Diagnostics, verify:
+- "draft_n_max=7, n_rs_seq=8" appears on iOS when loading LFM3 + DFlash2 (with "metal4Tensor=true" logged for reference).
+- "sample=" stays near 0.1-0.3 ms/step while "draft=" and "verify=" recover to mul_mv_mma speeds.
+- Starting a New Chat while idle re-runs "GGUF prewarm complete".
