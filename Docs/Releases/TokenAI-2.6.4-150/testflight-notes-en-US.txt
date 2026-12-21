@@ -1,0 +1,10 @@
+What to test in Token AI 2.6.4 (build 150):
+
+MCP CLIENT & LOCALMCPKIT:
+• Full-spec MCP client (2026-07-28 stateless back through 2024-11-05 legacy HTTP+SSE) with OAuth 2.1 (PKCE S256, DCR/CIMD), device-only Keychain storage, default-off toggle, per-chat server selection, and approval/elicitation/sampling sheets.
+• LocalMCPKit integration for _mcp._tcp Bonjour discovery, vzrmcp:// / QR pairing review, and Policy Firewall approval tickets with one-tap retry.
+
+LINUX VM, MODEL VM & BRIDGE CAPABILITIES:
+• Linux Sandbox VM (vm_* / browser_* / vm_task): pack-aware prompt guidance, structured transcript cards, server inspector Start/Stop/Status controls, live browser preview card above the composer, and full-screen zoom sheet with explicit 2-minute confirmed browser control.
+• Linux Model VMs (model_vm_*): live status from /api/v1/models with explicit "Add as API provider" (privacy consent required before chatting).
+• Phone bridge (phone_*), Mac workspace (mac_*), and web research (web_search / web_fetch) packs with live frame overlay/redaction rendering, HTTP 423 secure-screen wipe, scene-phase privacy masking, and bounded on-device image OCR.
