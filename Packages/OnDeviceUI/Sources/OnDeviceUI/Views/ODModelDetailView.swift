@@ -283,7 +283,10 @@ struct ODModelDetailView: View {
         case .image:
             performAfterDismiss(.loadModel(model.id))
             return
-        case .utility, .classifier:
+        case .utility:
+            performAfterDismiss(.loadModel(model.id))
+            return
+        case .classifier:
             performAfterDismiss(.openCoreAIPacks)
             return
         }

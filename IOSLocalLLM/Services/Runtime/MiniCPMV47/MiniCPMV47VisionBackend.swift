@@ -11,11 +11,23 @@ enum LlamaCppVisionBackend: @unchecked Sendable {
     case standard(LlamaCppVLM)
     case miniCPM35B(MiniCPMV47StreamingVLM)
 
-    init(repoID: String, directory: URL, llmPath: String, projectorPath: String, contextSize: UInt32) throws {
+    init(
+        repoID: String,
+        directory: URL,
+        llmPath: String,
+        projectorPath: String,
+        contextSize: UInt32,
+        dflash2DrafterPath: String? = nil
+    ) throws {
         if MiniCPMV47Catalog.is35B(repoID) || MiniCPMV47Catalog.is35B(llmPath) {
             self = .miniCPM35B(try MiniCPMV47StreamingVLM(directory: directory, contextSize: contextSize))
         } else {
-            self = .standard(try LlamaCppVLM(llmPath: llmPath, mmprojPath: projectorPath, contextSize: contextSize))
+            self = .standard(try LlamaCppVLM(
+                llmPath: llmPath,
+                mmprojPath: projectorPath,
+                contextSize: contextSize,
+                dflash2DrafterPath: dflash2DrafterPath
+            ))
         }
     }
     func cancelCurrent() {

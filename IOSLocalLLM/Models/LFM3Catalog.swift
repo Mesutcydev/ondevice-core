@@ -27,6 +27,17 @@ enum LFM3Catalog {
         }
     }
 
+    struct Drafter: Equatable, Sendable {
+        let repoID: String
+        let revision: String
+        let filename: String
+        let bytes: Int64
+        let targetRepoID: String
+        let storageDirectoryName: String
+
+        var fileAllowlist: [String] { [filename, "README.md", "LICENSE"] }
+    }
+
     static let text = Model(
         repoID: "LiquidAI/LFM3-1.7B-GGUF",
         revision: "b3f2ae5d73cd3c91bf40e8ba752c648aa05dffdf",
@@ -56,6 +67,29 @@ enum LFM3Catalog {
         projectorBytes: 506_842_528
     )
 
+    /// Companion DFlash2 speculative-decoding drafters (Q4_0 with Q8_0 selector
+    /// tables). Not standalone LLMs; activated automatically on Metal when
+    /// present alongside their matching target model.
+    static let textDrafter = Drafter(
+        repoID: "LiquidAI/LFM3-1.7B-DFlash2-GGUF",
+        revision: "d061c25fbbc1c516a1e0ff077e0195bf860d2277",
+        filename: "LFM3-1.7B-DFlash2-Q4_0.gguf",
+        bytes: 231_948_000,
+        targetRepoID: text.repoID,
+        storageDirectoryName: "LFM3-1.7B-DFlash2-GGUF"
+    )
+
+    static let visionDrafter = Drafter(
+        repoID: "LiquidAI/LFM3-VL-2B-DFlash2-GGUF",
+        revision: "029d22bdaef815fd6ec44e9a6b01521b947a1729",
+        filename: "LFM3-VL-2B-DFlash2-Q4_0.gguf",
+        bytes: 231_948_064,
+        targetRepoID: vision.repoID,
+        storageDirectoryName: "LFM3-VL-2B-DFlash2-GGUF"
+    )
+
+    static let drafters: [Drafter] = [textDrafter, visionDrafter]
+
     /// Omni needs llama.cpp b11960 (`build/LFM3OmniNative`), which the build
     /// script ties to the LFM3_OMNI flag. A build switched back to b11938
     /// neither offers nor loads it.
@@ -79,6 +113,19 @@ enum LFM3Catalog {
         squashed(identity).contains("lfm3omni")
     }
 
+    static func isDrafter(_ identity: String) -> Bool {
+        let id = squashed(identity)
+        return id.contains("lfm3") && id.contains("dflash2")
+    }
+
+    static func drafter(forTarget identity: String) -> Drafter? {
+        guard !isOmni(identity), !isDrafter(identity) else { return nil }
+        let id = squashed(identity)
+        if id.contains("lfm3vl2b") { return visionDrafter }
+        if id.contains("lfm317b") { return textDrafter }
+        return nil
+    }
+
     static func unavailableReason(for identity: String) -> String? {
         if isEnabled, isOmni(identity), !omniRuntimeAvailable {
             return "LFM3-Omni needs the llama.cpp b11960 runtime; this build uses an earlier one."
@@ -89,6 +136,7 @@ enum LFM3Catalog {
 
     /// LFM3 models that take images through mtmd with Liquid's vision markup.
     static func isVision(_ identity: String) -> Bool {
+        guard !isDrafter(identity) else { return false }
         let id = squashed(identity)
         return id.contains("lfm3vl2b") || id.contains("lfm3omni2b")
     }

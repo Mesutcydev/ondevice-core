@@ -101,7 +101,103 @@ final class LFM3CatalogTests: XCTestCase {
         XCTAssertTrue(profile.requiresSingleResidency)
     }
 
+    func test_dflash2DraftersArePinnedAndMatchedToNonOmniTargets() {
+        XCTAssertEqual(LFM3Catalog.drafters, [LFM3Catalog.textDrafter, LFM3Catalog.visionDrafter])
+        XCTAssertEqual(LFM3Catalog.textDrafter.bytes, 231_948_000)
+        XCTAssertEqual(LFM3Catalog.visionDrafter.bytes, 231_948_064)
+        XCTAssertEqual(LFM3Catalog.textDrafter.fileAllowlist,
+                       ["LFM3-1.7B-DFlash2-Q4_0.gguf", "README.md", "LICENSE"])
+        XCTAssertEqual(LFM3Catalog.visionDrafter.fileAllowlist,
+                       ["LFM3-VL-2B-DFlash2-Q4_0.gguf", "README.md", "LICENSE"])
+        XCTAssertEqual(LFM3Catalog.textDrafter.targetRepoID, LFM3Catalog.text.repoID)
+        XCTAssertEqual(LFM3Catalog.visionDrafter.targetRepoID, LFM3Catalog.vision.repoID)
+        for drafter in LFM3Catalog.drafters {
+            XCTAssertEqual(drafter.revision.count, 40)
+            XCTAssertTrue(drafter.revision.allSatisfy(\.isHexDigit))
+            XCTAssertTrue(LFM3Catalog.isDrafter(drafter.repoID))
+            XCTAssertTrue(LFM3Catalog.isDrafter(drafter.filename))
+            XCTAssertFalse(LFM3Catalog.isVision(drafter.repoID))
+            XCTAssertFalse(LFM3Catalog.isVision(drafter.filename))
+            XCTAssertNil(LFM3Catalog.drafter(forTarget: drafter.repoID))
+            XCTAssertNil(LFM3Catalog.drafter(forTarget: drafter.filename))
+            XCTAssertEqual(LFM3Catalog.unavailableReason(for: drafter.repoID) != nil, !LFM3Catalog.isEnabled)
+        }
+        XCTAssertFalse(LFM3Catalog.isDrafter(LFM3Catalog.text.repoID))
+        XCTAssertFalse(LFM3Catalog.isDrafter(LFM3Catalog.vision.repoID))
+        XCTAssertFalse(LFM3Catalog.isDrafter(LFM3Catalog.omni.repoID))
+        XCTAssertEqual(LFM3Catalog.drafter(forTarget: LFM3Catalog.text.repoID), LFM3Catalog.textDrafter)
+        XCTAssertEqual(LFM3Catalog.drafter(forTarget: LFM3Catalog.text.modelFilename), LFM3Catalog.textDrafter)
+        XCTAssertEqual(LFM3Catalog.drafter(forTarget: LFM3Catalog.vision.repoID), LFM3Catalog.visionDrafter)
+        XCTAssertEqual(LFM3Catalog.drafter(forTarget: LFM3Catalog.vision.modelFilename), LFM3Catalog.visionDrafter)
+        XCTAssertNil(LFM3Catalog.drafter(forTarget: LFM3Catalog.omni.repoID))
+        XCTAssertNil(LFM3Catalog.drafter(forTarget: LFM3Catalog.omni.modelFilename))
+        XCTAssertNil(LFM3Catalog.drafter(forTarget: "LiquidAI/LFM2.5-1.2B"))
+    }
+
     #if canImport(UIKit)
+    @MainActor
+    func test_dflash2DraftersExposeUtilityEntriesOnlyWhenEnabled() {
+        for drafter in LFM3Catalog.drafters {
+            let entry = ModelDownloadCenter.shared.models.first { $0.sourceRepoID == drafter.repoID }
+            XCTAssertEqual(entry != nil, LFM3Catalog.isEnabled)
+            if let entry {
+                XCTAssertEqual(entry.category, .utility)
+                XCTAssertEqual(entry.runtime, .llamaCpp)
+                XCTAssertFalse(entry.supportsCategory(.assistant))
+                XCTAssertFalse(entry.supportsCategory(.vlm))
+                XCTAssertEqual(entry.downloader?.branch, drafter.revision)
+                XCTAssertEqual(entry.downloader?.fileAllowlist, drafter.fileAllowlist)
+            }
+        }
+    }
+
+    func test_dflash2PolicyEnforcesTargetGPUDrafterThermalAndMemoryGates() {
+        XCTAssertEqual(
+            GGUFPerformanceTuning.speculativeDFlash2(
+                isLFM3Target: false, gpuLayers: 999, hasDrafter: true,
+                availableMemory: 2_000_000_000, thermalState: .nominal, lowPowerMode: false),
+            .init(enabled: false, reason: "unsupported-model")
+        )
+        XCTAssertEqual(
+            GGUFPerformanceTuning.speculativeDFlash2(
+                isLFM3Target: true, gpuLayers: 0, hasDrafter: true,
+                availableMemory: 2_000_000_000, thermalState: .nominal, lowPowerMode: false),
+            .init(enabled: false, reason: "cpu")
+        )
+        XCTAssertEqual(
+            GGUFPerformanceTuning.speculativeDFlash2(
+                isLFM3Target: true, gpuLayers: 999, hasDrafter: false,
+                availableMemory: 2_000_000_000, thermalState: .nominal, lowPowerMode: false),
+            .init(enabled: false, reason: "no-drafter")
+        )
+        for hot in [ProcessInfo.ThermalState.serious, .critical] {
+            XCTAssertEqual(
+                GGUFPerformanceTuning.speculativeDFlash2(
+                    isLFM3Target: true, gpuLayers: 999, hasDrafter: true,
+                    availableMemory: 2_000_000_000, thermalState: hot, lowPowerMode: false),
+                .init(enabled: false, reason: "thermal")
+            )
+        }
+        XCTAssertEqual(
+            GGUFPerformanceTuning.speculativeDFlash2(
+                isLFM3Target: true, gpuLayers: 999, hasDrafter: true,
+                availableMemory: 2_000_000_000, thermalState: .nominal, lowPowerMode: true),
+            .init(enabled: false, reason: "thermal")
+        )
+        XCTAssertEqual(
+            GGUFPerformanceTuning.speculativeDFlash2(
+                isLFM3Target: true, gpuLayers: 999, hasDrafter: true,
+                availableMemory: 699_999_999, thermalState: .nominal, lowPowerMode: false),
+            .init(enabled: false, reason: "memory")
+        )
+        XCTAssertEqual(
+            GGUFPerformanceTuning.speculativeDFlash2(
+                isLFM3Target: true, gpuLayers: 999, hasDrafter: true,
+                availableMemory: 700_000_000, thermalState: .fair, lowPowerMode: false),
+            .init(enabled: true, reason: "dflash2")
+        )
+    }
+
     @MainActor
     func test_catalogIsVisibleOnlyInTheExperimentalBuild() {
         let text = ModelDownloadCenter.shared.models.first { $0.sourceRepoID == LFM3Catalog.text.repoID }

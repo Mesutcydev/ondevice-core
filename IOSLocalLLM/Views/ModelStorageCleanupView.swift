@@ -257,6 +257,7 @@ private struct ModelStorageCleanupItem: Identifiable {
         case .vlm: glyph = "eye"
         case .voice: glyph = "waveform"
         case .imageGen: glyph = "wand.and.stars"
+        case .utility: glyph = "bolt"
         }
         // Measured bytes when the downloader has them; the label is a display
         // string ("~2.3 GB", "—") and only a fallback.

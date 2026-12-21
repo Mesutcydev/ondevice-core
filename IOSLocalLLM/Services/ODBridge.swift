@@ -934,7 +934,13 @@ final class ODBridge: ObservableObject {
                 model.sourceRepoID.isEmpty ? model.id : model.sourceRepoID
             )
             store.secondaryRoute = .imageStudio
-        case .utility, .classifier:
+        case .utility:
+            if LFM3Catalog.isDrafter(model.sourceRepoID) {
+                ToastCenter.shared.info("Companion drafter", detail: "Activates automatically when its matching LFM3 model runs on GPU.")
+            } else {
+                routes.openCoreAIPacks()
+            }
+        case .classifier:
             routes.openCoreAIPacks()
         }
     }
@@ -1013,6 +1019,7 @@ final class ODBridge: ObservableObject {
         case .vlm:       return .vision
         case .voice:     return .voice
         case .imageGen:  return .image
+        case .utility:   return .utility
         }
     }
 

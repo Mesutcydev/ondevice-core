@@ -248,6 +248,7 @@ enum OnDeviceCompatibility {
             case .vlm:       k = .vlm
             case .voice:     k = .tts
             case .imageGen:  k = .imageGen
+            case .utility:   k = .unknown
             }
         }
 
@@ -325,6 +326,7 @@ enum OnDeviceCompatibility {
             case .vlm:       k = .vlm
             case .voice:     k = .tts
             case .imageGen:  k = .imageGen
+            case .utility:   k = .unknown
             }
         }
         let fam = recognizedFamily(repoID: summary.id, kind: k)

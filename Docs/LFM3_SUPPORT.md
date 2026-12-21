@@ -37,6 +37,12 @@ temperature 0.7) or repeats CSS rules until the budget ends, at 3,072 and at
 in `LFM3_OMNI` builds. It answers about images through the LFM3 VL path and
 about videos (frames plus soundtrack) through `OmniVideoInput.swift`, a port of
 b11960's mtmd-helper video reader to AVFoundation; see `Docs/LFM3_OMNI_PLAN.md`.
+Optional DFlash2 speculative-decoding drafters (`LiquidAI/LFM3-1.7B-DFlash2-GGUF`
+and `LiquidAI/LFM3-VL-2B-DFlash2-GGUF`, Q4_0 with Q8_0 selector tables, ~232 MB
+each) download into `Documents/Drafters/` as `.utility` companion packs and
+accelerate LFM3 1.7B and LFM3 VL 2B on Metal using `llama.cpp` b13145's
+`draft-dflash2` driver with lossless verification (greedy match or rejection
+sampling) and `n_rs_seq=16` shortconv rollback; see `Docs/LFM3_DFLASH2_AUDIT.md`.
 LFM3 audio and d1 models are not implemented.
 
 ## Experimental build

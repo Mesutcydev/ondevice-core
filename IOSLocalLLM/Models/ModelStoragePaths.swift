@@ -28,6 +28,16 @@ enum ModelStoragePaths {
         llmModels.appendingPathComponent(name, isDirectory: true)
     }
 
+    /// `Documents/Drafters` — canonical root for companion speculative drafters.
+    static var drafters: URL {
+        documents.appendingPathComponent("Drafters", isDirectory: true)
+    }
+
+    /// A named drafter directory under the canonical drafters root.
+    static func drafterDirectory(named name: String) -> URL {
+        drafters.appendingPathComponent(name, isDirectory: true)
+    }
+
     /// Known app-owned model roots, in discovery order. Every root is inside
     /// the sandbox Documents directory.
     static var modelRoots: [URL] {

@@ -361,6 +361,7 @@ enum LocalModelRole: String, CaseIterable, Codable, Hashable {
     case vision
     case voice
     case image      // text-to-image diffusion (SD / SDXL); not runnable through the LLM/VLM/voice runtimes
+    case utility    // companion artifacts such as speculative drafters
 }
 
 /// Routing contract for a single model package that can serve Assistant and
@@ -601,6 +602,7 @@ enum LocalModelRegistry {
         case .vlm:       return .vision
         case .voice:     return .voice
         case .imageGen:  return .image
+        case .utility:   return .utility
         }
     }
 
@@ -906,7 +908,7 @@ enum LocalModelRegistry {
             switch role {
             case .assistant, .vision:
                 return repoID.lowercased().contains("gguf") ? .llamaCpp : .mlx
-            case .voice, .image:
+            case .voice, .image, .utility:
                 return nil
             }
         }()
@@ -1071,7 +1073,7 @@ enum LocalModelRegistry {
             case .system:    return "built in"
             case .bundled:   return "bundled"
             }
-        case .vision, .voice, .image:
+        case .vision, .voice, .image, .utility:
             return repoID
         }
     }

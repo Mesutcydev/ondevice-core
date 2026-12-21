@@ -540,6 +540,39 @@ enum GGUFPerformanceTuning {
         }
         return .init(enabled: true, reason: "builtin")
     }
+
+    struct DFlash2Policy: Equatable, Sendable {
+        let enabled: Bool
+        let reason: String
+    }
+
+    /// DFlash2 speculative decoding policy for LFM3 1.7B / LFM3 VL 2B targets
+    /// running on Metal with an installed companion drafter GGUF.
+    static func speculativeDFlash2(
+        isLFM3Target: Bool,
+        gpuLayers: Int32,
+        hasDrafter: Bool,
+        availableMemory: Int64,
+        thermalState: ProcessInfo.ThermalState,
+        lowPowerMode: Bool
+    ) -> DFlash2Policy {
+        guard isLFM3Target else {
+            return .init(enabled: false, reason: "unsupported-model")
+        }
+        guard gpuLayers > 0 else {
+            return .init(enabled: false, reason: "cpu")
+        }
+        guard hasDrafter else {
+            return .init(enabled: false, reason: "no-drafter")
+        }
+        guard thermalState != .serious, thermalState != .critical, !lowPowerMode else {
+            return .init(enabled: false, reason: "thermal")
+        }
+        guard availableMemory >= 700_000_000 else {
+            return .init(enabled: false, reason: "memory")
+        }
+        return .init(enabled: true, reason: "dflash2")
+    }
 }
 
 /// Adaptive per-model output budget. One resolver for every runtime so no
@@ -2691,6 +2724,19 @@ final class CodingAssistantService: ObservableObject {
                         lowPowerMode: DeviceSafetyMonitor.shared.lowPowerMode
                     )
                     : GGUFPerformanceTuning.MTPPolicy(enabled: false, reason: "verify-loop")
+                let candidateDFlash2Path = LlamaCppVLM.resolveDFlash2Drafter(for: modelURL.path)
+                let isLFM3Target = LFM3Catalog.isFamily(loadingModel.repoID)
+                    && !LFM3Catalog.isOmni(loadingModel.repoID)
+                    && !LFM3Catalog.isDrafter(loadingModel.repoID)
+                let dflash2Policy = GGUFPerformanceTuning.speculativeDFlash2(
+                    isLFM3Target: isLFM3Target,
+                    gpuLayers: gpuLayers,
+                    hasDrafter: candidateDFlash2Path != nil,
+                    availableMemory: max(0, available - minimumNeeded),
+                    thermalState: DeviceSafetyMonitor.shared.effectiveThermalState,
+                    lowPowerMode: DeviceSafetyMonitor.shared.lowPowerMode
+                )
+                let activeDFlash2Path = dflash2Policy.enabled ? candidateDFlash2Path : nil
                 let contextGrowth: LlamaCppVLM.ContextGrowth? = (ggufProfile == .standard || ggufProfile == .qwen4 || ggufProfile == .minicpm5)
                     ? .init(
                         ceiling: UInt32(DeviceTierAdvisor.contextCap),
@@ -2699,7 +2745,7 @@ final class CodingAssistantService: ObservableObject {
                             spareMetal: gpuLayers > 0 ? spareMetal - Int64(moeCacheBytes) : nil))
                     : nil
                 Diagnostics.shared.breadcrumb(
-                    "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · lazy=\(lazyBytes) · available=\(available) · gpuLayers=\(gpuLayers) · hybridMoE=\(moeExpertsOnCPU) · storageBacked=\(loadPolicy.storageBacked) · prefillBatch=\(prefillBatchSize) · threads=\(decodeThreads)/\(batchThreads) · moeCacheMB=\(moeCacheBytes / 1_048_576) · q8KV=\(quantizedKV) · mtp=\(mtpPolicy.enabled ? mtpPolicy.reason : "off") · kvGrowthBudget=\(contextGrowth?.kvBudgetBytes ?? 0)",
+                    "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · lazy=\(lazyBytes) · available=\(available) · gpuLayers=\(gpuLayers) · hybridMoE=\(moeExpertsOnCPU) · storageBacked=\(loadPolicy.storageBacked) · prefillBatch=\(prefillBatchSize) · threads=\(decodeThreads)/\(batchThreads) · moeCacheMB=\(moeCacheBytes / 1_048_576) · q8KV=\(quantizedKV) · mtp=\(mtpPolicy.enabled ? mtpPolicy.reason : "off") · dflash2=\(dflash2Policy.enabled ? "on" : dflash2Policy.reason) · kvGrowthBudget=\(contextGrowth?.kvBudgetBytes ?? 0)",
                     category: "assistant"
                 )
                 let loaded = try await Task.detached(priority: .userInitiated) {
@@ -2716,6 +2762,7 @@ final class CodingAssistantService: ObservableObject {
                         moeCacheBytes: moeCacheBytes,
                         quantizedKV: quantizedKV,
                         speculativeMTP: mtpPolicy.enabled,
+                        dflash2DrafterPath: activeDFlash2Path,
                         allowMiniCPMStreamingText: usesMiniCPM35B,
                         miniCPMTextCacheSlots: miniCPMTextProfile.cacheSlots
                     )

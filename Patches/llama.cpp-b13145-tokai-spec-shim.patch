@@ -81,12 +81,12 @@ index e2a2684..7b7769a 100755
          -o "${base_dir}/${output_lib}"
 diff --git a/tools/mtmd/tokai-spec-shim.h b/tools/mtmd/tokai-spec-shim.h
 new file mode 100644
-index 0000000..d837039
+index 0000000..2052b9a
 --- /dev/null
 +++ b/tools/mtmd/tokai-spec-shim.h
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,113 @@
 +// tokai-spec-shim — C bridge over llama.cpp's common/speculative driver
-+// for the TokenAI app's Swift speculative-MTP decoding loop
++// for the TokenAI app's Swift speculative decoding loops (MTP and DFlash2)
 +// (IOSLocalLLM/Services/LlamaCpp/LlamaCppBridge.swift).
 +//
 +// The struct layout below is part of the app contract: the Swift side
@@ -105,17 +105,24 @@ index 0000000..d837039
 +extern "C" {
 +#endif
 +
++enum tokai_spec_kind {
++    TOKAI_SPEC_KIND_MTP     = 0,
++    TOKAI_SPEC_KIND_DFLASH2 = 1,
++};
++
 +struct tokai_spec_params {
 +    struct llama_model   * model_tgt;    // target weights (required)
 +    struct llama_context * ctx_tgt;      // target context (required)
-+    const char           * draft_path;   // optional standalone mtp-*.gguf; NULL = built-in NextN head
++    const char           * draft_path;   // optional standalone mtp-*.gguf or DFlash2 GGUF; NULL = built-in NextN head (MTP)
 +    int32_t   n_gpu_layers;              // draft model offload (-1 = all layers)
 +    int32_t   n_threads;
 +    int32_t   n_threads_batch;
 +    uint32_t  n_ctx;                     // mirrored from the target context by the driver
-+    uint32_t  n_ubatch;                  // draft context physical batch (0 = 512)
++    uint32_t  n_ubatch;                  // draft context physical batch (0 = max(512, tgt n_ubatch))
 +    int32_t   draft_n_max;               // max drafted tokens per verify step
 +    int32_t   builtin_mtp;               // 1 = use the target's built-in NextN head
++    int32_t   spec_kind;                 // 0 = MTP (default), 1 = DFlash2
++    int32_t   probabilistic;             // 1 = sample draft + rejection verify when temp > 0
 +};
 +
 +// Returns NULL on failure; the caller then decodes plainly.
@@ -125,19 +132,35 @@ index 0000000..d837039
 +// Max drafted tokens per verify step after init (<= 0 = speculative off).
 +LLAMA_API int32_t tokai_spec_n_max(struct tokai_spec * spec);
 +
++// Highest KV position currently stored in the drafter's seq 0 (-1 when empty).
++LLAMA_API llama_pos tokai_spec_pos_max(struct tokai_spec * spec);
++
++// Clears the drafter's KV cache without deallocating buffers.
++LLAMA_API void tokai_spec_clear(struct tokai_spec * spec);
++
 +// Prime the drafter with a full prompt (positions 0..n_prompt-1).
 +LLAMA_API void tokai_spec_begin(struct tokai_spec * spec, const llama_token * prompt, int32_t n_prompt);
 +
 +// Keep the drafter aligned with the target after a target decode. The token
 +// batch must not exceed the target context's n_batch (the driver pairs each
-+// token with the target's h_nextn rows of the last decode). Returns 0 on
++// token with the target's extracted rows of the last decode). Returns 0 on
 +// success; nonzero marks the driver unusable (the caller frees it).
 +LLAMA_API int32_t tokai_spec_process(struct tokai_spec * spec, const llama_token * tokens, const llama_pos * pos, int32_t n_tokens);
++
++// Keep the drafter aligned after a multimodal image-embedding decode.
++// `embd` holds `n_tokens` contiguous rows of width `n_embd`; `pos` is
++// section-major `[n_pos][n_tokens]`. Returns 0 on success.
++LLAMA_API int32_t tokai_spec_process_embd(struct tokai_spec * spec, const float * embd, int32_t n_embd, const llama_pos * pos, int32_t n_pos, int32_t n_tokens);
 +
 +// Draft up to the configured depth starting at `pos0`, given the last
 +// verified token `id_last`. Returns the number of drafted tokens (>= 0),
 +// written to `out` at positions pos0..pos0+n-1.
 +LLAMA_API int32_t tokai_spec_draft(struct tokai_spec * spec, llama_token id_last, llama_pos pos0, llama_token * out);
++
++// Draft with DFlash2 starting at `pos0`, capping the returned count to `n_max`,
++// optionally retaining per-token candidate distributions for rejection sampling,
++// and immediately evicting temporary noise-block KV cells from `pos0` onward.
++LLAMA_API int32_t tokai_spec_draft_dflash2(struct tokai_spec * spec, llama_token id_last, llama_pos pos0, int32_t n_max, float temp, uint32_t seed, int32_t probabilistic, llama_token * out);
 +
 +// Report n verified tokens to the drafter (hidden-state carry update).
 +LLAMA_API void tokai_spec_accept(struct tokai_spec * spec, uint16_t n_accepted);
@@ -146,6 +169,30 @@ index 0000000..d837039
 +// Returns 0 on success.
 +LLAMA_API int32_t tokai_spec_seq_rm(struct tokai_spec * spec, llama_pos pos);
 +
++// Sampler + lossless speculative verification bridge (wraps common_sampler).
++struct tokai_spec_sampler;
++
++struct tokai_spec_sampler_params {
++    float    temp;
++    int32_t  top_k;
++    float    top_p;
++    float    penalty_repeat;
++    int32_t  penalty_last_n;
++    uint32_t seed;
++    const llama_logit_bias * logit_bias;
++    int32_t  n_logit_bias;
++};
++
++LLAMA_API struct tokai_spec_sampler * tokai_spec_sampler_init(const struct llama_model * model, const struct tokai_spec_sampler_params * params);
++LLAMA_API void tokai_spec_sampler_free(struct tokai_spec_sampler * smpl);
++LLAMA_API llama_token tokai_spec_sampler_sample(struct tokai_spec_sampler * smpl, struct llama_context * ctx, int32_t idx);
++LLAMA_API void tokai_spec_sampler_accept(struct tokai_spec_sampler * smpl, llama_token token);
++
++// Verifies `draft[0..n_draft-1]` against target logits at indices 0..n_draft
++// (n_draft + 1 rows). Writes 1..(n_draft + 1) accepted tokens into `out`
++// (the last is the new sampled/bonus token) and returns the count.
++LLAMA_API int32_t tokai_spec_verify(struct tokai_spec * spec, struct tokai_spec_sampler * smpl, struct llama_context * ctx_tgt, const llama_token * draft, int32_t n_draft, int32_t use_rejection, llama_token * out);
++
 +#ifdef __cplusplus
 +}
 +#endif
@@ -153,35 +200,26 @@ index 0000000..d837039
 +#endif // TOKAI_SPEC_SHIM_H
 diff --git a/tools/mtmd/tokai-spec-shim.mm b/tools/mtmd/tokai-spec-shim.mm
 new file mode 100644
-index 0000000..294786a
+index 0000000..6e1b364
 --- /dev/null
 +++ b/tools/mtmd/tokai-spec-shim.mm
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,454 @@
 +// tokai-spec-shim — C bridge over llama.cpp's common/speculative driver
-+// (common/speculative.{h,cpp}) for the TokenAI app's Swift speculative-MTP
-+// decoding loop (IOSLocalLLM/Services/LlamaCpp/LlamaCppBridge.swift).
++// (common/speculative.{h,cpp}) and common_sampler for the TokenAI app's
++// Swift speculative decoding loops (MTP and DFlash2)
++// (IOSLocalLLM/Services/LlamaCpp/LlamaCppBridge.swift).
 +//
 +// One driver instance serves one sequence (seq_id 0): the app decodes
 +// single-sequence, so the shim always maps tokai calls onto seq 0.
-+//
-+// Semantics mirror llama.cpp's verify loop in common/speculative.cpp:
-+//  - begin()   primes the drafter for a new generation,
-+//  - process() replays accepted/verified target tokens into the drafter's
-+//    KV, pairing each with the target's h_nextn state rows from the last
-+//    target decode (single-sequence batches only; larger batches are
-+//    rejected so the caller degrades to plain decoding instead of pairing
-+//    against evicted rows),
-+//  - draft()   proposes up to draft_n_max tokens starting at pos0 through
-+//    the MTP head, gated by the p_min confidence threshold,
-+//  - accept()  advances the hidden-state carry after a verify step,
-+//  - seq_rm()  drops the drafter's KV from a rejected position onward.
 +
 +#include "tokai-spec-shim.h"
 +
 +#include "common.h"
++#include "sampling.h"
 +#include "speculative.h"
 +
 +#include <algorithm>
++#include <array>
 +#include <memory>
 +#include <string>
 +#include <vector>
@@ -193,82 +231,115 @@ index 0000000..294786a
 +    common_speculative_ptr spec;
 +    llama_context * ctx_dft = nullptr;
 +    int32_t n_batch_tgt = 0;
++    int32_t spec_kind = TOKAI_SPEC_KIND_MTP;
++    std::vector<std::vector<llama_token_data>> last_draft_q;
 +};
 +
-+// OFF until the app's verify loop matches b13145's strict KV position
-+// continuity (Y = X + 1 on every decode). The app's verify batch replays the
-+// anchor position, which llama_decode rejects, and the depth-1 fallback needs
-+// a one-position recurrent-state rollback that Qwen4's hybrid DeltaNet memory
-+// refuses. While OFF, init returns NULL before any drafter work, so the app
-+// decodes plainly: no MTP context, no per-token drafter decode, and no
-+// h_nextn extraction switched on in the target context.
-+// Enable only together with the redesigned verify loop in
-+// LlamaCppBridge.generateText (see Docs/HANDOFF-QWEN4-Q4KXL-2026-12-11.md).
-+static constexpr bool k_tokai_spec_enabled = false;
++struct tokai_spec_sampler {
++    common_sampler_ptr smpl;
++};
++
++// Keep MTP OFF until the MTP verify loop matches b13145's strict KV position
++// continuity and Qwen4's DeltaNet rollback semantics
++// (see Docs/HANDOFF-QWEN4-Q4KXL-2026-12-11.md).
++static constexpr bool k_tokai_mtp_enabled = false;
 +
 +struct tokai_spec * tokai_spec_init(const struct tokai_spec_params * params) {
-+    if (!k_tokai_spec_enabled || params == nullptr || params->model_tgt == nullptr || params->ctx_tgt == nullptr) {
++    if (params == nullptr || params->model_tgt == nullptr || params->ctx_tgt == nullptr) {
 +        return nullptr;
 +    }
 +
-+    auto self = std::make_unique<struct tokai_spec>();
-+    self->n_batch_tgt = llama_n_batch(params->ctx_tgt);
-+
-+    common_params params_full;
-+    // One sequence: the app drives a single-sequence chat decode.
-+    params_full.n_parallel = 1;
-+    // Draft context physical batch, mirrored onto the base params the
-+    // common layer uses when creating the draft context.
-+    const uint32_t n_ubatch = params->n_ubatch > 0 ? params->n_ubatch : 512;
-+    params_full.n_batch  = n_ubatch;
-+    params_full.n_ubatch = n_ubatch;
-+
-+    // Draft model offload and thread counts (used both for the sidecar
-+    // model load and for the draft context creation).
-+    params_full.n_gpu_layers = params->n_gpu_layers;
-+    params_full.cpuparams.n_threads      = params->n_threads > 0 ? params->n_threads : -1;
-+    params_full.cpuparams_batch.n_threads = params->n_threads_batch > 0 ? params->n_threads_batch : params->n_threads;
-+    params_full.speculative.draft.n_gpu_layers      = params->n_gpu_layers;
-+    params_full.speculative.draft.cpuparams.n_threads      = params_full.cpuparams.n_threads;
-+    params_full.speculative.draft.cpuparams_batch.n_threads = params_full.cpuparams_batch.n_threads;
-+    params_full.speculative.draft.n_ubatch = n_ubatch;
-+
-+    // Depth-1 drafting measured fastest on Metal for MoE models; the p_min
-+    // gate keeps only very high-confidence draft tokens (greedy verify).
-+    params_full.speculative.draft.n_max = params->draft_n_max > 0 ? params->draft_n_max : 1;
-+    params_full.speculative.draft.p_min = 0.75f;
-+
-+    // MTP driver only: the drafter context is an LLAMA_CONTEXT_TYPE_MTP
-+    // context created by the common layer (over a standalone mtp-*.gguf
-+    // when a draft path is given, otherwise over the target's weights).
-+    params_full.speculative.types = { COMMON_SPECULATIVE_TYPE_DRAFT_MTP };
++    const int32_t spec_kind = params->spec_kind;
++    if (spec_kind == TOKAI_SPEC_KIND_MTP && !k_tokai_mtp_enabled) {
++        return nullptr;
++    }
++    if (spec_kind != TOKAI_SPEC_KIND_MTP && spec_kind != TOKAI_SPEC_KIND_DFLASH2) {
++        return nullptr;
++    }
 +
 +    const char * draft_path = params->draft_path;
 +    const bool has_sidecar = draft_path != nullptr && draft_path[0] != '\0';
-+    if (has_sidecar) {
-+        params_full.speculative.draft.mparams.path = std::string(draft_path);
-+    }
-+    // Without a sidecar the driver runs the built-in NextN head over the
-+    // target model — draft.mparams stays empty and init_from_params creates
-+    // an MTP context over params->model_tgt directly.
-+
-+    auto init_result = common_speculative_init_from_params(params_full, params->model_tgt, params->ctx_tgt);
-+    llama_context * ctx_dft = init_result ? init_result->context() : nullptr;
-+    if (init_result == nullptr || ctx_dft == nullptr) {
-+        // No usable drafter: the caller degrades to plain decoding.
++    if (spec_kind == TOKAI_SPEC_KIND_DFLASH2 && !has_sidecar) {
 +        return nullptr;
 +    }
-+    self->init_result = std::move(init_result);
-+    self->ctx_dft = ctx_dft;
 +
-+    // Hand the created draft context to the driver, then build it.
-+    params_full.speculative.draft.ctx_tgt = params->ctx_tgt;
-+    params_full.speculative.draft.ctx_dft = ctx_dft;
-+    self->spec.reset(common_speculative_init(params_full.speculative, 1));
-+    if (self->spec == nullptr) {
++    try {
++        auto self = std::make_unique<struct tokai_spec>();
++        self->n_batch_tgt = llama_n_batch(params->ctx_tgt);
++        self->spec_kind = spec_kind;
++
++        common_params params_full;
++        // One sequence: the app drives a single-sequence chat decode.
++        params_full.n_parallel = 1;
++        params_full.load_mode = LLAMA_LOAD_MODE_MMAP;
++        params_full.no_extra_bufts = true;
++
++        const uint32_t tgt_ubatch = llama_n_ubatch(params->ctx_tgt);
++        const uint32_t n_ubatch = params->n_ubatch > 0
++            ? params->n_ubatch
++            : std::max<uint32_t>(512u, tgt_ubatch);
++        params_full.n_batch  = n_ubatch;
++        params_full.n_ubatch = n_ubatch;
++
++        // Draft model offload and thread counts.
++        params_full.n_gpu_layers = params->n_gpu_layers;
++        params_full.cpuparams.n_threads       = params->n_threads > 0 ? params->n_threads : -1;
++        params_full.cpuparams_batch.n_threads = params->n_threads_batch > 0 ? params->n_threads_batch : params->n_threads;
++        params_full.speculative.draft.n_gpu_layers              = params->n_gpu_layers;
++        params_full.speculative.draft.cpuparams.n_threads       = params_full.cpuparams.n_threads;
++        params_full.speculative.draft.cpuparams_batch.n_threads = params_full.cpuparams_batch.n_threads;
++        params_full.speculative.draft.n_ubatch = n_ubatch;
++
++        if (has_sidecar) {
++            params_full.speculative.draft.mparams.path = std::string(draft_path);
++        }
++
++        if (spec_kind == TOKAI_SPEC_KIND_DFLASH2) {
++            params_full.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
++            params_full.speculative.types = { COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2 };
++            params_full.speculative.draft.n_max = params->draft_n_max > 0 ? params->draft_n_max : 15;
++            params_full.speculative.draft.n_min = 1;
++            params_full.speculative.draft.p_min = 0.0f;
++            params_full.speculative.draft.probabilistic = params->probabilistic != 0;
++            params_full.speculative.draft.backend_sampling = false;
++        } else {
++            // MTP driver: depth-1 with high confidence gate.
++            params_full.speculative.types = { COMMON_SPECULATIVE_TYPE_DRAFT_MTP };
++            params_full.speculative.draft.n_max = params->draft_n_max > 0 ? params->draft_n_max : 1;
++            params_full.speculative.draft.p_min = 0.75f;
++        }
++
++        // Convert base params so block drafters (DFlash2) get n_outputs_max = n_max + 1.
++        auto params_dft = common_base_params_to_speculative(params_full);
++        auto init_result = common_speculative_init_from_params(params_dft, params->model_tgt, params->ctx_tgt);
++        llama_context * ctx_dft = init_result ? init_result->context() : nullptr;
++        if (init_result == nullptr || ctx_dft == nullptr) {
++            return nullptr;
++        }
++
++        if (spec_kind == TOKAI_SPEC_KIND_DFLASH2) {
++            const llama_model * model_dft = init_result->model();
++            if (model_dft == nullptr
++                || llama_model_dflash_variant(model_dft) != LLAMA_DFLASH_VARIANT_DFLASH2
++                || !common_speculative_are_compatible(params->model_tgt, model_dft)) {
++                return nullptr;
++            }
++        }
++
++        self->init_result = std::move(init_result);
++        self->ctx_dft = ctx_dft;
++
++        // Hand the created draft context to the driver, then build it.
++        params_full.speculative.draft.ctx_tgt = params->ctx_tgt;
++        params_full.speculative.draft.ctx_dft = ctx_dft;
++        self->spec.reset(common_speculative_init(params_full.speculative, 1));
++        if (self->spec == nullptr) {
++            return nullptr;
++        }
++        return self.release();
++    } catch (...) {
 +        return nullptr;
 +    }
-+    return self.release();
 +}
 +
 +void tokai_spec_free(struct tokai_spec * spec) {
@@ -282,12 +353,37 @@ index 0000000..294786a
 +    return common_speculative_n_max(spec->spec.get());
 +}
 +
++llama_pos tokai_spec_pos_max(struct tokai_spec * spec) {
++    if (spec == nullptr || spec->ctx_dft == nullptr) {
++        return -1;
++    }
++    auto * mem_dft = llama_get_memory(spec->ctx_dft);
++    if (mem_dft == nullptr) {
++        return -1;
++    }
++    return llama_memory_seq_pos_max(mem_dft, 0);
++}
++
++void tokai_spec_clear(struct tokai_spec * spec) {
++    if (spec == nullptr || spec->ctx_dft == nullptr) {
++        return;
++    }
++    spec->last_draft_q.clear();
++    auto * mem_dft = llama_get_memory(spec->ctx_dft);
++    if (mem_dft != nullptr) {
++        llama_memory_clear(mem_dft, false);
++    }
++}
++
 +void tokai_spec_begin(struct tokai_spec * spec, const llama_token * prompt, int32_t n_prompt) {
 +    if (spec == nullptr || spec->spec == nullptr || prompt == nullptr || n_prompt <= 0) {
 +        return;
 +    }
-+    const llama_tokens prompt_vec(prompt, prompt + n_prompt);
-+    common_speculative_begin(spec->spec.get(), 0, prompt_vec);
++    try {
++        const llama_tokens prompt_vec(prompt, prompt + n_prompt);
++        common_speculative_begin(spec->spec.get(), 0, prompt_vec);
++    } catch (...) {
++    }
 +}
 +
 +int32_t tokai_spec_process(struct tokai_spec * spec, const llama_token * tokens, const llama_pos * pos, int32_t n_tokens) {
@@ -297,66 +393,144 @@ index 0000000..294786a
 +    if (tokens == nullptr || pos == nullptr || n_tokens <= 0) {
 +        return 0;
 +    }
-+    // The driver pairs each batch token with the target's h_nextn row of
-+    // the last target decode (n_batch_tgt rows); anything larger cannot be
-+    // paired safely and must degrade to plain decoding.
 +    if (n_tokens > spec->n_batch_tgt) {
 +        return 1;
 +    }
-+    // Reconcile the drafter's KV with the batch's positions. llama memory
-+    // refuses re-decodes (the stored pos_max must be below the batch's
-+    // first position), and the verify replay always overlaps the drafter's
-+    // draft-decoded region: draft() decodes id_last at pos0, and the next
-+    // verify batch starts at that same position's predecessor. Dropping
-+    // the drafter's cells from the batch's first position and letting the
-+    // driver re-decode the batch keeps the drafter exactly aligned with
-+    // the target on every step.
-+    auto * mem_dft = llama_get_memory(spec->ctx_dft);
-+    if (mem_dft != nullptr) {
-+        const llama_pos y = pos[0];
-+        const llama_pos x_max = llama_memory_seq_pos_max(mem_dft, 0);
-+        if (x_max >= y) {
-+            llama_memory_seq_rm(mem_dft, 0, y, -1);
++    try {
++        auto * mem_dft = llama_get_memory(spec->ctx_dft);
++        if (mem_dft != nullptr) {
++            const llama_pos y = pos[0];
++            const llama_pos x_max = llama_memory_seq_pos_max(mem_dft, 0);
++            if (x_max >= y) {
++                llama_memory_seq_rm(mem_dft, 0, y, -1);
++            }
 +        }
-+    }
-+    common_batch batch(spec->ctx_dft);
-+    batch.clear();
-+    for (int32_t k = 0; k < n_tokens; ++k) {
-+        if (batch.add(tokens[k], pos[k], 0, false) < 0) {
++        common_batch batch(spec->ctx_dft);
++        batch.clear();
++        for (int32_t k = 0; k < n_tokens; ++k) {
++            if (batch.add(tokens[k], pos[k], 0, false) < 0) {
++                return 1;
++            }
++        }
++        if (!common_speculative_process(spec->spec.get(), batch)) {
 +            return 1;
 +        }
-+    }
-+    // The driver reads the h rows from the target context itself and pairs
-+    // them by batch index (pending_h for the first token of the sequence,
-+    // h_tgt[k-1] for the rest).
-+    if (!common_speculative_process(spec->spec.get(), batch)) {
++        return 0;
++    } catch (...) {
 +        return 1;
 +    }
-+    return 0;
++}
++
++int32_t tokai_spec_process_embd(struct tokai_spec * spec, const float * embd, int32_t n_embd, const llama_pos * pos, int32_t n_pos, int32_t n_tokens) {
++    if (spec == nullptr || spec->spec == nullptr || spec->ctx_dft == nullptr) {
++        return 1;
++    }
++    if (embd == nullptr || pos == nullptr || n_embd <= 0 || n_pos <= 0 || n_tokens <= 0) {
++        return 0;
++    }
++    try {
++        common_batch batch(spec->ctx_dft);
++        batch.clear();
++        const int32_t copy_pos = std::min<int32_t>(n_pos, GGML_MROPE_SECTIONS);
++        for (int32_t i = 0; i < n_tokens; ++i) {
++            std::array<llama_pos, GGML_MROPE_SECTIONS> pos_arr = { 0, 0, 0, 0 };
++            for (int32_t j = 0; j < copy_pos; ++j) {
++                pos_arr[(size_t) j] = pos[(size_t) j * (size_t) n_tokens + (size_t) i];
++            }
++            if (batch.add_embd({ embd + (size_t) i * (size_t) n_embd, 1, (size_t) n_embd }, pos_arr.data(), 0, false) < 0) {
++                return 1;
++            }
++        }
++        return common_speculative_process(spec->spec.get(), batch) ? 0 : 1;
++    } catch (...) {
++        return 1;
++    }
 +}
 +
 +int32_t tokai_spec_draft(struct tokai_spec * spec, llama_token id_last, llama_pos pos0, llama_token * out) {
 +    if (spec == nullptr || spec->spec == nullptr || out == nullptr) {
 +        return 0;
 +    }
-+    auto & dp = common_speculative_get_draft_params(spec->spec.get(), 0);
-+    dp.drafting = true;
-+    dp.n_max    = -1; // use the configured depth
-+    dp.pos0     = pos0;
-+    dp.id_last  = id_last;
-+    dp.prompt   = nullptr;
++    try {
++        auto & dp = common_speculative_get_draft_params(spec->spec.get(), 0);
++        dp.drafting = true;
++        dp.n_max    = -1;
++        dp.pos0     = pos0;
++        dp.id_last  = id_last;
++        dp.prompt   = nullptr;
++        dp.result_q = nullptr;
 +
-+    std::vector<llama_token> result;
-+    dp.result = &result;
-+    common_speculative_draft(spec->spec.get());
-+    dp.result = nullptr; // detach before the local vector goes away
++        std::vector<llama_token> result;
++        dp.result = &result;
++        common_speculative_draft(spec->spec.get());
++        dp.result = nullptr;
 +
-+    const int32_t max_out = std::max<int32_t>(0, common_speculative_n_max(spec->spec.get()));
-+    const int32_t n = std::min<int32_t>((int32_t) result.size(), max_out);
-+    for (int32_t i = 0; i < n; ++i) {
-+        out[i] = result[(size_t) i];
++        const int32_t max_out = std::max<int32_t>(0, common_speculative_n_max(spec->spec.get()));
++        const int32_t n = std::min<int32_t>((int32_t) result.size(), max_out);
++        for (int32_t i = 0; i < n; ++i) {
++            out[i] = result[(size_t) i];
++        }
++        return n;
++    } catch (...) {
++        return 0;
 +    }
-+    return n;
++}
++
++int32_t tokai_spec_draft_dflash2(struct tokai_spec * spec, llama_token id_last, llama_pos pos0, int32_t n_max, float temp, uint32_t seed, int32_t probabilistic, llama_token * out) {
++    if (spec == nullptr || spec->spec == nullptr || spec->ctx_dft == nullptr || out == nullptr || n_max <= 0) {
++        return 0;
++    }
++    const int32_t cfg_max = std::max<int32_t>(0, common_speculative_n_max(spec->spec.get()));
++    if (cfg_max <= 0) {
++        return 0;
++    }
++    // DFlash2 decodes the full configured block [anchor, mask * cfg_max] into
++    // ctx_dft's KV before we evict [pos0, -1]. Skip drafting when the block
++    // would exceed the draft context window.
++    const int64_t n_ctx_dft = (int64_t) llama_n_ctx(spec->ctx_dft);
++    if ((int64_t) pos0 + (int64_t) cfg_max + 1 > n_ctx_dft) {
++        return 0;
++    }
++    try {
++        spec->last_draft_q.clear();
++        auto & dp = common_speculative_get_draft_params(spec->spec.get(), 0);
++        dp.drafting = true;
++        dp.n_max    = cfg_max;
++        dp.pos0     = pos0;
++        dp.id_last  = id_last;
++        dp.prompt   = nullptr;
++        dp.temp     = temp;
++        dp.seed     = seed;
++
++        std::vector<llama_token> result;
++        dp.result   = &result;
++        dp.result_q = probabilistic ? &spec->last_draft_q : nullptr;
++        common_speculative_draft(spec->spec.get());
++        dp.result   = nullptr;
++        dp.result_q = nullptr;
++
++        // Immediately evict the temporary noise-block KV cells before the
++        // target verify batch is processed (mirrors llama-server).
++        if (auto * mem_dft = llama_get_memory(spec->ctx_dft)) {
++            llama_memory_seq_rm(mem_dft, 0, pos0, -1);
++        }
++
++        const int32_t limit = std::min<int32_t>(n_max, cfg_max);
++        const int32_t n = std::min<int32_t>((int32_t) result.size(), limit);
++        for (int32_t i = 0; i < n; ++i) {
++            out[i] = result[(size_t) i];
++        }
++        if (probabilistic && (int32_t) spec->last_draft_q.size() > n) {
++            spec->last_draft_q.resize((size_t) n);
++        }
++        return n;
++    } catch (...) {
++        spec->last_draft_q.clear();
++        if (auto * mem_dft = llama_get_memory(spec->ctx_dft)) {
++            llama_memory_seq_rm(mem_dft, 0, pos0, -1);
++        }
++        return 0;
++    }
 +}
 +
 +void tokai_spec_accept(struct tokai_spec * spec, uint16_t n_accepted) {
@@ -374,7 +548,113 @@ index 0000000..294786a
 +    if (mem_dft == nullptr) {
 +        return 1;
 +    }
-+    // Keep everything before the rejected position, matching the target's
-+    // rollback in the verify loop.
 +    return llama_memory_seq_rm(mem_dft, 0, pos, -1) ? 0 : 1;
++}
++
++struct tokai_spec_sampler * tokai_spec_sampler_init(const struct llama_model * model, const struct tokai_spec_sampler_params * params) {
++    if (model == nullptr || params == nullptr) {
++        return nullptr;
++    }
++    try {
++        common_params_sampling sparams;
++        sparams.seed           = params->seed;
++        sparams.temp           = params->temp;
++        sparams.top_k          = params->top_k;
++        sparams.top_p          = params->top_p;
++        sparams.min_p          = 0.0f;
++        sparams.typ_p          = 1.0f;
++        sparams.xtc_probability = 0.0f;
++        sparams.dry_multiplier = 0.0f;
++        sparams.top_n_sigma    = -1.0f;
++        sparams.min_keep       = 1;
++        sparams.penalty_repeat = params->penalty_repeat;
++        sparams.penalty_last_n = params->penalty_last_n;
++        sparams.n_prev         = std::max<int32_t>(64, params->penalty_last_n);
++        sparams.no_perf        = true;
++        sparams.samplers.clear();
++        if (params->penalty_repeat != 1.0f) {
++            sparams.samplers.push_back(COMMON_SAMPLER_TYPE_PENALTIES);
++        }
++        if (params->top_k > 0) {
++            sparams.samplers.push_back(COMMON_SAMPLER_TYPE_TOP_K);
++        }
++        sparams.samplers.push_back(COMMON_SAMPLER_TYPE_TOP_P);
++        sparams.samplers.push_back(COMMON_SAMPLER_TYPE_TEMPERATURE);
++        if (params->logit_bias != nullptr && params->n_logit_bias > 0) {
++            sparams.logit_bias.assign(params->logit_bias, params->logit_bias + params->n_logit_bias);
++        }
++
++        auto self = std::make_unique<struct tokai_spec_sampler>();
++        self->smpl.reset(common_sampler_init(model, sparams));
++        if (self->smpl == nullptr) {
++            return nullptr;
++        }
++        return self.release();
++    } catch (...) {
++        return nullptr;
++    }
++}
++
++void tokai_spec_sampler_free(struct tokai_spec_sampler * smpl) {
++    delete smpl;
++}
++
++llama_token tokai_spec_sampler_sample(struct tokai_spec_sampler * smpl, struct llama_context * ctx, int32_t idx) {
++    if (smpl == nullptr || smpl->smpl == nullptr || ctx == nullptr) {
++        return LLAMA_TOKEN_NULL;
++    }
++    try {
++        return common_sampler_sample(smpl->smpl.get(), ctx, idx);
++    } catch (...) {
++        return LLAMA_TOKEN_NULL;
++    }
++}
++
++void tokai_spec_sampler_accept(struct tokai_spec_sampler * smpl, llama_token token) {
++    if (smpl == nullptr || smpl->smpl == nullptr) {
++        return;
++    }
++    common_sampler_accept(smpl->smpl.get(), token, true);
++}
++
++int32_t tokai_spec_verify(struct tokai_spec * spec, struct tokai_spec_sampler * smpl, struct llama_context * ctx_tgt, const llama_token * draft, int32_t n_draft, int32_t use_rejection, llama_token * out) {
++    if (smpl == nullptr || smpl->smpl == nullptr || ctx_tgt == nullptr || out == nullptr || n_draft < 0) {
++        return 0;
++    }
++    if (n_draft > 0 && draft == nullptr) {
++        return 0;
++    }
++    try {
++        std::vector<int> idxs((size_t) n_draft + 1);
++        for (int32_t i = 0; i <= n_draft; ++i) {
++            idxs[(size_t) i] = i;
++        }
++        llama_tokens draft_vec;
++        if (n_draft > 0) {
++            draft_vec.assign(draft, draft + n_draft);
++        }
++        std::vector<llama_token> accepted;
++        const bool can_reject = use_rejection != 0 && spec != nullptr && n_draft > 0
++            && spec->last_draft_q.size() == (size_t) n_draft;
++        if (can_reject) {
++            accepted = common_sampler_sample_and_accept_n_rejection(
++                smpl->smpl.get(), ctx_tgt, idxs, draft_vec, spec->last_draft_q);
++        } else {
++            accepted = common_sampler_sample_and_accept_n(
++                smpl->smpl.get(), ctx_tgt, idxs, draft_vec);
++        }
++        if (spec != nullptr) {
++            spec->last_draft_q.clear();
++        }
++        const int32_t n = std::min<int32_t>((int32_t) accepted.size(), n_draft + 1);
++        for (int32_t i = 0; i < n; ++i) {
++            out[i] = accepted[(size_t) i];
++        }
++        return n;
++    } catch (...) {
++        if (spec != nullptr) {
++            spec->last_draft_q.clear();
++        }
++        return 0;
++    }
 +}

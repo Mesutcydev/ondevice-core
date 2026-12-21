@@ -745,7 +745,16 @@ struct ContentView: View {
                         } else { showAssistantPicker = true }
                     case .vision: showVisualModelPicker = true
                     case .voice: showVoiceEnginePicker = true
-                    case .image, .utility: odBridge.store.secondaryRoute = .imageStudio
+                    case .image: odBridge.store.secondaryRoute = .imageStudio
+                    case .utility:
+                        if let drafter = LFM3Catalog.drafters.first(where: { $0.repoID.caseInsensitiveCompare(downloadable.sourceRepoID) == .orderedSame }),
+                           let targetModel = AssistantModelCatalog.selection(forStoredID: drafter.targetRepoID) {
+                            modelSettingsTarget = AssistantModelSettingsTarget(model: targetModel)
+                        } else if LFM3Catalog.isDrafter(downloadable.sourceRepoID) {
+                            ToastCenter.shared.info("Companion drafter", detail: "Activates automatically when its matching LFM3 model runs on GPU.")
+                        } else {
+                            showCoreAIPacks = true
+                        }
                     case .classifier: showCoreAIPacks = true
                     }
                 } else if let model = AssistantModelCatalog.selection(forStoredID: modelID) {

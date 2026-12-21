@@ -146,7 +146,9 @@ LFM3-Omni builds use llama.cpp **b11960**, commit
 | Optional LFM3 download | Pinned revision | Model license |
 | --- | --- | --- |
 | [LFM3 1.7B GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF) | `b3f2ae5d73cd3c91bf40e8ba752c648aa05dffdf` | [LFM Open License v1.0](LICENSES/Models/LiquidAI--LFM3-1.7B-GGUF/LICENSE) |
+| [LFM3 1.7B DFlash2 GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-DFlash2-GGUF) | `d061c25fbbc1c516a1e0ff077e0195bf860d2277` | [LFM Open License v1.0](LICENSES/Models/LiquidAI--LFM3-1.7B-DFlash2-GGUF/LICENSE) |
 | [LFM3 VL 2B GGUF](https://huggingface.co/LiquidAI/LFM3-VL-2B-GGUF) | `7c3b4a43c9023e80bf234fec5e826a3365c8dda8` | [LFM Open License v1.0](LICENSES/Models/LiquidAI--LFM3-VL-2B-GGUF/LICENSE) |
+| [LFM3 VL 2B DFlash2 GGUF](https://huggingface.co/LiquidAI/LFM3-VL-2B-DFlash2-GGUF) | `029d22bdaef815fd6ec44e9a6b01521b947a1729` | [LFM Open License v1.0](LICENSES/Models/LiquidAI--LFM3-VL-2B-DFlash2-GGUF/LICENSE) |
 | [LFM3 Omni 2B GGUF](https://huggingface.co/LiquidAI/LFM3-Omni-2B-GGUF) | `3d29af2ad166f8299c2d820937e47dc0add20ffc` | [LFM Open License v1.0](LICENSES/Models/LiquidAI--LFM3-Omni-2B-GGUF/LICENSE) |
 
 These downloads include the publisher's license and model card. The license

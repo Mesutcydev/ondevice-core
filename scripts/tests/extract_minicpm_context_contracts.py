@@ -20,14 +20,18 @@ trim = service[service.index("    nonisolated static func trimToInputBudget("):
                service.index("    // MARK: - Vision input helper")]
 constants = "\n".join(declaration(service, rf'    nonisolated static let {name} = """.*?\n    """')
                        for name in ["systemPrompt", "compactGroundingPrompt", "responseFormattingPrompt"])
-# The profile reads Bonsai's bounded window; its presets need the app catalog.
+# The profile reads Bonsai's, Qwen4's, and MiniCPM5's metadata; their presets need the app catalog.
 bonsai = (root / "IOSLocalLLM/Models/Bonsai25Catalog.swift").read_text()
 bonsai = bonsai[bonsai.index("enum Bonsai25Catalog {"):bonsai.index("    /// Appended to `AssistantModelCatalog.sourcePresets`.")] + "}\n"
+qwen4 = (root / "IOSLocalLLM/Models/Qwen4Catalog.swift").read_text()
+qwen4 = qwen4[qwen4.index("enum Qwen4Catalog {"):qwen4.index("    /// Appended to `AssistantModelCatalog.sourcePresets`.")] + "}\n"
+minicpm5 = (root / "IOSLocalLLM/Models/MiniCPM5Catalog.swift").read_text()
+minicpm5 = minicpm5[minicpm5.index("enum MiniCPM5Catalog {"):minicpm5.index("    /// Appended to `AssistantModelCatalog.sourcePresets`.")] + "}\n"
 budget = ("enum AssistantGenerationBudget {\n"
           + service[service.index("    /// The top reply-length tier"):service.index("    static func coreAIOutputTokens(")]
           + "}\n")
 (destination / "AssistantContextContract.swift").write_text(
-    "import Foundation\n" + profile + "\n" + bonsai + budget + "extension CodingAssistantService {\n"
+    "import Foundation\n" + profile + "\n" + bonsai + qwen4 + minicpm5 + budget + "extension CodingAssistantService {\n"
     + constants + "\n" + context + trim + "\n}\n")
 
 store = (root / "IOSLocalLLM/Models/ConversationStore.swift").read_text()

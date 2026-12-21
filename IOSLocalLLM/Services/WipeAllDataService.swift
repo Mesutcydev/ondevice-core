@@ -38,7 +38,7 @@ enum WipeAllDataService {
         // 1. Models (HF + FastVLM + Voice + GGUF, plus the Edge0 and Whisper
         // folders the runtimes also load user-placed weights from)
         for sub in ["HFModels", "FastVLMModels", "LLMModels", "VoiceModels", "GGUFModels",
-                    "Edge0Models", "WhisperModels"] {
+                    "Edge0Models", "WhisperModels", "Drafters"] {
             let url = docs.appendingPathComponent(sub, isDirectory: true)
             r.bytesFreed += dirSize(at: url)
             if fm.fileExists(atPath: url.path) {

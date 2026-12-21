@@ -296,7 +296,7 @@ enum LegalDocuments {
             licenseURL: "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/b3f2ae5d73cd3c91bf40e8ba752c648aa05dffdf/LICENSE",
             sourceURL: "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF",
             paperURL: nil,
-            note: "Optional experimental text, image and omni (LFM3-Omni-2B) models. The license includes a commercial-use revenue threshold; use is subject to Liquid AI's terms.",
+            note: "Optional experimental text, image, omni (LFM3-Omni-2B), and companion DFlash2 speculative drafter (LFM3-1.7B-DFlash2, LFM3-VL-2B-DFlash2) models. The license includes a commercial-use revenue threshold; use is subject to Liquid AI's terms.",
             category: "Language Model"
         ),
         Attribution(

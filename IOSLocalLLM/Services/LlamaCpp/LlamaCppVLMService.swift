@@ -387,6 +387,23 @@ final class LlamaCppVLMService: ObservableObject {
             return
         }
 
+        let candidateDFlash2Path = usesMiniCPM35B ? nil : LlamaCppVLM.resolveDFlash2Drafter(for: llmPath)
+        let dflash2Policy = GGUFPerformanceTuning.speculativeDFlash2(
+            isLFM3Target: LFM3Catalog.isFamily(runtimeIdentity) && !LFM3Catalog.isOmni(runtimeIdentity),
+            gpuLayers: 999,
+            hasDrafter: candidateDFlash2Path != nil,
+            availableMemory: available,
+            thermalState: DeviceSafetyMonitor.shared.effectiveThermalState,
+            lowPowerMode: DeviceSafetyMonitor.shared.lowPowerMode
+        )
+        let activeDFlash2Path = dflash2Policy.enabled ? candidateDFlash2Path : nil
+        if candidateDFlash2Path != nil || LFM3Catalog.isVision(runtimeIdentity) {
+            Diagnostics.shared.breadcrumb(
+                "GGUF VLM dflash2 · \(dflash2Policy.enabled ? "on" : dflash2Policy.reason)",
+                category: "lens"
+            )
+        }
+
         state = .loading("Preparing \(shortName)…")
 
         // Off the MainActor — model load is heavy I/O + Metal warmup.
@@ -400,7 +417,8 @@ final class LlamaCppVLMService: ObservableObject {
                     directory: dir,
                     llmPath: llmPath,
                     projectorPath: mmprojPath,
-                    contextSize: profile.contextSize
+                    contextSize: profile.contextSize,
+                    dflash2DrafterPath: activeDFlash2Path
                 )
                 try Task.checkCancellation()
                 return backend

@@ -58,7 +58,7 @@ final class DownloadableModel: ObservableObject, Identifiable {
     /// selectable runtime for them yet.
     let supportedVoiceEngine: VoiceEngineKind?
 
-    enum Category: Hashable { case assistant, vlm, voice, imageGen }
+    enum Category: Hashable { case assistant, vlm, voice, imageGen, utility }
 
     /// One download can advertise several roles while retaining a single
     /// primary category for catalog grouping and storage accounting.
@@ -93,7 +93,7 @@ final class DownloadableModel: ObservableObject, Identifiable {
         if LFM3Catalog.unavailableReason(for: sourceRepoID) != nil
             || Qwen4Catalog.unavailableReason(for: sourceRepoID) != nil
             || MiniCPM5Catalog.unavailableReason(for: sourceRepoID) != nil {
-            roles.subtract([.assistant, .vlm])
+            roles.subtract([.assistant, .vlm, .utility])
         }
         if let destination = downloader?.destination {
             if (!LFM3Catalog.isEnabled || !Qwen4Catalog.isEnabled || !MiniCPM5Catalog.isEnabled), runtime == .llamaCpp,
@@ -464,7 +464,7 @@ final class ModelDownloadCenter: ObservableObject {
         let fm = FileManager.default
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let roots = ["HFModels", "LLMModels", "FastVLMModels", "GGUFModels",
-                     "VoiceModels", "huggingface"]
+                     "VoiceModels", "Drafters", "huggingface"]
             .map { docs.appendingPathComponent($0, isDirectory: true) }
         for root in roots where fm.fileExists(atPath: root.path) {
             FileManager.excludeFromBackup(root)
@@ -1259,6 +1259,37 @@ final class ModelDownloadCenter: ObservableObject {
             ))
         }
 
+        // ── 2b. Optional LFM3 DFlash2 speculative drafters ──────────────────
+        if LFM3Catalog.isEnabled {
+            for drafter in LFM3Catalog.drafters {
+                let isVisionDrafter = drafter.targetRepoID == LFM3Catalog.vision.repoID
+                let title = isVisionDrafter ? "LFM3 VL 2B DFlash2 Drafter" : "LFM3 1.7B DFlash2 Drafter"
+                let targetName = isVisionDrafter ? "LFM3 VL 2B" : "LFM3 1.7B"
+                let caps: Set<ModelCapability> = isVisionDrafter ? [.newRelease, .fast, .vision] : [.newRelease, .fast]
+                let dest = ModelStoragePaths.drafterDirectory(named: drafter.storageDirectoryName)
+                models.append(DownloadableModel(
+                    id: drafter.repoID,
+                    displayName: title,
+                    subtitle: "Q4_0 · ~232 MB · drafter for \(targetName)",
+                    sizeLabel: "~\(drafter.bytes.formattedBytes)",
+                    category: .utility,
+                    isRequired: false,
+                    docURL: "https://huggingface.co/\(drafter.repoID)",
+                    downloader: HFModelDownloadManager(
+                        repoID: drafter.repoID,
+                        destination: dest,
+                        branch: drafter.revision,
+                        fileAllowlist: drafter.fileAllowlist
+                    ),
+                    repoID: drafter.repoID,
+                    capabilities: caps,
+                    longDescription: "Optional companion DFlash2 speculative-decoding drafter for \(targetName) (Q4_0 weights with Q8_0 selector tables). Not a standalone model; activates automatically on Metal when installed alongside \(targetName). LFM Open License v1.0 applies, including a commercial revenue threshold.",
+                    runtime: .llamaCpp,
+                    approxRAMBytes: 420_000_000
+                ))
+            }
+        }
+
         // ── 3. Official KittenTTS 0.8 ONNX variants ───────────────────────────
         // The repo's real layout (probed via HF tree API):
         //   nano/kittentts_10s.mlmodelc/...     ← pre-compiled CoreML
@@ -1543,6 +1574,15 @@ final class ModelDownloadCenter: ObservableObject {
         if let variant = KittenVariant(rawValue: model.id),
            VoiceSettingsStore.shared.selectedKittenVariant == variant {
             VoiceService.shared.kittenEngine.unload()
+        }
+        if LFM3Catalog.isDrafter(model.sourceRepoID) {
+            if LFM3Catalog.isFamily(assistant.activeModel.repoID) {
+                assistant.unload()
+            }
+            if let activeVLM = LlamaCppVLMService.shared.activeRepoID,
+               !LFM3Catalog.isOmni(activeVLM), LFM3Catalog.isVision(activeVLM) {
+                LlamaCppVLMService.shared.unload()
+            }
         }
     }
 
