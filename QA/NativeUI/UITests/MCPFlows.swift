@@ -53,6 +53,43 @@ final class MCPFlows: XCTestCase {
     }
 
     @MainActor
+    func testPairRequiresBearerTokenAndAutoParsesOnSave() {
+        let app = launch("mcp-settings")
+        let add = app.buttons["mcp.servers.pair"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+
+        let name = app.textFields["mcp.editor.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("LocalHub")
+
+        let url = app.textFields["mcp.editor.url"]
+        url.tap()
+        url.typeText("http://127.0.0.1:7740/mcp")
+
+        app.buttons["mcp.editor.save"].tap()
+        XCTAssertTrue(app.navigationBars["Add MCP server"].exists)
+
+        let errorText = app.staticTexts["Enter a Bearer token or scan the pairing QR code from your hub before saving."]
+        if !errorText.exists {
+            app.collectionViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(errorText.waitForExistence(timeout: 5))
+
+        let pairingInput = app.textFields["mcp.editor.pairingInput"]
+        if !pairingInput.isHittable {
+            app.collectionViews.firstMatch.swipeDown()
+        }
+        XCTAssertTrue(pairingInput.waitForExistence(timeout: 5))
+        pairingInput.tap()
+        pairingInput.typeText("vzrmcp://pair?url=http%3A%2F%2F127.0.0.1%3A7740%2Fmcp&token=vz-ui-test-002&name=AutoParsedHub")
+
+        app.buttons["mcp.editor.save"].tap()
+        XCTAssertTrue(app.staticTexts["AutoParsedHub"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testChatApprovalElicitationAndSamplingSheets() {
         let app = launch("mcp-chat", extra: ["-mcp-enabled"])
         XCTAssertTrue(app.buttons["qa.mcp.previewApproval"].waitForExistence(timeout: 10))

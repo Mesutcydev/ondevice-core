@@ -162,6 +162,45 @@ final class MCPServerStore: ObservableObject {
         servers.first { $0.id == id }
     }
 
+    func server(matchingEndpoint endpointURL: String) -> MCPServerConfiguration? {
+        guard let target = Self.canonicalEndpointKey(endpointURL) else { return nil }
+        return servers.first { Self.canonicalEndpointKey($0.endpointURL) == target }
+    }
+
+    nonisolated static func normalizedBearerToken(_ raw: String) -> String {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.caseInsensitiveCompare("bearer") == .orderedSame {
+            return ""
+        }
+        if trimmed.count >= 7, trimmed.prefix(7).caseInsensitiveCompare("bearer ") == .orderedSame {
+            trimmed = trimmed.dropFirst(7).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed
+    }
+
+    nonisolated private static func canonicalEndpointKey(_ raw: String) -> String? {
+        let candidate = (try? MCPValidation.validatedEndpoint(raw)) ?? URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let url = candidate,
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased() else {
+            return nil
+        }
+        let defaultPort = (scheme == "https") ? 443 : (scheme == "http" ? 80 : nil)
+        let portPart: String
+        if let port = url.port, port != defaultPort {
+            portPart = ":\(port)"
+        } else {
+            portPart = ""
+        }
+        var path = url.path
+        while path.count > 1 && path.hasSuffix("/") {
+            path.removeLast()
+        }
+        if path.isEmpty { path = "/" }
+        let queryPart = url.query.map { "?\($0)" } ?? ""
+        return "\(scheme)://\(host)\(portPart)\(path)\(queryPart)"
+    }
+
     func setEnabled(_ enabled: Bool) {
         guard enabled != isEnabled else { return }
         isEnabled = enabled
@@ -176,6 +215,11 @@ final class MCPServerStore: ObservableObject {
     func hasCredentials(for id: UUID) -> Bool {
         guard let stored = try? credentials.secrets(for: id) else { return false }
         return !stored.isEmpty
+    }
+
+    func hasBearerToken(for id: UUID) -> Bool {
+        guard let token = try? credentials.secrets(for: id)?.bearerToken else { return false }
+        return !token.isEmpty
     }
 
     func hasOAuthSession(for id: UUID) -> Bool {
@@ -244,7 +288,7 @@ final class MCPServerStore: ObservableObject {
         }
 
         if let bearerToken {
-            let trimmed = bearerToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = Self.normalizedBearerToken(bearerToken)
             if !trimmed.isEmpty {
                 guard MCPValidation.isValidHeaderValue(trimmed) else { throw MCPError.invalidHeader }
                 nextSecrets.bearerToken = trimmed

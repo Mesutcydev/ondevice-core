@@ -101,4 +101,27 @@ final class MCPClientTests: XCTestCase {
         XCTAssertEqual(redactions[0].kind, "secret:field")
         XCTAssertEqual(redactions[0].x2, 300)
     }
+
+    func testBearerTokenNormalizationAndAuthRequiredLabels() {
+        XCTAssertEqual(MCPServerStore.normalizedBearerToken("  Bearer pl-token-1 \n"), "pl-token-1")
+        XCTAssertEqual(MCPServerStore.normalizedBearerToken("bearer pl-token-2"), "pl-token-2")
+        XCTAssertEqual(MCPServerStore.normalizedBearerToken("pl-token-3"), "pl-token-3")
+
+        XCTAssertEqual(
+            MCPConnectionStatus.authRequired(nil).displayLabel(authMode: .oauth21, hasCredentials: false),
+            "Sign in required"
+        )
+        XCTAssertEqual(
+            MCPConnectionStatus.authRequired(nil).displayLabel(authMode: .bearerToken, hasCredentials: false),
+            "Bearer token required"
+        )
+        XCTAssertEqual(
+            MCPConnectionStatus.authRequired(nil).displayLabel(authMode: .bearerToken, hasCredentials: true),
+            "Token rejected — update token"
+        )
+        XCTAssertEqual(
+            MCPConnectionStatus.authRequired(nil).displayLabel(authMode: .none, hasCredentials: false),
+            "Authentication required"
+        )
+    }
 }

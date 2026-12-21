@@ -949,6 +949,139 @@ final class MCPClientContractTests: XCTestCase {
         XCTAssertFalse(output.description.isEmpty)
     }
 
+    func testBearerTokenNormalizationAndEndpointMatching() throws {
+        XCTAssertEqual(MCPServerStore.normalizedBearerToken("  Bearer vz-abc-123  \n"), "vz-abc-123")
+        XCTAssertEqual(MCPServerStore.normalizedBearerToken("bearer   tok-99"), "tok-99")
+        XCTAssertEqual(MCPServerStore.normalizedBearerToken("  raw-token  "), "raw-token")
+        XCTAssertEqual(MCPServerStore.normalizedBearerToken("Bearer "), "")
+
+        let defaults = UserDefaults(suiteName: "mcp-endpoint-match-contract")!
+        defaults.removePersistentDomain(forName: "mcp-endpoint-match-contract")
+        let store = MCPServerStore(defaults: defaults, credentials: MCPReviewCredentials())
+        let server = MCPServerConfiguration(
+            name: "vzrmcp",
+            endpointURL: "http://192.168.1.42:7740/mcp/",
+            authMode: .bearerToken
+        )
+        try store.save(server, bearerToken: "Bearer vz-stored-1")
+        XCTAssertTrue(store.hasBearerToken(for: server.id))
+        XCTAssertEqual(try store.secrets(for: server.id)?.bearerToken, "vz-stored-1")
+        XCTAssertEqual(store.server(matchingEndpoint: "http://192.168.1.42:7740/mcp")?.id, server.id)
+        XCTAssertEqual(store.server(matchingEndpoint: "HTTP://192.168.1.42:7740/mcp")?.id, server.id)
+        XCTAssertNil(store.server(matchingEndpoint: "http://192.168.1.42:7741/mcp"))
+    }
+
+    func testAuthRequiredDisplayLabelsByAuthMode() {
+        let oauthChallenge = MCPWWWAuthenticateChallenge(
+            resourceMetadataURL: URL(string: "https://mcp.example.com/.well-known/oauth-protected-resource")
+        )
+        XCTAssertEqual(
+            MCPConnectionStatus.authRequired(nil).displayLabel(authMode: .oauth21, hasCredentials: false),
+            "Sign in required"
+        )
+        XCTAssertEqual(
+            MCPConnectionStatus.authRequired(oauthChallenge).displayLabel(authMode: .bearerToken, hasCredentials: true),
+            "Sign in required"
+        )
+        XCTAssertEqual(
+            MCPConnectionStatus.authRequired(nil).displayLabel(authMode: .bearerToken, hasCredentials: false),
+            "Bearer token required"
+        )
+        XCTAssertEqual(
+            MCPConnectionStatus.authRequired(nil).displayLabel(authMode: .bearerToken, hasCredentials: true),
+            "Token rejected — update token"
+        )
+        XCTAssertEqual(
+            MCPConnectionStatus.authRequired(nil).displayLabel(authMode: .none, hasCredentials: false),
+            "Authentication required"
+        )
+    }
+
+    @MainActor
+    func testVzrmcpMissingTokenShowsBearerPromptThenRecoversAfterNormalizedSave() async throws {
+        let endpoint = "http://127.0.0.1:7740/mcp"
+        let expectedAuth = "Bearer vz-test-123"
+        MCPReviewURLProtocol.state.reset { request in
+            if request.httpMethod == "POST", request.url?.path == "/mcp" {
+                let authHeader = request.value(forHTTPHeaderField: "Authorization")
+                guard authHeader == expectedAuth else {
+                    return MCPReviewURLProtocol.json(["error": "Bearer token required"], status: 401)
+                }
+                guard let body = request.httpBody,
+                      let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+                      let method = obj["method"] as? String else {
+                    return .init(status: 202, headers: [:], body: Data())
+                }
+                let id = obj["id"] ?? 1
+                switch method {
+                case "server/discover":
+                    return MCPReviewURLProtocol.json([
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": ["code": -32601, "message": "Unknown MCP method"],
+                    ])
+                case "initialize":
+                    return MCPReviewURLProtocol.json([
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": [
+                            "protocolVersion": "2025-11-25",
+                            "capabilities": ["tools": [:]],
+                            "serverInfo": ["name": "vzrmcp", "version": "1.0.0"],
+                        ],
+                    ], headers: ["Mcp-Session-Id": "vzrmcp-session-test"])
+                case "notifications/initialized":
+                    return .init(status: 202, headers: [:], body: Data())
+                case "tools/list":
+                    return MCPReviewURLProtocol.json([
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": ["tools": [["name": "vm_status", "description": "Check VM", "inputSchema": ["type": "object"]]]],
+                    ])
+                default:
+                    return MCPReviewURLProtocol.json(["jsonrpc": "2.0", "id": id, "result": [:]])
+                }
+            }
+            return .init(status: 404, headers: [:], body: Data())
+        }
+
+        let suiteName = "mcp-vzrmcp-recovery-contract"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let store = MCPServerStore(defaults: defaults, credentials: MCPReviewCredentials())
+        store.setEnabled(true)
+        let server = MCPServerConfiguration(name: "vzrmcp", endpointURL: endpoint, transport: .streamableHTTP, authMode: .bearerToken)
+        try store.save(server)
+        try store.acceptConsent(for: server.id, fingerprint: server.privacyFingerprint)
+
+        let workspace = MCPWorkspaceService(
+            store: store,
+            oauth: MCPOAuthManager(configuration: MCPReviewURLProtocol.configuration()),
+            sessionConfiguration: MCPReviewURLProtocol.configuration()
+        )
+        await workspace.connect(serverID: server.id)
+        guard case .authRequired(nil) = workspace.state(for: server.id).status else {
+            return XCTFail("Expected .authRequired(nil), got \(workspace.state(for: server.id).status)")
+        }
+        XCTAssertEqual(
+            workspace.state(for: server.id).status.displayLabel(
+                authMode: server.authMode,
+                hasCredentials: store.hasCredentials(for: server.id)
+            ),
+            "Bearer token required"
+        )
+
+        let consentedServer = try XCTUnwrap(store.server(server.id))
+        try store.save(consentedServer, bearerToken: "Bearer vz-test-123")
+        workspace.clearAuthRequired(serverID: server.id)
+        XCTAssertEqual(workspace.state(for: server.id).status, .disconnected)
+
+        await workspace.connect(serverID: server.id)
+        XCTAssertEqual(workspace.state(for: server.id).status, .connected)
+        XCTAssertEqual(workspace.state(for: server.id).protocolVersion, .v2025_11_25)
+        XCTAssertEqual(workspace.state(for: server.id).tools.first?.name, "vm_status")
+    }
+
     // MARK: - Helpers
 
     private func makeConsentedServer(url: String, allowElicitation: Bool = true) -> MCPServerConfiguration {

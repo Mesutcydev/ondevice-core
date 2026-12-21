@@ -395,11 +395,16 @@ struct ContentView: View {
             ModelDownloadCenterView()
         }
         .sheet(item: $bridge.pendingMCPPairing) { pairing in
+            let existing = MCPServerStore.shared.server(matchingEndpoint: pairing.endpointURL)
+            let fallbackAuth: MCPAuthMode = pairing.bearerToken?.isEmpty == false ? .bearerToken : .none
             MCPServerEditorView(
                 store: .shared,
-                initial: MCPServerConfiguration(transport: .streamableHTTP, authMode: pairing.bearerToken == nil ? .none : .bearerToken),
+                initial: existing ?? MCPServerConfiguration(transport: .streamableHTTP, authMode: fallbackAuth),
                 prefilledPairing: pairing,
-                enableStoreOnSave: true
+                enableStoreOnSave: true,
+                onSaved: { savedID in
+                    mcpWorkspace.clearAuthRequired(serverID: savedID)
+                }
             )
         }
         .alert("Import failed", item: $modelImportError) { _ in

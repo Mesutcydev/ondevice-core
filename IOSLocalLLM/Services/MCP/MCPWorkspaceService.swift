@@ -20,6 +20,17 @@ nonisolated enum MCPConnectionStatus: Equatable, Sendable {
         }
     }
 
+    func displayLabel(authMode: MCPAuthMode, hasCredentials: Bool) -> String {
+        guard case .authRequired(let challenge) = self else { return label }
+        if authMode == .oauth21 || challenge?.resourceMetadataURL != nil {
+            return "Sign in required"
+        }
+        if authMode == .bearerToken {
+            return hasCredentials ? "Token rejected — update token" : "Bearer token required"
+        }
+        return "Authentication required"
+    }
+
     var isConnected: Bool {
         if case .connected = self { return true }
         return false
@@ -328,6 +339,12 @@ final class MCPWorkspaceService: ObservableObject {
         guard let config = store.server(serverID) else { throw MCPError.notConnected }
         _ = try await oauth.authorize(server: config, challenge: challenge, store: store, authorizer: authorizer)
         await connect(serverID: serverID)
+    }
+
+    func clearAuthRequired(serverID: UUID) {
+        if case .authRequired = state(for: serverID).status {
+            updateState(serverID) { $0.status = .disconnected }
+        }
     }
 
     func disconnect(serverID: UUID, terminateSession: Bool = true) async {

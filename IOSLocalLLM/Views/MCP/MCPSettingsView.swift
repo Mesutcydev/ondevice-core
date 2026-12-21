@@ -6,7 +6,13 @@ struct MCPSettingsView: View {
     @ObservedObject var workspace: MCPWorkspaceService = .shared
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var colorScheme
-    @State private var editing: MCPServerConfiguration?
+    private struct EditorTarget: Identifiable {
+        let id = UUID()
+        let server: MCPServerConfiguration
+        let autoOpenQR: Bool
+    }
+
+    @State private var editing: EditorTarget?
     @State private var error: String?
     @State private var consentTarget: MCPServerConfiguration?
 
@@ -70,7 +76,7 @@ struct MCPSettingsView: View {
                         .padding(ODLayout.settingsPageInset)
                         .accessibilityIdentifier("mcp.server.\(server.id)")
                         .contextMenu {
-                            Button("Edit server") { editing = server }
+                            Button("Edit server") { editing = EditorTarget(server: server, autoOpenQR: false) }
                             Button("Delete server", role: .destructive) { delete(server) }
                         }
                     }
@@ -82,12 +88,15 @@ struct MCPSettingsView: View {
                 footer: "Tokens, custom headers, and OAuth sessions stay exclusively in device-only Keychain. Saving a server never sends a network request."
             ) {
                 MCPActionRow(title: "Add MCP server", symbol: "plus") {
-                    editing = MCPServerConfiguration()
+                    editing = EditorTarget(server: MCPServerConfiguration(), autoOpenQR: false)
                 }
                 .accessibilityIdentifier("mcp.servers.add")
                 MCPRule()
                 MCPActionRow(title: "Scan QR / Pair local hub", symbol: "qrcode.viewfinder") {
-                    editing = MCPServerConfiguration(transport: .streamableHTTP, authMode: .bearerToken)
+                    editing = EditorTarget(
+                        server: MCPServerConfiguration(transport: .streamableHTTP, authMode: .bearerToken),
+                        autoOpenQR: MCPQRScannerSheet.isAvailable
+                    )
                 }
                 .accessibilityIdentifier("mcp.servers.pair")
             }
@@ -99,10 +108,17 @@ struct MCPSettingsView: View {
         .navigationTitle("MCP servers")
         .navigationBarTitleDisplayMode(.inline)
         .modifier(MCPPageStyle())
-        .sheet(item: $editing) { server in
-            MCPServerEditorView(store: store, initial: server)
-                .dynamicTypeSize(typeSize)
-                .preferredColorScheme(colorScheme)
+        .sheet(item: $editing) { target in
+            MCPServerEditorView(
+                store: store,
+                initial: target.server,
+                startWithQRScanner: target.autoOpenQR,
+                onSaved: { savedID in
+                    workspace.clearAuthRequired(serverID: savedID)
+                }
+            )
+            .dynamicTypeSize(typeSize)
+            .preferredColorScheme(colorScheme)
         }
         .sheet(item: $consentTarget) { server in
             MCPServerConsentSheet(server: server) {
@@ -125,7 +141,7 @@ struct MCPSettingsView: View {
         if state.status.isConnected {
             return "Connected · \(state.tools.count) tools · \(state.resources.count) resources · \(state.prompts.count) prompts"
         }
-        return "\(state.status.label) · \(server.endpointHost)"
+        return "\(state.status.displayLabel(authMode: server.authMode, hasCredentials: store.hasCredentials(for: server.id))) · \(server.endpointHost)"
     }
 
     private func delete(_ server: MCPServerConfiguration) {
@@ -162,10 +178,13 @@ struct MCPServerEditorView: View {
     @State private var pairingInput = ""
     @State private var pairingStatus: String?
     @State private var showQRScanner = false
+    @State private var didAutoOpenQR = false
     @State private var error: String?
 
     private let original: MCPServerConfiguration
     private let enableStoreOnSave: Bool
+    private let startWithQRScanner: Bool
+    private let onSaved: ((UUID) -> Void)?
 
     private struct HeaderRow: Identifiable, Equatable {
         let id = UUID()
@@ -176,11 +195,15 @@ struct MCPServerEditorView: View {
     init(store: MCPServerStore,
          initial: MCPServerConfiguration,
          prefilledPairing: MCPPairingReviewRequest? = nil,
-         enableStoreOnSave: Bool = false) {
+         enableStoreOnSave: Bool = false,
+         startWithQRScanner: Bool = false,
+         onSaved: ((UUID) -> Void)? = nil) {
         self.store = store
         self.original = initial
         self.isNew = store.server(initial.id) == nil
         self.enableStoreOnSave = enableStoreOnSave
+        self.startWithQRScanner = startWithQRScanner
+        self.onSaved = onSaved
         _name = State(initialValue: prefilledPairing?.name ?? initial.name)
         _endpointURL = State(initialValue: prefilledPairing?.endpointURL ?? initial.endpointURL)
         _transport = State(initialValue: prefilledPairing != nil ? .streamableHTTP : initial.transport)
@@ -209,36 +232,36 @@ struct MCPServerEditorView: View {
                     MCPNearbyDiscoverySection { endpoint in
                         applyDiscoveredEndpoint(name: endpoint.name, url: endpoint.url, packs: endpoint.packs)
                     }
+                }
 
-                    ODSettingsSection(
-                        title: "Pair via link or QR",
-                        footer: "Accepts vzrmcp://pair?…, mcp://pair?…, QR JSON, or a direct HTTP(S) URL. Private-LAN HTTP and HTTPS only."
-                    ) {
-                        HStack(spacing: StudioSpacing.s) {
-                            TextField("vzrmcp://pair?… or QR JSON", text: $pairingInput)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .accessibilityIdentifier("mcp.editor.pairingInput")
-                            Button("Parse") {
-                                applyPairingInput(pairingInput)
-                            }
-                            .font(.caption.weight(.semibold))
-                            .disabled(pairingInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .accessibilityIdentifier("mcp.editor.pairingParse")
+                ODSettingsSection(
+                    title: "Pair via link or QR",
+                    footer: "Accepts vzrmcp://pair?…, mcp://pair?…, QR JSON, or a direct HTTP(S) URL. Private-LAN HTTP and HTTPS only."
+                ) {
+                    HStack(spacing: StudioSpacing.s) {
+                        TextField("vzrmcp://pair?… or QR JSON", text: $pairingInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("mcp.editor.pairingInput")
+                        Button("Parse") {
+                            applyPairingInput(pairingInput)
                         }
-                        .padding(ODLayout.settingsPageInset)
+                        .font(.caption.weight(.semibold))
+                        .disabled(pairingInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("mcp.editor.pairingParse")
+                    }
+                    .padding(ODLayout.settingsPageInset)
+                    MCPRule()
+                    MCPActionRow(title: "Scan QR code", symbol: "qrcode.viewfinder") {
+                        showQRScanner = true
+                    }
+                    .accessibilityIdentifier("mcp.editor.scanQR")
+                    if let pairingStatus {
                         MCPRule()
-                        MCPActionRow(title: "Scan QR code", symbol: "qrcode.viewfinder") {
-                            showQRScanner = true
-                        }
-                        .accessibilityIdentifier("mcp.editor.scanQR")
-                        if let pairingStatus {
-                            MCPRule()
-                            Text(pairingStatus)
-                                .font(.caption)
-                                .foregroundStyle(ODPalette.secondary)
-                                .padding(ODLayout.settingsPageInset)
-                        }
+                        Text(pairingStatus)
+                            .font(.caption)
+                            .foregroundStyle(ODPalette.secondary)
+                            .padding(ODLayout.settingsPageInset)
                     }
                 }
 
@@ -380,37 +403,54 @@ struct MCPServerEditorView: View {
                         .accessibilityIdentifier("mcp.editor.save")
                 }
             }
+            .onAppear {
+                if startWithQRScanner && !didAutoOpenQR {
+                    didAutoOpenQR = true
+                    showQRScanner = true
+                }
+            }
             .sheet(isPresented: $showQRScanner) {
                 MCPQRScannerSheet { payload, validatedURL in
                     name = payload.name
                     endpointURL = validatedURL.absoluteString
                     transport = .streamableHTTP
-                    if let token = payload.bearerToken, !token.isEmpty {
+                    let token = MCPServerStore.normalizedBearerToken(payload.bearerToken ?? "")
+                    if !token.isEmpty {
                         authMode = .bearerToken
                         bearerToken = token
+                        clearBearer = false
+                        pairingStatus = "Loaded pairing code with Bearer token for \(payload.name). Tap Save."
+                    } else {
+                        pairingStatus = "Loaded \(payload.name) without a token. Enter a Bearer token if your hub requires authentication."
                     }
-                    pairingStatus = "Loaded pairing payload for \(payload.name)."
                     error = nil
                 }
             }
         }
     }
 
-    private func applyPairingInput(_ raw: String) {
+    @discardableResult
+    private func applyPairingInput(_ raw: String) -> Bool {
         guard let parsed = LocalMCPKitBridge.parsePairing(raw) else {
             error = "Could not parse pairing link or QR payload. Use HTTPS or a trusted private-LAN HTTP URL."
             pairingStatus = nil
-            return
+            return false
         }
         name = parsed.payload.name
         endpointURL = parsed.validatedURL.absoluteString
         transport = .streamableHTTP
-        if let token = parsed.payload.bearerToken, !token.isEmpty {
+        let token = MCPServerStore.normalizedBearerToken(parsed.payload.bearerToken ?? "")
+        if !token.isEmpty {
             authMode = .bearerToken
             bearerToken = token
+            clearBearer = false
+            pairingStatus = "Loaded pairing payload with Bearer token for \(parsed.payload.name). Tap Save."
+        } else {
+            pairingStatus = "Loaded \(parsed.payload.name) without a token. Enter a Bearer token if your hub requires authentication."
         }
-        pairingStatus = "Loaded \(parsed.payload.name). Review details and tap Save."
+        pairingInput = ""
         error = nil
+        return true
     }
 
     private func applyDiscoveredEndpoint(name discoveredName: String, url: URL, packs: [String]) {
@@ -421,6 +461,9 @@ struct MCPServerEditorView: View {
         name = discoveredName
         endpointURL = validated.absoluteString
         transport = .streamableHTTP
+        if discoveredName.lowercased().contains("vzrmcp") && authMode == .none {
+            authMode = .bearerToken
+        }
         pairingStatus = packs.isEmpty
             ? "Selected \(discoveredName). Probing capabilities…"
             : "Selected \(discoveredName) (\(packs.joined(separator: ", "))). Probing capabilities…"
@@ -430,15 +473,39 @@ struct MCPServerEditorView: View {
                 return
             }
             guard endpointURL == validated.absoluteString else { return }
+            let hasEnteredToken = !MCPServerStore.normalizedBearerToken(bearerToken).isEmpty
+            let hasSavedToken = !isNew && store.hasBearerToken(for: original.id)
             if info.authRequired && authMode == .none {
                 authMode = .bearerToken
+            } else if !info.authRequired && authMode == .bearerToken && !hasEnteredToken && !hasSavedToken {
+                authMode = .none
             }
             let packLabel = info.enabledPacks.isEmpty ? "none" : info.enabledPacks.joined(separator: ", ")
-            pairingStatus = "Found \(info.toolCount) tools (\(packLabel)). \(info.authRequired ? "Bearer token required." : "No token required.")"
+            if info.authRequired {
+                pairingStatus = "Found \(info.toolCount) tools (\(packLabel)). Bearer token required — scan the pairing QR code or paste the token from \(discoveredName) before saving."
+            } else {
+                pairingStatus = "Found \(info.toolCount) tools (\(packLabel)). No token required."
+            }
         }
     }
 
     private func save() {
+        if !pairingInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard applyPairingInput(pairingInput) else { return }
+        }
+
+        let normalizedToken = MCPServerStore.normalizedBearerToken(bearerToken)
+        let validatedEndpointString = try? MCPValidation.validatedEndpoint(endpointURL).absoluteString
+        let keepsExistingBearer = !isNew
+            && !clearBearer
+            && original.authMode == .bearerToken
+            && validatedEndpointString == original.endpointURL
+            && store.hasBearerToken(for: original.id)
+        if authMode == .bearerToken && normalizedToken.isEmpty && !keepsExistingBearer {
+            error = "Enter a Bearer token or scan the pairing QR code from your hub before saving."
+            return
+        }
+
         var config = original
         config.name = name
         config.endpointURL = endpointURL
@@ -465,7 +532,7 @@ struct MCPServerEditorView: View {
         do {
             try store.save(
                 config,
-                bearerToken: authMode == .bearerToken ? bearerToken : nil,
+                bearerToken: authMode == .bearerToken ? normalizedToken : nil,
                 customHeaders: headersMap,
                 oauthClientSecret: authMode == .oauth21 ? oauthClientSecret : nil,
                 clearBearer: clearBearer
@@ -473,6 +540,7 @@ struct MCPServerEditorView: View {
             if enableStoreOnSave && !store.isEnabled {
                 store.setEnabled(true)
             }
+            onSaved?(config.id)
             dismiss()
         } catch {
             self.error = MCPError.safeMessage(error)

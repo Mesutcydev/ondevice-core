@@ -148,7 +148,7 @@ struct MCPChatPickerSheet: View {
                                         title: server.name,
                                         subtitle: serverState.status.isConnected
                                             ? "Connected · \(serverState.tools.count) tools"
-                                            : serverState.status.label,
+                                            : serverState.status.displayLabel(authMode: server.authMode, hasCredentials: store.hasCredentials(for: server.id)),
                                         symbol: "puzzlepiece.extension"
                                     )
                                 }

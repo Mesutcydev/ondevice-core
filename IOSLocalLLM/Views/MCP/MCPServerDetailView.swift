@@ -96,7 +96,14 @@ struct MCPServerDetailView: View {
             }
         }
         .sheet(item: $editingServer) { config in
-            MCPServerEditorView(store: store, initial: config)
+            MCPServerEditorView(
+                store: store,
+                initial: config,
+                onSaved: { savedID in
+                    workspace.clearAuthRequired(serverID: savedID)
+                    errorMessage = nil
+                }
+            )
         }
         .sheet(item: $consentServer) { config in
             MCPServerConsentSheet(server: config) {
@@ -157,7 +164,8 @@ struct MCPServerDetailView: View {
         ODSettingsSection(title: "Connection") {
             VStack(alignment: .leading, spacing: StudioSpacing.s) {
                 HStack {
-                    Text(state.status.label).font(.subheadline.weight(.semibold))
+                    Text(state.status.displayLabel(authMode: server.authMode, hasCredentials: store.hasCredentials(for: server.id)))
+                        .font(.subheadline.weight(.semibold))
                     Spacer()
                     if let version = state.protocolVersion {
                         Text(version.displayName)
@@ -228,6 +236,17 @@ struct MCPServerDetailView: View {
                     }
                 }
                 .accessibilityIdentifier("mcp.detail.connect")
+            }
+
+            if case .authRequired = state.status, server.authMode != .oauth21 {
+                MCPRule()
+                MCPActionRow(
+                    title: store.hasCredentials(for: serverID) ? "Update Bearer token or scan QR" : "Add Bearer token or scan QR",
+                    symbol: "key.fill"
+                ) {
+                    editingServer = server
+                }
+                .accessibilityIdentifier("mcp.detail.updateToken")
             }
 
             if server.authMode == .oauth21 {
