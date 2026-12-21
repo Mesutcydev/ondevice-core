@@ -9,6 +9,8 @@ packages:
     path: ../../Packages/OnDeviceUI
   LocalMCPKit:
     path: ../../Packages/LocalMCPKit
+  OmarchySplashKit:
+    path: ../../Packages/OmarchySplashKit
 settings:
   base:
     SWIFT_VERSION: '5.0'
@@ -159,6 +161,8 @@ targets:
       - package: OnDeviceUI
       - package: LocalMCPKit
         product: LocalMCPKit
+      - package: OmarchySplashKit
+        product: OmarchySplashKit
       - target: DownloadActivityReviewExtension
         embed: true
     settings:

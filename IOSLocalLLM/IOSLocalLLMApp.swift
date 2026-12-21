@@ -1,5 +1,6 @@
 import CoreSpotlight
 import MLXVLM
+import OmarchySplashKit
 import SwiftUI
 import OnDeviceUI
 
@@ -41,16 +42,11 @@ struct IOSLocalLLMApp: App {
             StudioPageBackground()
             ContentView()
             ToastOverlayView()
-            if isShowingSplash {
-                BootSplashView {
-                    withAnimation(.easeOut(duration: 0.3)) {
-                        isShowingSplash = false
-                    }
-                }
-                .transition(.opacity)
-                .zIndex(100)
-            }
         }
+        .omarchySplashOverlay(
+            isPresented: $isShowingSplash,
+            configuration: LaunchSplash.configuration
+        )
         .onOpenURL { url in
             AppBridge.shared.handleIncomingURL(url)
         }

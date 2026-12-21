@@ -1,3 +1,4 @@
+import OmarchySplashKit
 import SwiftUI
 import OnDeviceUI
 
@@ -54,9 +55,14 @@ struct NativeUIReviewApp: App {
                 } else if fixture.screen == "onboarding" {
                     OnboardingOnePager(onFinish: {}).preferredColorScheme(fixture.dark ? .dark : .light)
                 } else if fixture.screen == "splash" {
-                    // Static hold (no-op finish) so renders capture the lockup.
-                    BootSplashView(onFinished: {})
-                        .preferredColorScheme(fixture.dark ? .dark : .light)
+                    if fixture.splashOverlay {
+                        SplashOverlayReview()
+                            .preferredColorScheme(fixture.dark ? .dark : .light)
+                    } else {
+                        // Static hold or scrubbed frame so renders capture the animation.
+                        BootSplashView(scrubProgress: fixture.splashProgress, onFinished: {})
+                            .preferredColorScheme(fixture.dark ? .dark : .light)
+                    }
                 } else if fixture.screen == "import-picker" {
                     ModelImportPickerReview()
                 } else if fixture.screen == "share-receipt" {
@@ -115,6 +121,29 @@ struct NativeUIReviewApp: App {
             .dynamicTypeSize(argsLargeType ? .accessibility3 : .large)
             .frame(width: fixture.probeWidth)
         }
+    }
+}
+
+private struct SplashOverlayReview: View {
+    @State private var showSplash = true
+
+    var body: some View {
+        ZStack {
+            Color(.systemBackground).ignoresSafeArea()
+            VStack(spacing: 12) {
+                Text("Token AI")
+                    .font(.largeTitle.weight(.bold))
+                Text("Splash overlay dismissed")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("splash.overlay.revealed")
+        }
+        .omarchySplashOverlay(
+            isPresented: $showSplash,
+            configuration: LaunchSplash.configuration
+        )
     }
 }
 
@@ -184,6 +213,8 @@ final class ReviewFixture: ObservableObject {
     @Published var lastAction = "None"
     @Published var downloadsPresented = false
     let screen: String
+    let splashProgress: Double?
+    let splashOverlay: Bool
     let homeVariant: String
     let dark: Bool
     let compact: Bool
@@ -231,6 +262,8 @@ final class ReviewFixture: ObservableObject {
             LocalizationService.shared.setLanguage(language)
         }
         screen = value("-screen") ?? "composer"
+        splashProgress = value("-splash-progress").flatMap(Double.init)
+        splashOverlay = args.contains("-splash-overlay")
         if screen == "quantization-settings", args.contains("-reset-turboquant-setting") {
             UserDefaults.standard.removeObject(forKey: MLXAssistantKVCachePolicy.preferenceKey)
         }

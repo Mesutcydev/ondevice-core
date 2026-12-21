@@ -54,6 +54,9 @@ packages:
     # Zero-dependency Streamable HTTP MCP client, _mcp._tcp Bonjour discovery,
     # and vzrmcp pairing/approval models.
     path: Packages/LocalMCPKit
+  OmarchySplashKit:
+    # Configurable 120Hz Omarchy block-art launch splash animations and overlay.
+    path: Packages/OmarchySplashKit
 
 settings:
   base:
@@ -265,7 +268,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLM/IOSLocalLLM.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "152"
+        CURRENT_PROJECT_VERSION: "153"
         # Release uses public-distribution entitlements. PCC is optional and
         # requires Apple's managed grant; the App Store script can select the
         # PCC variant without overriding the share extension's entitlements.
@@ -355,6 +358,8 @@ targets:
         product: VoiceAgentOrb
       - package: LocalMCPKit
         product: LocalMCPKit
+      - package: OmarchySplashKit
+        product: OmarchySplashKit
       - package: mlx-swift-lm
         product: MLXLLM
       - package: mlx-swift-lm
@@ -612,7 +617,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "152"
+        CURRENT_PROJECT_VERSION: "153"
         APPLICATION_EXTENSION_API_ONLY: YES
         # Follows the main target so the share sheet presents the same
         # extension on iPad as on iPhone.
@@ -649,7 +654,7 @@ targets:
         INFOPLIST_FILE: DownloadActivityExtension/Info.plist
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "152"
+        CURRENT_PROJECT_VERSION: "153"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1"
