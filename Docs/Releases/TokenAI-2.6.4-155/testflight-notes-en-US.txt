@@ -1,0 +1,7 @@
+What to test in Token AI 2.6.4 (build 155):
+
+LFM3 DFLASH2 MOBILE METAL OPTIMIZATIONS:
+• Single-tile MMA depth on iOS: draft_n_max tuned from 15 → 7 (n_rs_seq=8) so both the 8-token verify batch and 8-token draft block stay on a single 8-row Metal MMA tile, halving 128K lm_head and radix top-k work on iPhone (Mac Catalyst keeps draft_n_max=15 / n_rs_seq=16).
+• Verify-before-inject: DFlash2 now verifies the target batch first and injects only the accepted tokens into the draft context, removing wasted injections and per-step draft KV rollback.
+• Per-step timing telemetry: "GGUF DFlash2 stats" in Diagnostics now reports nMax and ms/step for draft, verify, sample, and inject so bottlenecks can be measured directly on device.
+• Includes all build 154 LFM3 DFlash2 Download Library entries and build 153 OmarchySplashKit launch splash.
