@@ -1208,6 +1208,7 @@ struct CodingAssistantView: View {
         restorePresentation(nil)
         UserDefaults.standard.removeObject(forKey: "chat.lastConversationID")
         restoreDefaultModelForNewConversation()
+        assistant.refreshGGUFSystemPrewarmIfIdle()
     }
 
     /// "Delete conversation" used to call `clearConversation()`, which saves the

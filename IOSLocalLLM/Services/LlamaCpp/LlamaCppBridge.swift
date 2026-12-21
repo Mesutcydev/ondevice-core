@@ -1169,15 +1169,15 @@ final class LlamaCppVLM: @unchecked Sendable {
         )
     }
 
-    /// Single-tile speculative width: Metal 4 Apple 10+ devices route
-    /// `ne11 = 4..16` through `kernel_mul_mm_tensor16_*` (`NRB = 16`), unlocking
-    /// the full `draft_n_max = 15` block; pre-Metal-4 iPhones stay on
-    /// `draft_n_max = 7` (`rt = 1` MMA, `GGML_METAL_MMA_TILE_ROWS = 8`).
+    /// Single 8-row Metal MMA tile on iOS (`GGML_METAL_MMA_TILE_ROWS = 8` in
+    /// ggml-metal-common.cpp): `draft_n_max = 7` keeps both the 8-token verify
+    /// batch and 8-token draft block on `rt = 1` (`mul_mv_mma`), outperforming
+    /// `rt = 2` and `tensor16` (build 158 regression) on iPhone GPUs.
     private static var defaultDFlash2DraftMax: Int32 {
         #if targetEnvironment(macCatalyst)
         15
         #else
-        tokai_spec_has_metal4_tensor() != 0 ? 15 : 7
+        7
         #endif
     }
 
