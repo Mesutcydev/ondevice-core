@@ -1,0 +1,9 @@
+What to test in Token AI 2.6.4 (build 154):
+
+LFM3 DFLASH2 SPECULATIVE DECODING & DOWNLOAD LIBRARY:
+• Two new optional companion drafters are now in the Download Library (Models → Discover → Tools):
+  – LFM3 1.7B DFlash2 Drafter (Q4_0, ~232 MB) for LFM3 1.7B (QAD 4-bit)
+  – LFM3 VL 2B DFlash2 Drafter (Q4_0, ~232 MB) for LFM3 VL 2B (QAD 4-bit)
+• Drafters install under Documents/Drafters/ and activate automatically on Metal when their matching LFM3 model runs (automatically disabled on CPU, Low Power Mode, serious/critical thermals, or <700 MB spare memory).
+• Both drafters are pinned to verified Hugging Face revisions with bundled LFM Open License v1.0 notices.
+• Includes all build 153 OmarchySplashKit TOKEN launch splash and build 152 MCP tool improvements.
