@@ -42,8 +42,11 @@ shim_patch="${repository_root}/Patches/llama.cpp-b13145-tokai-spec-shim.patch"
 # carrier tensors + per-family strided views, bounded load prefetch. Activates
 # only for GGUFs declaring les.moe.layout (minicpm5_moe / qwen4exp).
 les_patch="${repository_root}/Patches/llama.cpp-b13145-les-inplace.patch"
+# Metal 4 few-row tensor16 kernels (NRB=16, NRA=64) for speculative drafting
+# & verification + O(|token_count|) direct-indexed repetition penalties fast path.
+tensor16_patch="${repository_root}/Patches/llama.cpp-b13145-metal4-tensor16-fast-penalties.patch"
 commit="efa8709c5421c9c9303aeab8e3a30efa5534c118"
-release="b13145+ptq1_0+apple-moe-prefill+les-inplace"
+release="b13145+ptq1_0+apple-moe-prefill+les-inplace+tensor16"
 source_sha256="af90706edad17f268e2213bd59de7ac8de953df4fde6f8755ef217f13d36ced4"
 cache_dir="${repository_root}/build/qwen4-port/cache"
 tree="${QWEN4_TREE:-${repository_root}/build/qwen4-port/llama.cpp}"
@@ -74,6 +77,18 @@ check_tree() {
   }
   git -C "$tree" apply --reverse --check "$les_patch" >/dev/null 2>&1 || {
     echo "error: $tree does not carry the LES in-place patch; run with --from-scratch" >&2
+    exit 1
+  }
+  git -C "$tree" apply --reverse --check "$tensor16_patch" >/dev/null 2>&1 || {
+    echo "error: $tree does not carry the Metal 4 tensor16/fast-penalties patch; run with --from-scratch" >&2
+    exit 1
+  }
+  grep -q 'kernel_mul_mm_tensor16_q4_0_f32' "${tree}/ggml/src/ggml-metal/kernels/mul_mm_tensor.metal" || {
+    echo "error: mul_mm_tensor.metal is missing kernel_mul_mm_tensor16_q4_0_f32" >&2
+    exit 1
+  }
+  grep -q 'tokai_spec_has_metal4_tensor' "${tree}/tools/mtmd/tokai-spec-shim.h" || {
+    echo "error: tokai-spec-shim.h is missing tokai_spec_has_metal4_tensor" >&2
     exit 1
   }
   [[ -f "${tree}/src/llama-moe-experts.cpp" ]] || {
@@ -136,6 +151,14 @@ check_artifact() {
     echo "error: shipped device slice is missing the tokai_spec MTP shim symbols" >&2
     exit 1
   }
+  xcrun nm -gU "${xcf}/ios-arm64/llama.framework/llama" 2>/dev/null | grep -q '_tokai_spec_has_metal4_tensor' || {
+    echo "error: shipped device slice is missing _tokai_spec_has_metal4_tensor" >&2
+    exit 1
+  }
+  LC_ALL=C grep -aq 'kernel_mul_mm_tensor16_q4_0_f32' "${xcf}/ios-arm64/llama.framework/llama" || {
+    echo "error: shipped device slice is missing embedded kernel_mul_mm_tensor16_q4_0_f32" >&2
+    exit 1
+  }
   [[ -f "${dest}/runtime-version.json" ]] || {
     echo "error: missing runtime stamp ${dest}/runtime-version.json" >&2
     exit 1
@@ -155,6 +178,7 @@ checks = {
     "wait_patch": "wait_patch_sha256",
     "shim_patch": "shim_patch_sha256",
     "les_patch": "les_patch_sha256",
+    "tensor16_patch": "tensor16_patch_sha256",
 }
 for key, sha_key in checks.items():
     rel = stamp.get(key)
@@ -175,12 +199,13 @@ PY
 }
 
 write_stamp() {
-  local sha perf_sha wait_sha shim_sha les_sha
+  local sha perf_sha wait_sha shim_sha les_sha tensor16_sha
   sha="$(shasum -a 256 "$patch" | cut -d' ' -f1)"
   perf_sha="$(shasum -a 256 "$perf_patch" | cut -d' ' -f1)"
   wait_sha="$(shasum -a 256 "$wait_patch" | cut -d' ' -f1)"
   shim_sha="$(shasum -a 256 "$shim_patch" | cut -d' ' -f1)"
   les_sha="$(shasum -a 256 "$les_patch" | cut -d' ' -f1)"
+  tensor16_sha="$(shasum -a 256 "$tensor16_patch" | cut -d' ' -f1)"
   mkdir -p "$dest"
   cat > "${dest}/runtime-version.json" <<EOF
 {
@@ -197,7 +222,9 @@ write_stamp() {
   "shim_patch": "Patches/llama.cpp-b13145-tokai-spec-shim.patch",
   "shim_patch_sha256": "${shim_sha}",
   "les_patch": "Patches/llama.cpp-b13145-les-inplace.patch",
-  "les_patch_sha256": "${les_sha}"
+  "les_patch_sha256": "${les_sha}",
+  "tensor16_patch": "Patches/llama.cpp-b13145-metal4-tensor16-fast-penalties.patch",
+  "tensor16_patch_sha256": "${tensor16_sha}"
 }
 EOF
 }
@@ -240,6 +267,8 @@ fresh_tree() {
   git -C "$tree" apply "$shim_patch"
   echo "==> Applying LES in-place streamed-experts patch"
   git -C "$tree" apply "$les_patch"
+  echo "==> Applying Metal 4 tensor16 and fast-penalties patch"
+  git -C "$tree" apply "$tensor16_patch"
 }
 
 case "${1:-}" in
@@ -262,6 +291,7 @@ check_tree
 [[ -f "$wait_patch" ]] || { echo "error: patch is missing: $wait_patch" >&2; exit 1; }
 [[ -f "$shim_patch" ]] || { echo "error: patch is missing: $shim_patch" >&2; exit 1; }
 [[ -f "$les_patch" ]] || { echo "error: patch is missing: $les_patch" >&2; exit 1; }
+[[ -f "$tensor16_patch" ]] || { echo "error: patch is missing: $tensor16_patch" >&2; exit 1; }
 
 echo "==> Building iOS device and simulator slices"
 (cd "$tree" && ./build-xcframework.sh ios-sim ios-device)

@@ -81,10 +81,10 @@ index e2a2684..7b7769a 100755
          -o "${base_dir}/${output_lib}"
 diff --git a/tools/mtmd/tokai-spec-shim.h b/tools/mtmd/tokai-spec-shim.h
 new file mode 100644
-index 0000000..2052b9a
+index 0000000..e54ab7a
 --- /dev/null
 +++ b/tools/mtmd/tokai-spec-shim.h
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,118 @@
 +// tokai-spec-shim — C bridge over llama.cpp's common/speculative driver
 +// for the TokenAI app's Swift speculative decoding loops (MTP and DFlash2)
 +// (IOSLocalLLM/Services/LlamaCpp/LlamaCppBridge.swift).
@@ -124,6 +124,11 @@ index 0000000..2052b9a
 +    int32_t   spec_kind;                 // 0 = MTP (default), 1 = DFlash2
 +    int32_t   probabilistic;             // 1 = sample draft + rejection verify when temp > 0
 +};
++
++// Returns 1 when the default Metal device supports Metal 4 + Apple 10+
++// Neural Accelerators (matching ggml_metal_has_tensor) and neither
++// GGML_METAL_TENSOR_DISABLE nor GGML_METAL_TENSOR16_DISABLE is set.
++LLAMA_API int32_t tokai_spec_has_metal4_tensor(void);
 +
 +// Returns NULL on failure; the caller then decodes plainly.
 +LLAMA_API struct tokai_spec * tokai_spec_init(const struct tokai_spec_params * params);
@@ -200,10 +205,10 @@ index 0000000..2052b9a
 +#endif // TOKAI_SPEC_SHIM_H
 diff --git a/tools/mtmd/tokai-spec-shim.mm b/tools/mtmd/tokai-spec-shim.mm
 new file mode 100644
-index 0000000..6e1b364
+index 0000000..0d38af6
 --- /dev/null
 +++ b/tools/mtmd/tokai-spec-shim.mm
-@@ -0,0 +1,454 @@
+@@ -0,0 +1,479 @@
 +// tokai-spec-shim — C bridge over llama.cpp's common/speculative driver
 +// (common/speculative.{h,cpp}) and common_sampler for the TokenAI app's
 +// Swift speculative decoding loops (MTP and DFlash2)
@@ -218,8 +223,11 @@ index 0000000..6e1b364
 +#include "sampling.h"
 +#include "speculative.h"
 +
++#import <Metal/Metal.h>
++
 +#include <algorithm>
 +#include <array>
++#include <cstdlib>
 +#include <memory>
 +#include <string>
 +#include <vector>
@@ -243,6 +251,28 @@ index 0000000..6e1b364
 +// continuity and Qwen4's DeltaNet rollback semantics
 +// (see Docs/HANDOFF-QWEN4-Q4KXL-2026-12-11.md).
 +static constexpr bool k_tokai_mtp_enabled = false;
++
++int32_t tokai_spec_has_metal4_tensor(void) {
++    if (std::getenv("GGML_METAL_TENSOR_DISABLE") != nullptr ||
++        std::getenv("GGML_METAL_TENSOR16_DISABLE") != nullptr) {
++        return 0;
++    }
++    const bool force_enable = std::getenv("GGML_METAL_TENSOR_ENABLE") != nullptr;
++    @autoreleasepool {
++        id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
++        if (dev == nil) {
++            return 0;
++        }
++        // Mirror ggml_metal_has_tensor: MTLGPUFamilyMetal4 (5002) and
++        // MTLGPUFamilyApple10 (1010).
++        const bool has_metal4 = [dev supportsFamily:(MTLGPUFamily)5002];
++        const bool has_apple10 = [dev supportsFamily:(MTLGPUFamily)1010];
++#if !__has_feature(objc_arc)
++        [dev release];
++#endif
++        return (has_metal4 && (has_apple10 || force_enable)) ? 1 : 0;
++    }
++}
 +
 +struct tokai_spec * tokai_spec_init(const struct tokai_spec_params * params) {
 +    if (params == nullptr || params->model_tgt == nullptr || params->ctx_tgt == nullptr) {

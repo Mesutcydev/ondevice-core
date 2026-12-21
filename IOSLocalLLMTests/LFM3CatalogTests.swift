@@ -322,5 +322,19 @@ final class LFM3CatalogTests: XCTestCase {
             )
         }
     }
+
+    func test_ggufSystemPrewarmThermalPolicyAllowsFairOnlyForStandard() {
+        XCTAssertTrue(CodingAssistantService.thermalAllowsGGUFSystemPrewarm(profile: .standard, thermalState: .nominal))
+        XCTAssertTrue(CodingAssistantService.thermalAllowsGGUFSystemPrewarm(profile: .standard, thermalState: .fair))
+        XCTAssertFalse(CodingAssistantService.thermalAllowsGGUFSystemPrewarm(profile: .standard, thermalState: .serious))
+        XCTAssertFalse(CodingAssistantService.thermalAllowsGGUFSystemPrewarm(profile: .standard, thermalState: .critical))
+
+        for heavy: GGUFGenerationProfile in [.qwen4, .minicpm5] {
+            XCTAssertTrue(CodingAssistantService.thermalAllowsGGUFSystemPrewarm(profile: heavy, thermalState: .nominal))
+            XCTAssertFalse(CodingAssistantService.thermalAllowsGGUFSystemPrewarm(profile: heavy, thermalState: .fair))
+            XCTAssertFalse(CodingAssistantService.thermalAllowsGGUFSystemPrewarm(profile: heavy, thermalState: .serious))
+            XCTAssertFalse(CodingAssistantService.thermalAllowsGGUFSystemPrewarm(profile: heavy, thermalState: .critical))
+        }
+    }
     #endif
 }

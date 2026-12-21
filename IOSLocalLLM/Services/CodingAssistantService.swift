@@ -5120,6 +5120,13 @@ final class CodingAssistantService: ObservableObject {
         return prompt
     }
 
+    nonisolated static func thermalAllowsGGUFSystemPrewarm(
+        profile: GGUFGenerationProfile,
+        thermalState: ProcessInfo.ThermalState
+    ) -> Bool {
+        thermalState == .nominal || (profile == .standard && thermalState == .fair)
+    }
+
     /// Pre-prefills the active persona's static system prompt in the background
     /// right after a reusable GGUF finishes loading, so the user's first turn
     /// skips system-prompt prefill and starts answering sooner.
@@ -5143,7 +5150,10 @@ final class CodingAssistantService: ObservableObject {
         guard profile == .qwen4 || profile == .minicpm5 || profile == .standard else { return }
         guard loaded.usesGPU,
               !loaded.usesMiniCPMStreamingText,
-              DeviceSafetyMonitor.shared.effectiveThermalState == .nominal,
+              Self.thermalAllowsGGUFSystemPrewarm(
+                  profile: profile,
+                  thermalState: DeviceSafetyMonitor.shared.effectiveThermalState
+              ),
               !DeviceSafetyMonitor.shared.lowPowerMode,
               UIApplication.shared.applicationState == .active else {
             return
@@ -5207,7 +5217,10 @@ final class CodingAssistantService: ObservableObject {
                       self.ggufModel === loaded,
                       self.activeModel.id == modelID,
                       case .ready = self.state,
-                      DeviceSafetyMonitor.shared.effectiveThermalState == .nominal,
+                      Self.thermalAllowsGGUFSystemPrewarm(
+                          profile: profile,
+                          thermalState: DeviceSafetyMonitor.shared.effectiveThermalState
+                      ),
                       !DeviceSafetyMonitor.shared.lowPowerMode,
                       UIApplication.shared.applicationState == .active else {
                     return false

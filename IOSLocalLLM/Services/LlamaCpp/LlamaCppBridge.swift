@@ -1169,15 +1169,15 @@ final class LlamaCppVLM: @unchecked Sendable {
         )
     }
 
-    /// Single 8-row Metal MMA tile on iOS (`GGML_METAL_MMA_TILE_ROWS = 8` in
-    /// ggml-metal-common.cpp): `draft_n_max = 7` keeps both the 8-token verify
-    /// batch and 8-token draft block on `rt = 1` (`GGML_METAL_MMA_KIND_BLK` for
-    /// Q4_0/Q8_0), halving 128K `lm_head` and radix `top_k` work vs 15.
+    /// Single-tile speculative width: Metal 4 Apple 10+ devices route
+    /// `ne11 = 4..16` through `kernel_mul_mm_tensor16_*` (`NRB = 16`), unlocking
+    /// the full `draft_n_max = 15` block; pre-Metal-4 iPhones stay on
+    /// `draft_n_max = 7` (`rt = 1` MMA, `GGML_METAL_MMA_TILE_ROWS = 8`).
     private static var defaultDFlash2DraftMax: Int32 {
         #if targetEnvironment(macCatalyst)
         15
         #else
-        7
+        tokai_spec_has_metal4_tensor() != 0 ? 15 : 7
         #endif
     }
 
@@ -1224,7 +1224,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                 self.dflash2DraftMax = maxDraft
                 self.dflash2EnabledState.withLock { $0 = true }
                 Diagnostics.shared.breadcrumb(
-                    "GGUF DFlash2 enabled · draft_n_max=\(maxDraft) · n_rs_seq=\(llama_n_rs_seq(c)) · drafter=\(URL(fileURLWithPath: draftPath).lastPathComponent)",
+                    "GGUF DFlash2 enabled · draft_n_max=\(maxDraft) · n_rs_seq=\(llama_n_rs_seq(c)) · metal4Tensor=\(tokai_spec_has_metal4_tensor() != 0) · drafter=\(URL(fileURLWithPath: draftPath).lastPathComponent)",
                     category: "assistant"
                 )
             } else {
@@ -3520,6 +3520,10 @@ final class LlamaCppVLM: @unchecked Sendable {
 
             let tVerify = CFAbsoluteTimeGetCurrent()
             let status = llama_decode(c, verifyBatch)
+            if status == 0 {
+                // Separate GPU verify latency from CPU sampling/rejection latency.
+                llama_synchronize(c)
+            }
             verifySec += CFAbsoluteTimeGetCurrent() - tVerify
             guard status == 0 else {
                 invalidateTokenCache()
