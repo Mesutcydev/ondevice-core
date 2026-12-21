@@ -1,0 +1,14 @@
+What to test in Token AI 2.6.4 (build 158):
+
+METAL 4 TENSOR16 AND DFLASH2 THROUGHPUT TUNING:
+- Added MIT-native Metal 4 Neural Accelerator tensor16 kernels (NRB=16, NRA=64) for few-row speculative drafting and verification (ne11=4..16, covering Q4_0, Q6_K lm_head, Q8_0, K-quants, F16, BF16, and F32).
+- Unlocked draft_n_max=15 (n_rs_seq=16) on Metal 4 Apple 10+ iPhones while keeping draft_n_max=7 on pre-Metal-4 iPhones.
+- Added an O(|token_count|) direct-indexed fast path in llama_sampler_penalties_apply, eliminating ~500K unordered_map lookups per DFlash2 verify step with LFM3 default repetitionPenalty=1.1.
+- Added explicit llama_synchronize inside DFlash2 verify timing so Diagnostics reports true GPU verify= latency separately from pure CPU sample= latency.
+- Allowed idle GGUF system-prompt prewarm at thermal: fair for compact standard models (like LFM3-VL-2B); heavy MoE profiles remain nominal-only and serious/critical/low-power remain blocked.
+
+In Diagnostics, verify:
+- "metal4Tensor=true" and "draft_n_max=15, n_rs_seq=16" appear on iPhone 18 Pro / Apple 10+ devices when loading LFM3 + DFlash2.
+- "GGUF prewarm complete" appears while idle at thermal: fair or nominal.
+- DFlash2 "sample=" drops sharply from ~15.6 ms/step and reflects pure CPU sampling time, separate from GPU "verify=".
+- Includes all build 157 TTFT improvements, build 156 DFlash2 Download Library badges, and build 155 mobile Metal DFlash2 optimizations.

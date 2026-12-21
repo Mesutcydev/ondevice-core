@@ -86,7 +86,7 @@ index c86d92b..2be5745 100644
  
  bool ggml_metal_op_mul_mat_use_mma    (const struct ggml_tensor * op);
 diff --git a/ggml/src/ggml-metal/ggml-metal-device.cpp b/ggml/src/ggml-metal/ggml-metal-device.cpp
-index 91eeb28..07b27b1 100644
+index ab9b41b..07b27b1 100644
 --- a/ggml/src/ggml-metal/ggml-metal-device.cpp
 +++ b/ggml/src/ggml-metal/ggml-metal-device.cpp
 @@ -1067,6 +1067,53 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mm(ggml_meta
@@ -143,30 +143,6 @@ index 91eeb28..07b27b1 100644
  ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv(ggml_metal_library_t lib, const ggml_tensor * op) {
      GGML_TENSOR_LOCALS( int32_t, ne0, op->src[0], ne);
      GGML_TENSOR_LOCALS( int32_t, ne1, op->src[1], ne);
-@@ -1116,6 +1163,11 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv(ggml_meta
-                 nsg = N_SG_Q2_0;
-                 nr0 = N_R0_Q2_0;
-             } break;
-+        case GGML_TYPE_PTQ1_0:
-+            {
-+                nsg = N_SG_PTQ1_0;
-+                nr0 = N_R0_PTQ1_0;
-+            } break;
-         case GGML_TYPE_Q4_0:
-             {
-                 nsg = N_SG_Q4_0;
-@@ -1434,6 +1486,11 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv_id(ggml_m
-                 nsg = N_SG_Q2_0;
-                 nr0 = N_R0_Q2_0;
-             } break;
-+        case GGML_TYPE_PTQ1_0:
-+            {
-+                nsg = N_SG_PTQ1_0;
-+                nr0 = N_R0_ID_PTQ1_0;
-+            } break;
-         case GGML_TYPE_Q4_0:
-             {
-                 nsg = N_SG_Q4_0;
 diff --git a/ggml/src/ggml-metal/ggml-metal-device.h b/ggml/src/ggml-metal/ggml-metal-device.h
 index 32ac36e..72c9eae 100644
 --- a/ggml/src/ggml-metal/ggml-metal-device.h
@@ -180,7 +156,7 @@ index 32ac36e..72c9eae 100644
  struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mm_id_map0    (ggml_metal_library_t lib, int ne02, int ne20);
  struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mm_id_zero    (ggml_metal_library_t lib);
 diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
-index 1cac80f..2de85d1 100644
+index 1438a9f..2de85d1 100644
 --- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
 +++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
 @@ -2835,6 +2835,58 @@ static int ggml_metal_op_mul_mat_impl(ggml_metal_op_t ctx, int idx) {
@@ -242,14 +218,6 @@ index 1cac80f..2de85d1 100644
      if (props_dev->has_simdgroup_mm && ggml_metal_op_mul_mat_use_mma(op)) {
          return ggml_metal_op_mul_mat_mma(ctx, idx);
      }
-@@ -2865,6 +2917,7 @@ static int ggml_metal_op_mul_mat_impl(ggml_metal_op_t ctx, int idx) {
-            op->src[0]->type == GGML_TYPE_BF16 ||
-            op->src[0]->type == GGML_TYPE_Q1_0 ||
-            op->src[0]->type == GGML_TYPE_Q2_0 ||
-+           op->src[0]->type == GGML_TYPE_PTQ1_0 ||
-            op->src[0]->type == GGML_TYPE_Q4_0 ||
-            op->src[0]->type == GGML_TYPE_Q4_1 ||
-            op->src[0]->type == GGML_TYPE_Q5_0 ||
 diff --git a/ggml/src/ggml-metal/kernels/mul_mm_tensor.metal b/ggml/src/ggml-metal/kernels/mul_mm_tensor.metal
 index ff4b0e5..b6c1ec8 100644
 --- a/ggml/src/ggml-metal/kernels/mul_mm_tensor.metal
