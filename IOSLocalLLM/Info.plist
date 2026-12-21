@@ -48,6 +48,8 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>tokenai</string>
+				<string>vzrmcp</string>
+				<string>mcp</string>
 			</array>
 		</dict>
 	</array>
@@ -67,11 +69,12 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_localllm._tcp</string>
+		<string>_mcp._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Token AI uses the camera so Lens can read text and describe objects, documents, and scenes you choose to capture.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Token AI uses your local network when you enable the Local API Server, pair a Mac, or choose a custom API provider on your network.</string>
+	<string>Token AI uses your local network when you enable the Local API Server, discover or connect to local MCP servers, pair a Mac, or choose a custom API provider on your network.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Token AI uses the microphone for voice conversations and dictation. Recording starts when you choose a voice or microphone control.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

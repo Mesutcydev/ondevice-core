@@ -24,6 +24,8 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>tokenai</string>
+				<string>vzrmcp</string>
+				<string>mcp</string>
 			</array>
 		</dict>
 	</array>

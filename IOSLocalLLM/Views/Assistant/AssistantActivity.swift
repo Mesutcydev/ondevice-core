@@ -75,6 +75,10 @@ enum AssistantActivity {
     }
 
     static func toolPillTitle(name: String, result: String) -> String {
+        if name.hasPrefix("mcp_"),
+           let card = MCPLinuxVMCard.parse(tool: name, payload: result) {
+            return card.pillTitle
+        }
         switch toolStatus(result: result) {
         case .failure: return "\(name) failed"
         case .cancelled: return "\(displayName(forTool: name)) cancelled"
@@ -165,10 +169,26 @@ enum AssistantActivity {
     }
 
     static func displayName(forTool name: String) -> String {
-        name.replacingOccurrences(of: "_", with: " ").capitalized
+        if name.hasPrefix("mcp_") {
+            if let friendly = MCPCapabilityPack.friendlyTitle(forToolName: name) {
+                return friendly
+            }
+            let trimmed = name.dropFirst(4)
+            let parts = trimmed.split(separator: "_", maxSplits: 1, omittingEmptySubsequences: true)
+            if parts.count == 2 {
+                return "\(parts[0]) · \(parts[1].replacingOccurrences(of: "_", with: " "))"
+            }
+            return trimmed.replacingOccurrences(of: "_", with: " ")
+        }
+        return name.replacingOccurrences(of: "_", with: " ").capitalized
     }
 
     static func symbol(forTool name: String) -> String {
+        if name.hasPrefix("mcp_") {
+            let stripped = MCPCapabilityPack.strippedToolName(name)
+            if stripped.hasPrefix("browser_") { return "safari" }
+            return MCPCapabilityPack.pack(forToolName: name)?.symbol ?? "puzzlepiece.extension"
+        }
         if ["git_log", "git_diff", "create_branch", "open_pull_request", "revert_last_commit", "check_run_status", "request_user_approval"].contains(name) { return "arrow.triangle.branch" }
         let lower = name.lowercased()
         if lower.contains("web") || lower.contains("search") { return "globe" }

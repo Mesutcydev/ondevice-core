@@ -3,7 +3,7 @@ import Foundation
 /// Public API-key integrations. These are chat destinations, never local runtimes.
 nonisolated enum APIProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case openAI, anthropic, gemini, deepSeek, grok, mistral, openCode
-    case openRouterFree, openRouter, groq, qwenCode, kimiCode, longCat, custom
+    case openRouterFree, openRouter, groq, qwenCode, kimiCode, longCat, linuxVM, custom
 
     var id: String { rawValue }
     var name: String {
@@ -21,6 +21,7 @@ nonisolated enum APIProviderKind: String, Codable, CaseIterable, Identifiable, S
         case .qwenCode: "Qwen Code"
         case .kimiCode: "Kimi Code"
         case .longCat: "LongCat"
+        case .linuxVM: "Linux VM"
         case .custom: "Custom endpoint"
         }
     }
@@ -38,6 +39,7 @@ nonisolated enum APIProviderKind: String, Codable, CaseIterable, Identifiable, S
         case .qwenCode: "https://coding-intl.dashscope.aliyuncs.com/v1"
         case .kimiCode: "https://api.kimi.com/coding/v1"
         case .longCat: "https://api.longcat.chat/openai/v1"
+        case .linuxVM: ""
         case .custom: ""
         }
     }
@@ -49,6 +51,10 @@ nonisolated enum APIProviderKind: String, Codable, CaseIterable, Identifiable, S
         case .openCode: .openCode
         default: .chatCompletions
         }
+    }
+    var hasEditableEndpoint: Bool { self == .custom || self == .linuxVM }
+    var endpointPlaceholder: String {
+        self == .linuxVM ? "http://192.168.1.24:7755/v1" : "https://…/v1"
     }
 }
 
@@ -105,6 +111,7 @@ nonisolated struct APIProviderConfiguration: Codable, Equatable, Identifiable, S
         name = kind.name
         baseURL = kind.baseURL
         format = kind.format
+        requiresAPIKey = (kind != .linuxVM)
         if kind == .openRouterFree {
             models = [.init(id: "openrouter/free", name: "OpenRouter Free", isManual: true)]
         }

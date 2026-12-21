@@ -15,6 +15,7 @@ does not replace the licenses of the components below.
 | Apple Core AI model runtime | `Packages/coreai-models/` | [BSD-3-Clause](LICENSES/CoreAI-Models-BSD-3-Clause.txt) |
 | OpenMono typeface (Regular/Medium/SemiBold/Bold) | `IOSLocalLLM/Fonts/` | [SIL OFL 1.1](LICENSES/OpenMono-SIL-OFL-1.1.txt) |
 | LobeHub AI model & provider SVG icons (`@lobehub/icons-static-svg` 1.107.0; `qwen-color.svg` from 1.50.0) | `Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/DesignAssets.xcassets/ModelBrands/` | [MIT](LICENSES/LobeHub-Icons-MIT.txt) (trademarks remain property of their respective owners) |
+| LocalMCPKit (vzrmcp Streamable HTTP MCP client & Bonjour discovery) | `Packages/LocalMCPKit/` | [MIT](Packages/LocalMCPKit/LICENSE) |
 
 The MIT license for iOS Local LLM applies only to the original changes and
 integration around these components.

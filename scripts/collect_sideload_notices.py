@@ -18,6 +18,7 @@ for pattern in ['*LICENSE*', '*NOTICE*', '*COPYING*']:
     paths.extend(sorted((root / 'LICENSES' / 'Models').rglob(pattern)))
 paths.append(root / 'Docs/audits/appstore-model-license-inventory-2026-10-01.json')
 for folder in ['LICENSES', 'Packages/VoiceAgentOrb', 'Packages/coreai-models',
+               'Packages/LocalMCPKit',
                'ThirdParty/llama.cpp', 'ThirdParty/whisper.cpp', 'ThirdParty/thinking-orbs',
                'IOSLocalLLM/Vendor/StableDiffusion', 'IOSLocalLLM/Resources/Voice',
                'Pods/onnxruntime-c', 'Pods/onnxruntime-objc']:

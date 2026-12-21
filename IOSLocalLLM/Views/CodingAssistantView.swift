@@ -54,16 +54,19 @@ struct CodingAssistantView: View {
     var onClose: () -> Void = {}
 
     @MainActor
-    init(isActive: Bool, gitHub: GitHubWorkspaceService? = nil, onClose: @escaping () -> Void = {}) {
+    init(isActive: Bool, gitHub: GitHubWorkspaceService? = nil, mcp: MCPWorkspaceService? = nil, onClose: @escaping () -> Void = {}) {
         self.isActive = isActive
         self.onClose = onClose
         _gitHub = StateObject(wrappedValue: gitHub ?? GitHubWorkspaceService())
+        _mcp = StateObject(wrappedValue: mcp ?? .shared)
     }
 
     @StateObject private var assistant = CodingAssistantService.shared
     @StateObject private var store = ConversationStore.shared
     @StateObject private var bridge = AppBridge.shared
     @StateObject private var gitHub: GitHubWorkspaceService
+    @StateObject private var mcp: MCPWorkspaceService
+    @ObservedObject private var mcpStore = MCPServerStore.shared
     @ObservedObject private var gitHubConnection = GitHubConnectionStore.shared
     @ObservedObject private var personaStore = PersonaStore.shared
     @ObservedObject private var legal = LegalAcceptanceManager.shared
@@ -121,6 +124,10 @@ struct CodingAssistantView: View {
     @State private var gitHubManualReviewScope: ChatPresentationRequest?
     @State private var pendingToolGitHub: ToolGitHubApproval?
     @State private var gitHubUploadFiles: [FileAttachmentService.Attachment] = []
+    @State private var showMCPPicker = false
+    @State private var pendingToolMCP: ToolMCPApproval?
+    @State private var showLinuxVMZoom = false
+    @State private var startLinuxVMControl = false
     @State private var showBenchmark = false
     @State private var showCompare = false
     @State private var showMacros = false
@@ -237,6 +244,12 @@ struct CodingAssistantView: View {
         let depth: Int
         let scope: ChatPresentationRequest
     }
+    struct ToolMCPApproval: Identifiable {
+        let request: MCPToolApprovalRequest
+        let depth: Int
+        let scope: ChatPresentationRequest
+        var id: UUID { request.id }
+    }
     /// Filter text for in-conversation search. Non-empty value swaps the
     /// scrollview into a filtered view that only shows matching messages.
     @State private var conversationFilter: String = ""
@@ -276,6 +289,16 @@ struct CodingAssistantView: View {
                         changes: gitHub.draft?.changes.count ?? 0, isAvailable: gitHub.isAvailable,
                         onSelect: { if isGenerating { stopGeneration() }; inputFocused = false; showGitHub = true },
                         onReview: { openGitHubReview() })
+                }
+                if mcpStore.isEnabled && !mcp.selectedServerIDs.isEmpty {
+                    MCPChatIndicator(
+                        serverCount: mcp.selectedServerIDs.count,
+                        toolCount: mcp.activeToolBindings.count,
+                        packs: mcp.activePacks,
+                        vmStateLabel: mcp.bridgeStage.surface == .linuxVM ? mcp.bridgeStage.vmHost?.stateLabel : nil,
+                        onOpenVMStage: openActiveLinuxVMStage,
+                        onTap: { if isGenerating { stopGeneration() }; inputFocused = false; showMCPPicker = true }
+                    )
                 }
                 if showConversationSearch {
                     conversationSearchBar
@@ -461,6 +484,26 @@ struct CodingAssistantView: View {
                 // toolbar between the composer and the keys.
                 ODWorkspaceBottomBar(backgroundColor: .clear) {
                     VStack(spacing: 0) {
+                        if let retry = mcp.lastRetryableApproval {
+                            MCPApprovalRetryBanner(
+                                context: retry,
+                                onRetry: { retryApprovedMCPTicket(retry) },
+                                onDismiss: { mcp.dismissRetryableApproval() }
+                            )
+                        }
+                        if mcp.bridgeStage.surface != .none {
+                            MCPLinuxVMStageCard(
+                                stage: mcp.bridgeStage,
+                                onExpand: {
+                                    startLinuxVMControl = false
+                                    showLinuxVMZoom = true
+                                },
+                                onControl: {
+                                    startLinuxVMControl = true
+                                    showLinuxVMZoom = true
+                                }
+                            )
+                        }
                         inputBar
                         if inputFocused {
                             HStack {
@@ -509,6 +552,7 @@ struct CodingAssistantView: View {
                 streamScrollTask?.cancel()
                 streamScrollTask = nil
                 cancelDocumentSearch()
+                mcp.bridgeStage.setBackgrounded(true)
                 savePresentation()
             }
             .navigationTitle(currentConversationTitle ?? "Token AI")
@@ -633,6 +677,41 @@ struct CodingAssistantView: View {
             .sheet(item: $gitHubReview) { plan in
                 GitHubReviewView(workspace: gitHub, plan: plan) { result, approved in
                     finishGitHubReview(plan: plan, result: result, approved: approved)
+                }
+            }
+            .sheet(isPresented: $showMCPPicker) {
+                MCPChatPickerSheet(
+                    store: mcpStore,
+                    workspace: mcp,
+                    onAttachResource: { title, content in
+                        attachMCPResource(title: title, content: content)
+                    },
+                    onInsertPrompt: { text in
+                        inputText = inputText.isEmpty ? text : inputText + "\n\n" + text
+                        inputFocused = true
+                    }
+                )
+            }
+            .sheet(item: $pendingToolMCP) { approval in
+                MCPToolApprovalSheet(
+                    request: approval.request,
+                    isUnencryptedLAN: mcpStore.server(approval.request.binding.serverID)
+                        .map { MCPCompanionURL.isUnencryptedLAN($0.endpointURL) } ?? false
+                ) { allow, alwaysAllow in
+                    finishMCPApproval(approval, allow: allow, alwaysAllow: alwaysAllow)
+                }
+            }
+            .sheet(isPresented: $showLinuxVMZoom) {
+                MCPLinuxVMZoomSheet(stage: mcp.bridgeStage, startControl: startLinuxVMControl)
+            }
+            .sheet(item: $mcp.pendingElicitation) { prompt in
+                MCPElicitationSheet(prompt: prompt) { response in
+                    mcp.resolveElicitation(id: prompt.id, response: response)
+                }
+            }
+            .sheet(item: $mcp.pendingSampling) { prompt in
+                MCPSamplingApprovalSheet(prompt: prompt, modelName: assistant.activeDisplayName) { approved in
+                    mcp.resolveSampling(id: prompt.id, approved: approved)
                 }
             }
             .sheet(isPresented: $showBenchmark) {
@@ -812,11 +891,13 @@ struct CodingAssistantView: View {
             conversationContextMemory = nil
             gitHub.restore(nil)
             gitHubUploadFiles = []
+            mcp.restore(serverIDs: nil)
             restorePresentation(nil)
         }
         .onChange(of: scenePhase) { _, phase in
+            mcp.bridgeStage.setBackgrounded(phase != .active)
             if phase == .background || phase == .inactive {
-                if gitHub.isRunning || pendingToolGitHub != nil {
+                if gitHub.isRunning || pendingToolGitHub != nil || mcp.isRunning || pendingToolMCP != nil {
                     stopGeneration()
                 } else if phase == .background,
                           webPreparationTask != nil || documentSearchTask != nil
@@ -844,13 +925,42 @@ struct CodingAssistantView: View {
             if pendingToolGitHub != nil || runningToolName.map(GitHubWorkspaceService.toolNames.contains) == true { stopGeneration() }
             gitHubReview = nil
         }
+        .onChange(of: mcp.selectedServerIDs) { _, ids in
+            guard !ids.isEmpty || currentConversationID != nil else { return }
+            if currentConversationID == nil {
+                currentConversationID = store.create().id
+                UserDefaults.standard.set(currentConversationID!.uuidString, forKey: "chat.lastConversationID")
+            }
+            if let id = currentConversationID {
+                store.setMCPServerIDs(ids.isEmpty ? nil : Array(ids).sorted(by: { $0.uuidString < $1.uuidString }), for: id)
+            }
+            assistant.refreshGGUFSystemPrewarmIfIdle()
+        }
+        .onChange(of: mcpStore.revision) { _, _ in
+            if pendingToolMCP != nil || runningToolName?.hasPrefix("mcp_") == true {
+                stopGeneration()
+            }
+        }
         // Consume bridge code from camera capture
         .onAppear {
             let gitHubService = gitHub
+            let mcpService = mcp
             let assistantService = assistant
-            assistantService.ggufSystemPromptAddendumProvider = { [weak gitHubService, weak assistantService] in
-                guard let gitHubService, let assistantService else { return "" }
-                return gitHubService.promptAddendum(compact: assistantService.currentInputBudget <= 2_048)
+            assistantService.ggufSystemPromptAddendumProvider = { [weak gitHubService, weak mcpService, weak assistantService] in
+                guard let assistantService else { return "" }
+                let compact = assistantService.currentInputBudget <= 2_048
+                var sections: [String] = []
+                if let gh = gitHubService?.promptAddendum(compact: compact), !gh.isEmpty {
+                    sections.append(gh)
+                }
+                if let mcpText = mcpService?.promptAddendum(compact: compact, usesLFM3Format: false), !mcpText.isEmpty {
+                    sections.append(mcpText)
+                }
+                return sections.joined(separator: "\n\n")
+            }
+            mcp.samplingHandler = { [weak assistantService] request in
+                guard let assistantService else { throw MCPError.cancelled }
+                return try await Self.runMCPSampling(request, assistant: assistantService)
             }
             if !restoredInitialPresentation {
                 restoredInitialPresentation = true
@@ -905,7 +1015,7 @@ struct CodingAssistantView: View {
                 consumeOpenConversation()
             }
             if !active {
-                if gitHub.isRunning || pendingToolGitHub != nil { stopGeneration() }
+                if gitHub.isRunning || pendingToolGitHub != nil || mcp.isRunning || pendingToolMCP != nil { stopGeneration() }
                 dictationResetID = UUID()
                 inputFocused = false
                 KeyboardDismiss.now()
@@ -1055,6 +1165,7 @@ struct CodingAssistantView: View {
         conversationContextMemory = nil
         gitHub.restore(nil)
         gitHubUploadFiles = []
+        mcp.restore(serverIDs: nil)
         restorePresentation(nil)
         UserDefaults.standard.removeObject(forKey: "chat.lastConversationID")
         restoreDefaultModelForNewConversation()
@@ -1072,6 +1183,7 @@ struct CodingAssistantView: View {
         conversationContextMemory = nil
         gitHub.restore(nil)
         gitHubUploadFiles = []
+        mcp.restore(serverIDs: nil)
         restorePresentation(nil)
         UserDefaults.standard.removeObject(forKey: "chat.lastConversationID")
         if let id { store.delete(id: id) }
@@ -1099,6 +1211,7 @@ struct CodingAssistantView: View {
         conversationContextMemory = conv.contextMemory
         gitHub.restore(conv.gitHubWorkspace)
         gitHubUploadFiles = []
+        mcp.restore(serverIDs: conv.mcpServerIDs)
         restorePresentation(conv.presentation)
         UserDefaults.standard.set(conv.id.uuidString, forKey: "chat.lastConversationID")
         if let id = conv.assistantModelID, id.hasPrefix("api:") {
@@ -2158,6 +2271,17 @@ struct CodingAssistantView: View {
                     Text(gitHubConnection.isEnabled ? gitHub.draft?.selection.label ?? "Choose repository" : "Off")
                 }
                 Button {
+                    if isGenerating { stopGeneration() }
+                    inputFocused = false
+                    showMCPPicker = true
+                } label: {
+                    Label("MCP servers", systemImage: "puzzlepiece.extension")
+                    Text(mcpStore.isEnabled
+                         ? (mcp.selectedServerIDs.isEmpty ? "Choose servers" : "\(mcp.selectedServerIDs.count) selected")
+                         : "Off")
+                }
+                .accessibilityIdentifier("chat.menu.mcp")
+                Button {
                     showPersonaPicker = true
                     HapticManager.impact(.light)
                 } label: {
@@ -2805,7 +2929,9 @@ struct CodingAssistantView: View {
         if submissionPreparing { return true }
         if messages.contains(where: \.isStreaming) { return true }
         if isPreparingImageContext || documentSearchID != nil || pendingWebPermission != nil || webPreparationID != nil { return true }
-        if pendingToolWeb != nil || pendingToolFile != nil || pendingToolGitHub != nil || runningToolName != nil || gitHub.isRunning {
+        if pendingToolWeb != nil || pendingToolFile != nil || pendingToolGitHub != nil || pendingToolMCP != nil
+            || runningToolName != nil || gitHub.isRunning || mcp.isRunning
+            || mcp.pendingElicitation != nil || mcp.pendingSampling != nil {
             return true
         }
         return assistant.isGeneratingSelectedTarget
@@ -2854,6 +2980,8 @@ struct CodingAssistantView: View {
         pendingToolGitHub = nil
         gitHubReview = nil
         gitHubManualReviewScope = nil
+        mcp.cancelActiveOperations()
+        pendingToolMCP = nil
         showToolFilePicker = false
         runningToolName = nil
         if let idx = messages.lastIndex(where: { $0.isStreaming }) {
@@ -3189,6 +3317,8 @@ struct CodingAssistantView: View {
                     with: "Call the repository tools listed here in the native format: <tool_call>\n<function=read_file>\n<parameter=path>\nREADME.md\n</parameter>\n</function>\n</tool_call>")
             }
             if !repositoryTools.isEmpty { prompt += "\n\n" + repositoryTools }
+            let mcpTools = mcp.promptAddendum(compact: coreAI || budget <= 2_048, usesLFM3Format: usesLFM3NativeTools)
+            if !mcpTools.isEmpty { prompt += "\n\n" + mcpTools }
             let uploads = availableGitHubImageAttachments.map(\.name) + gitHubUploadFiles.map(\.displayName)
             if gitHub.isAvailable, !uploads.isEmpty {
                 prompt += "\nUser attachments available for upload_attachment: " + uploads.joined(separator: ", ")
@@ -3208,7 +3338,8 @@ struct CodingAssistantView: View {
               let raw = messages.first(where: { $0.id == messageID })?.content,
               // While the prompt-opened reasoning is still running, it is not an answer.
               let call = ToolRunner.extractCall(
-                from: assistant.replyStartsInsideThinking && !raw.contains("<think>") ? "<think>" + raw : raw
+                from: assistant.replyStartsInsideThinking && !raw.contains("<think>") ? "<think>" + raw : raw,
+                extraToolNames: mcp.activeToolNames
               ) else { return }
         detectedStreamingToolCalls[messageID] = call
         assistant.stopGeneration()
@@ -3882,7 +4013,7 @@ struct CodingAssistantView: View {
                         let toolCall = self.activeModelToolsEnabled
                             ? streamedCall ?? self.messages
                                 .first(where: { $0.id == msgID })
-                                .flatMap({ ToolRunner.extractCall(from: $0.content) })
+                                .flatMap({ ToolRunner.extractCall(from: $0.content, extraToolNames: self.mcp.activeToolNames) })
                             : nil
                         if let call = toolCall {
                             // Tool protocol JSON is transport, not an answer.
@@ -4002,15 +4133,165 @@ struct CodingAssistantView: View {
         gitHubManualReviewScope = nil
     }
 
+    private func runMCPTool(_ call: ToolCall, depth: Int) async {
+        let scope = captureRequest()
+        guard accepts(scope), !userAbortedToolTurn, activeModelToolsEnabled else { return }
+        switch mcp.evaluateToolCall(alias: call.name, args: call.args) {
+        case .notMCP:
+            feedToolResultAndFollowUp(name: call.name, result: "Error: MCP tool '\(call.name)' is not active.", depth: depth)
+        case .invalidArguments(let detail):
+            feedToolResultAndFollowUp(name: call.name, result: "Error: invalid tool arguments (\(detail)).", depth: depth)
+        case .needsApproval(let request):
+            inputFocused = false
+            pendingToolMCP = ToolMCPApproval(request: request, depth: depth, scope: scope)
+        case .ready(let binding, let args):
+            runningToolName = binding.alias
+            let result = await mcp.executeTool(binding, arguments: args)
+            guard accepts(scope), !Task.isCancelled, !userAbortedToolTurn else { return }
+            runningToolName = nil
+            feedToolResultAndFollowUp(name: binding.alias, result: result, depth: depth)
+        }
+    }
+
+    private func finishMCPApproval(_ approval: ToolMCPApproval, allow: Bool, alwaysAllow: Bool) {
+        pendingToolMCP = nil
+        guard accepts(approval.scope), !userAbortedToolTurn else { return }
+        guard allow else {
+            feedToolResultAndFollowUp(
+                name: approval.request.binding.alias,
+                result: "The user declined this MCP tool call. Answer without calling it.",
+                depth: approval.depth
+            )
+            return
+        }
+        if alwaysAllow {
+            mcpStore.setToolAutoApproved(approval.request.binding.tool.name, approved: true, for: approval.request.binding.serverID)
+        }
+        Task { @MainActor in
+            runningToolName = approval.request.binding.alias
+            let result = await mcp.executeTool(approval.request.binding, arguments: approval.request.arguments)
+            guard accepts(approval.scope), !Task.isCancelled, !userAbortedToolTurn else { return }
+            runningToolName = nil
+            feedToolResultAndFollowUp(name: approval.request.binding.alias, result: result, depth: approval.depth)
+        }
+    }
+
+    private func openActiveLinuxVMStage() {
+        guard let vmBinding = mcp.activeToolBindings.first(where: {
+            MCPCapabilityPack.pack(forToolName: $0.tool.name) == .linuxVM
+        }) else { return }
+        mcp.openLinuxVMStage(serverID: vmBinding.serverID)
+    }
+
+    private func retryApprovedMCPTicket(_ retry: MCPApprovalRetryContext) {
+        let scope = captureRequest()
+        guard accepts(scope) else { return }
+        Task { @MainActor in
+            runningToolName = retry.binding.alias
+            let result = await mcp.retryToolWithApproval(
+                retry.binding,
+                arguments: retry.arguments,
+                ticketID: retry.ticket.ticketID
+            )
+            guard accepts(scope), !Task.isCancelled else { return }
+            runningToolName = nil
+            feedToolResultAndFollowUp(name: retry.binding.alias, result: result, depth: 0)
+        }
+    }
+
+    private func attachMCPResource(title: String, content: String) {
+        let safeTitle = title.isEmpty ? "MCP Resource" : title
+        let url = URL(string: "mcp-resource://attached/\(UUID().uuidString)") ?? URL(fileURLWithPath: "/dev/null")
+        let attachment = FileAttachmentService.Attachment(
+            id: UUID(),
+            url: url,
+            displayName: safeTitle,
+            byteSize: content.utf8.count,
+            extractedText: content,
+            kind: .text,
+            warning: "Untrusted external MCP resource"
+        )
+        pendingAttachments.append(attachment)
+    }
+
+    private final class MCPSamplingAccumulator: @unchecked Sendable {
+        private let lock = NSLock()
+        private var text = ""
+        private var resumed = false
+        func append(_ chunk: String) { lock.withLock { text += chunk } }
+        func takeTextOnce() -> String? {
+            lock.withLock {
+                guard !resumed else { return nil }
+                resumed = true
+                return text
+            }
+        }
+    }
+
+    @MainActor
+    private static func runMCPSampling(_ request: MCPSamplingRequest,
+                                       assistant: CodingAssistantService) async throws -> MCPSamplingResult {
+        guard !assistant.isGeneratingSelectedTarget, assistant.canGenerateSelectedTarget else {
+            throw MCPError.capabilityUnavailable("model is busy or unavailable")
+        }
+        var messages: [ChatMessage] = []
+        if let system = request.systemPrompt, !system.isEmpty {
+            messages.append(ChatMessage(role: .system, content: system))
+        }
+        if let tools = request.tools, !tools.isEmpty {
+            let names = tools.map(\.name).joined(separator: ", ")
+            messages.append(ChatMessage(role: .system, content: "Optional sampling tools: \(names). Output JSON {\"name\":\"tool\",\"args\":{}} to request one."))
+        }
+        for msg in request.messages {
+            let role: ChatMessage.Role = msg.role == "assistant" ? .assistant : .user
+            messages.append(ChatMessage(role: role, content: msg.textSummary))
+        }
+        let modelName = assistant.activeDisplayName
+        let accumulator = MCPSamplingAccumulator()
+        let allowedTools = Set((request.tools ?? []).map(\.name))
+        let replyText: String = try await withCheckedThrowingContinuation { continuation in
+            assistant.generate(
+                messages: messages,
+                maxTokensOverride: max(1, min(2_048, request.maxTokens)),
+                temperatureOverride: request.temperature,
+                onToken: { token in accumulator.append(token) },
+                onComplete: { _ in
+                    guard let text = accumulator.takeTextOnce() else { return }
+                    continuation.resume(returning: text)
+                }
+            )
+        }
+        if !allowedTools.isEmpty,
+           let call = AssistantToolCallParser.extractCall(from: replyText, extraToolNames: allowedTools),
+           allowedTools.contains(call.name) {
+            return MCPSamplingResult(
+                role: "assistant",
+                contentBlocks: [.toolUse(id: UUID().uuidString, name: call.name, input: MCPJSONValue.object(from: call.args))],
+                model: modelName,
+                stopReason: "toolUse"
+            )
+        }
+        return MCPSamplingResult(
+            role: "assistant",
+            contentBlocks: [.text(replyText)],
+            model: modelName,
+            stopReason: "endTurn"
+        )
+    }
+
     /// Runs a tool call, appends the result as a user message, and asks
     /// the assistant for a follow-up synthesis. Keeps the loop bounded to
     /// one tool call per send to avoid runaway chains.
     /// Hard cap on chained tool calls within one user turn — stops a model
     /// that loops on tools from running forever.
-    private var maxToolDepth: Int { gitHub.isAvailable ? 25 : 5 }
+    private var maxToolDepth: Int { gitHub.isAvailable || mcp.hasActiveTools ? 25 : 5 }
 
     private func executeToolCallAndFollowUp(_ call: ToolCall, depth: Int = 0) async {
         guard AssistantActivity.shouldFollowUpAfterTool(aborted: userAbortedToolTurn) else { return }
+        if call.name.hasPrefix("mcp_") {
+            await runMCPTool(call, depth: depth)
+            return
+        }
         if GitHubWorkspaceService.toolNames.contains(call.name) {
             await runGitHubTool(call, depth: depth)
             return
@@ -4323,7 +4604,7 @@ struct CodingAssistantView: View {
                         && !AssistantActivity.userDeclinedToolThisTurn(self.messages)
                         ? streamedCall ?? self.messages
                             .first(where: { $0.id == followID })
-                            .flatMap({ ToolRunner.extractCall(from: $0.content) })
+                            .flatMap({ ToolRunner.extractCall(from: $0.content, extraToolNames: self.mcp.activeToolNames) })
                         : nil
                     if let next = nextCall {
                         self.retainReasoningBeforeTool(messageID: followID)
@@ -4555,7 +4836,7 @@ struct CodingAssistantView: View {
                     let toolCall = self.activeModelToolsEnabled
                         ? streamedCall ?? self.messages
                             .first(where: { $0.id == msgID })
-                            .flatMap({ ToolRunner.extractCall(from: $0.content) })
+                            .flatMap({ ToolRunner.extractCall(from: $0.content, extraToolNames: self.mcp.activeToolNames) })
                         : nil
                     if let call = toolCall {
                         self.retainReasoningBeforeTool(messageID: msgID)

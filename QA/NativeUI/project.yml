@@ -7,6 +7,8 @@ options:
 packages:
   OnDeviceUI:
     path: ../../Packages/OnDeviceUI
+  LocalMCPKit:
+    path: ../../Packages/LocalMCPKit
 settings:
   base:
     SWIFT_VERSION: '5.0'
@@ -28,7 +30,7 @@ targets:
         CFBundleVersion: "8"
         NSSupportsLiveActivities: true
         CFBundleURLTypes:
-          - CFBundleURLSchemes: [tokenai]
+          - CFBundleURLSchemes: [tokenai, vzrmcp, mcp]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
     sources:
@@ -52,7 +54,22 @@ targets:
       - path: AgentChatReview.swift
       - path: APIProviderReview.swift
       - path: GitHubReview.swift
+      - path: MCPReview.swift
       - path: CodingWorkspaceReview.swift
+      - path: ../../IOSLocalLLM/Models/MCP/MCPModels.swift
+      - path: ../../IOSLocalLLM/Models/MCP/MCPCapabilityModels.swift
+      - path: ../../IOSLocalLLM/Services/MCP/MCPCredentialStore.swift
+      - path: ../../IOSLocalLLM/Services/MCP/MCPOAuthManager.swift
+      - path: ../../IOSLocalLLM/Services/MCP/MCPTransport.swift
+      - path: ../../IOSLocalLLM/Services/MCP/MCPClientSession.swift
+      - path: ../../IOSLocalLLM/Services/MCP/MCPWorkspaceService.swift
+      - path: ../../IOSLocalLLM/Services/MCP/LocalMCPKitBridge.swift
+      - path: ../../IOSLocalLLM/Services/MCP/MCPCompanionBridge.swift
+      - path: ../../IOSLocalLLM/Views/MCP/MCPSettingsView.swift
+      - path: ../../IOSLocalLLM/Views/MCP/MCPServerDetailView.swift
+      - path: ../../IOSLocalLLM/Views/MCP/MCPChatComponents.swift
+      - path: ../../IOSLocalLLM/Views/MCP/LocalMCPPairingViews.swift
+      - path: ../../IOSLocalLLM/Views/MCP/MCPLinuxVMViews.swift
       - path: ../../IOSLocalLLM/Models/GitHubWorkspace.swift
       - path: ../../IOSLocalLLM/Models/CodingWorkspaceModels.swift
       - path: ../../IOSLocalLLM/Services/CodingWorkspaceVault.swift
@@ -140,6 +157,8 @@ targets:
       - path: ../../Packages/OnDeviceUI/Example/OnDeviceUIDemo/Resources/studio-example.png
     dependencies:
       - package: OnDeviceUI
+      - package: LocalMCPKit
+        product: LocalMCPKit
       - target: DownloadActivityReviewExtension
         embed: true
     settings:

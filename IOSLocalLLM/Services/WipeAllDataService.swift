@@ -220,6 +220,13 @@ enum WipeAllDataService {
         } catch {
             ToastCenter.shared.error("GitHub token could not be cleared", detail: "Try clearing app data again while the device is unlocked.")
         }
+        let mcpCredentialsBefore = MCPServerStore.shared.servers.filter { MCPServerStore.shared.hasCredentials(for: $0.id) }.count
+        do {
+            try MCPServerStore.shared.removeAll()
+            r.keychainItemsCleared += mcpCredentialsBefore
+        } catch {
+            ToastCenter.shared.error("MCP credentials could not be cleared", detail: "Try clearing app data again while the device is unlocked.")
+        }
         BridgePairingStore.shared.deleteAll()
         r.keychainItemsCleared += bridgeClients
 

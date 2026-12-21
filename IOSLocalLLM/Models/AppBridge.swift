@@ -72,6 +72,10 @@ final class AppBridge: ObservableObject {
     /// current conversation when it drains this on appear / change.
     @Published var pendingNewChat: Bool = false
 
+    /// Set when the user opens a `vzrmcp://pair` or `mcp://pair` deep link.
+    /// In-memory only: never persisted and never auto-connects.
+    @Published var pendingMCPPairing: MCPPairingReviewRequest? = nil
+
     /// Set when the user taps a conversation in Spotlight search;
     /// CodingAssistantView loads that conversation when it drains this.
     @Published var pendingOpenConversationID: UUID? = nil
@@ -174,9 +178,19 @@ final class AppBridge: ObservableObject {
             handleUniversalLink(url)
             return
         }
+        if url.scheme?.lowercased() == "vzrmcp" || url.scheme?.lowercased() == "mcp" {
+            if let parsed = LocalMCPKitBridge.parsePairing(url.absoluteString) {
+                pendingMCPPairing = MCPPairingReviewRequest(payload: parsed.payload, validatedURL: parsed.validatedURL)
+            }
+            return
+        }
         guard url.scheme == "tokenai" else { return }
         if url.host == "downloads" {
             requestTab(.models); requestedDownloads = true
+            return
+        }
+        if url.host == "mcp-oauth" {
+            // Handled by ASWebAuthenticationSession; ignore stray launches cleanly.
             return
         }
         guard url.host == "share" else { return }

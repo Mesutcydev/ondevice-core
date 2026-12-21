@@ -11,7 +11,8 @@ nonisolated struct ToolCall: Equatable {
 
 /// Shared text-tool parser. The host normalizes model-specific reasoning markers first.
 nonisolated enum AssistantToolCallParser {
-    static func extractCall(from reply: String) -> ToolCall? {
+    static func extractCall(from reply: String, extraToolNames: Set<String> = []) -> ToolCall? {
+        let allowedToolNames = knownToolNames.union(extraToolNames)
         // Reasoning may draft or weigh a call; only the answer after it acts.
         let normalized = reply
         let text: String
@@ -24,7 +25,7 @@ nonisolated enum AssistantToolCallParser {
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.contains("<function=") {
-            guard let call = LFM3ToolProtocol.parse(trimmed, allowedNames: knownToolNames) else { return nil }
+            guard let call = LFM3ToolProtocol.parse(trimmed, allowedNames: allowedToolNames) else { return nil }
             return ToolCall(name: call.name, args: call.arguments)
         }
         // Tolerate the closing fence on the same line as the JSON, and the JSON
@@ -44,7 +45,7 @@ nonisolated enum AssistantToolCallParser {
             if let match = regex.firstMatch(in: text, range: range),
                match.numberOfRanges >= 2,
                let r = Range(match.range(at: 1), in: text),
-               let call = parseCallJSON(String(text[r])) {
+               let call = parseCallJSON(String(text[r]), allowedToolNames: allowedToolNames) {
                 return call
             }
         }
@@ -52,7 +53,7 @@ nonisolated enum AssistantToolCallParser {
         // Balanced-object scanning avoids greedy regex failures with nested
         // argument dictionaries and tolerates reasoning text around the JSON.
         for data in candidateJSONObjects(in: text) {
-            if let call = parseCallJSON(data) { return call }
+            if let call = parseCallJSON(data, allowedToolNames: allowedToolNames) { return call }
         }
         return nil
     }
@@ -62,13 +63,13 @@ nonisolated enum AssistantToolCallParser {
         "describe_image", "knowledge_base", "index_document", "generate_image"
     ]).union(GitHubWorkspaceService.toolNames)
 
-    private static func parseCallJSON(_ string: String) -> ToolCall? {
+    private static func parseCallJSON(_ string: String, allowedToolNames: Set<String>) -> ToolCall? {
         guard let data = string.trimmingCharacters(in: .whitespacesAndNewlines)
             .data(using: .utf8) else { return nil }
-        return parseCallJSON(data)
+        return parseCallJSON(data, allowedToolNames: allowedToolNames)
     }
 
-    private static func parseCallJSON(_ data: Data) -> ToolCall? {
+    private static func parseCallJSON(_ data: Data, allowedToolNames: Set<String>) -> ToolCall? {
         guard let object = try? JSONSerialization.jsonObject(with: data)
             as? [String: Any] else { return nil }
         let raw: [String: Any]
@@ -80,7 +81,7 @@ nonisolated enum AssistantToolCallParser {
         }
         let function = raw["function"] as? [String: Any] ?? raw
         guard let name = function["name"] as? String,
-              knownToolNames.contains(name) else { return nil }
+              allowedToolNames.contains(name) else { return nil }
         let value = function["args"]
             ?? function["arguments"]
             ?? function["parameters"]

@@ -36,6 +36,10 @@ struct NativeUIReviewApp: App {
                         .environment(\.odAppearance, fixture.store.appearance)
                 } else if fixture.screen == "github-settings" {
                     GitHubSettingsReview().preferredColorScheme(fixture.store.appearance.colorScheme)
+                } else if fixture.screen == "mcp-settings" {
+                    MCPSettingsReview().preferredColorScheme(fixture.store.appearance.colorScheme)
+                } else if fixture.screen == "mcp-chat" {
+                    MCPChatReview().preferredColorScheme(fixture.store.appearance.colorScheme)
                 } else if fixture.screen == "quantization-settings" {
                     NavigationStack {
                         List {

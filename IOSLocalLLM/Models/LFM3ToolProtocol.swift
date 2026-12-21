@@ -117,6 +117,24 @@ nonisolated enum LFM3ToolProtocol {
         // leading indentation and changed replace_text's occurrence count.
         if ["content", "oldText", "newText"].contains(key) { return raw }
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if tool.hasPrefix("mcp_") {
+            if value == "true" { return true }
+            if value == "false" { return false }
+            if value == "null" { return NSNull() }
+            if (value.hasPrefix("{") && value.hasSuffix("}")) || (value.hasPrefix("[") && value.hasSuffix("]")),
+               let data = value.data(using: .utf8),
+               let parsed = try? JSONSerialization.jsonObject(with: data) {
+                return parsed
+            }
+            if let intVal = Int(value), String(intVal) == value {
+                return intVal
+            }
+            if let doubleVal = Double(value), doubleVal.isFinite,
+               value.contains(".") || value.lowercased().contains("e") {
+                return doubleVal
+            }
+            return value
+        }
         if ["steps", "page", "start_line", "line_count", "limit", "expectedOccurrences"].contains(key) {
             return Int(value)
         }

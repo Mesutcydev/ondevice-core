@@ -772,6 +772,20 @@ struct SettingsView: View {
             }
             .accessibilityIdentifier("settings.github")
             Rectangle().fill(T.rule).frame(height: 1)
+            NavigationLink {
+                MCPSettingsView(store: .shared, workspace: .shared)
+            } label: {
+                Label {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                        Text("MCP servers").font(.subheadline)
+                        Text("Optional Model Context Protocol tools · off by default")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                } icon: { Image(systemName: "puzzlepiece.extension").foregroundStyle(T.accent) }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(StudioSpacing.m)
+            }
+            .accessibilityIdentifier("settings.mcp")
+            Rectangle().fill(T.rule).frame(height: 1)
             // Token row — description + Set/Update button. The trailing
             // button label flips based on whether a token is already
             // saved, so the row carries that state without a separate

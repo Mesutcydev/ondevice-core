@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var selectedTab: Tab = .home
     @StateObject private var bridge = AppBridge.shared
     @StateObject private var gitHubWorkspace = GitHubWorkspaceService()
+    @ObservedObject private var mcpWorkspace = MCPWorkspaceService.shared
     @ObservedObject private var odBridge = ODBridge.shared
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var legal = LegalAcceptanceManager.shared
@@ -92,6 +93,7 @@ struct ContentView: View {
                 CodingAssistantView(
                     isActive: selectedTab == .assistant,
                     gitHub: gitHubWorkspace,
+                    mcp: mcpWorkspace,
                     onClose: { odBridge.store.conversationsPresented = true }
                 )
             ),
@@ -391,6 +393,14 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showModelDownloads) {
             ModelDownloadCenterView()
+        }
+        .sheet(item: $bridge.pendingMCPPairing) { pairing in
+            MCPServerEditorView(
+                store: .shared,
+                initial: MCPServerConfiguration(transport: .streamableHTTP, authMode: pairing.bearerToken == nil ? .none : .bearerToken),
+                prefilledPairing: pairing,
+                enableStoreOnSave: true
+            )
         }
         .alert("Import failed", item: $modelImportError) { _ in
             Button("OK", role: .cancel) {}

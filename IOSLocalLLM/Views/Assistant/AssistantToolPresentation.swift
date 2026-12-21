@@ -19,6 +19,16 @@ struct AssistantToolResultStrip: View {
                     title: AssistantActivity.toolPillTitle(name: payload.name, result: payload.result),
                     detail: payload.result, status: status)
             }, isExpanded: $isExpanded)
+            let vmCards = messages.compactMap { message -> (UUID, MCPLinuxVMCard)? in
+                guard let payload = AssistantActivity.parseToolResult(message.content),
+                      let card = MCPLinuxVMCard.parse(tool: payload.name, payload: payload.result) else {
+                    return nil
+                }
+                return (message.id, card)
+            }
+            ForEach(vmCards, id: \.0) { _, card in
+                MCPLinuxVMCardView(card: card)
+            }
         }
         .padding(.horizontal, ODLayout.pageInset)
     }

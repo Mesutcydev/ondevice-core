@@ -217,7 +217,10 @@ enum Qwen4Catalog {
 /// AssistantActivity reads tool calls through ToolRunner; the real runner also
 /// pulls in every tool service, so the review host gets only its parser entry.
 enum ToolRunner {
-    static func extractCall(from reply: String) -> ToolCall? {
-        AssistantToolCallParser.extractCall(from: AssistantOutputSanitizer.normalizeReasoningMarkup(reply))
+    static func extractCall(from reply: String, extraToolNames: Set<String> = []) -> ToolCall? {
+        AssistantToolCallParser.extractCall(
+            from: AssistantOutputSanitizer.normalizeReasoningMarkup(reply),
+            extraToolNames: extraToolNames
+        )
     }
 }

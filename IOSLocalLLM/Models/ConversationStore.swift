@@ -418,6 +418,15 @@ final class ConversationStore: ObservableObject {
         scheduleSave()
     }
 
+    /// Selected MCP server IDs only; credentials live exclusively in Keychain.
+    func setMCPServerIDs(_ serverIDs: [UUID]?, for id: UUID) {
+        guard let index = conversations.firstIndex(where: { $0.id == id }),
+              conversations[index].mcpServerIDs != serverIDs else { return }
+        conversations[index].mcpServerIDs = serverIDs
+        conversations[index].updatedAt = .now
+        scheduleSave()
+    }
+
     // MARK: - Pagination
 
     /// Returns the most recent `pageSize` messages for a conversation, plus
@@ -455,6 +464,8 @@ struct StoredConversation: Identifiable, Codable {
     var assistantModelID: String?
     /// Optional for legacy records. Scope and draft belong to this chat, not a global selection.
     var gitHubWorkspace: GitHubWorkspaceDraft?
+    /// Optional for legacy records. Selected MCP server IDs for this conversation only.
+    var mcpServerIDs: [UUID]?
     /// Bounded model-facing memory made from turns older than the live context
     /// window. The full transcript remains in `messages` for display/export.
     var contextMemory: ConversationContextMemory?

@@ -1,10 +1,13 @@
 # AI and agent integration
 
 For agents inside the app's chat, optional [GitHub repository tools](GITHUB_TOOLS.md)
-are off by default and separate from the local API and paired Mac bridge. They
-use per-chat repo/branch scope, device-only Keychain credentials, protected drafts,
-and native review before publishing changes. Supported local and API chat models
-share the existing tool bridge; a provider never receives repository credentials.
+and [MCP client servers](MCP_CLIENT.md) are off by default and separate from
+the local API and paired Mac bridge. GitHub uses per-chat repo/branch scope,
+device-only Keychain credentials, protected drafts, and native review before
+publishing changes. MCP supports `2026-07-28` stateless + MRTR through
+`2024-11-05` legacy HTTP+SSE with OAuth 2.1, elicitation, and approval-gated
+sampling. Supported local and API chat models share the existing tool bridge;
+a provider never receives repository or MCP credentials.
 
 iOS Local LLM can act as a private local inference endpoint for development
 tools and AI agents. These interfaces are opt-in and remain separate from the

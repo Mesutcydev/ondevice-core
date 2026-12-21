@@ -348,7 +348,7 @@ struct APIProviderEditor: View {
                 ODSettingsSection(title: "Connection",
                     footer: "Include the API version path. HTTPS is required outside a private network. Changing this endpoint removes its saved key and requires new consent.") {
                     APIProviderField(title: "Base URL") {
-                        TextField("https://…/v1", text: $draft.baseURL)
+                        TextField(draft.kind.endpointPlaceholder, text: $draft.baseURL)
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                             .accessibilityIdentifier("api.provider.endpoint")
                     }
@@ -356,7 +356,7 @@ struct APIProviderEditor: View {
                     APIProviderMenuRow(title: "API format", value: draft.format.name, selection: $draft.format) {
                         ForEach(APIProviderFormat.allCases) { Text($0.name).tag($0) }
                     }.accessibilityIdentifier("api.provider.format")
-                    if draft.kind == .custom {
+                    if draft.kind.hasEditableEndpoint {
                         APIProviderRule()
                         APIProviderToggleRow(title: "Requires API key", isOn: $draft.requiresAPIKey)
                     }
@@ -407,7 +407,7 @@ struct APIProviderEditor: View {
                 if draft.name == old.name { draft.name = new.name }
                 draft.baseURL = new.baseURL
                 draft.format = new.format
-                draft.requiresAPIKey = true
+                draft.requiresAPIKey = (new != .linuxVM)
                 draft.models = APIProviderConfiguration(kind: new).models
                 key = ""
             }
