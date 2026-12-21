@@ -1,0 +1,7 @@
+What to test in Token AI 2.6.4 (build 153):
+
+NEW COLD-LAUNCH SPLASH ANIMATION:
+• Cold launch now plays the OmarchySplashKit "TOKEN" Unstable block-art animation in Vantablack (#000000) for 2.2s with a 0.7s hold and smooth ease-out handoff into the app.
+• Launch screen background now matches pure Vantablack (#000000) for a seamless transition with no brightness flash.
+• Tap anywhere during the splash to skip immediately; Reduce Motion switches to a gentle fade without scale/blur.
+• Includes all build 152 MCP tool visibility, 35-tool prompt budget, and GGUF prewarm improvements.
