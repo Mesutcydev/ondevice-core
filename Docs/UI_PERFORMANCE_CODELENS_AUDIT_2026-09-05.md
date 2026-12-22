@@ -1,6 +1,6 @@
 # CoreAI Studio audit — 5 September 2026
 
-Scope: targeted source audit of chat streaming/rendering, voice presentation, Lens output, typography, and source organization; comparison with `/Users/m/Desktop/CodeLens`. This is not a whole-repository correctness certification or measured CPU/GPU profile. Application code was not changed during this audit.
+Scope: targeted source audit of chat streaming/rendering, voice presentation, Lens output, typography, and source organization; comparison with `<LOCAL_CODELENS_REPO>`. This is not a whole-repository correctness certification or measured CPU/GPU profile. Application code was not changed during this audit.
 
 The Desktop CodeLens directory is a sibling Swift/SwiftUI iOS/Mac Catalyst source tree. Most relevant features are shared, and several newer protections exist only in CoreAI Studio. File separation in CodeLens must not be mistaken for missing features here.
 

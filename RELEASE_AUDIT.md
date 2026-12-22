@@ -721,9 +721,9 @@ The share extension carries the matching App Group entitlement.
 
 ## Isolation proof
 
-- `/Users/m/Desktop/CodeLens`: clean at `72a0c65`.
-- `/Users/m/Desktop/OnDeviceLAS`: no `OnDeviceCoreAIStudio`, bundle-id, or Core
+- `<LOCAL_CODELENS_REPO>`: clean at `72a0c65`.
+- `<LOCAL_ONDEVICELAS_REPO>`: no `OnDeviceCoreAIStudio`, bundle-id, or Core
   AI section artifacts from this work at `82fcdd59`.
 - The earlier mistaken LAS-derived attempt is preserved separately at
-  `/Users/m/Desktop/OnDeviceCoreAIStudio-LAS-WrongBackup` and is not used by
+  `<LOCAL_BACKUP_DIR>` and is not used by
   this release.
