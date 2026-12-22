@@ -12,7 +12,12 @@
   "processingState": "VALID",
   "expired": false,
   "usesNonExemptEncryption": false,
-  "buildAttachedToAppStoreVersion": false,
+  "buildAttachedToAppStoreVersion": true,
+  "appStoreVersionId": "b608574b-e75c-4ad6-93aa-cb69ca79a103",
+  "reviewSubmissionId": "69049be5-2c96-44a7-82ff-78df7372fa96",
+  "appStoreState": "WAITING_FOR_REVIEW",
+  "submittedDate": "2026-12-22T08:41:31.619Z",
+  "updatedAppStoreLocales": ["ar-SA", "de-DE", "el", "en-US", "es-ES", "hi", "ja", "pt-PT", "ro", "ru", "tr"],
   "testflightNotesLocalesAttached": ["en-US"],
   "enUSBetaBuildLocalizationId": "5d52209b-750a-454b-aa90-66bd870a6de4",
   "sourceCommit": "6a09fcb177dba1a1beb729a68dc7e4342f2727b2"

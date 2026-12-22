@@ -1,0 +1,59 @@
+{
+  "appId": "6774354746",
+  "versionId": "b608574b-e75c-4ad6-93aa-cb69ca79a103",
+  "versionString": "2.6.4",
+  "buildId": "d33a8283-c872-41c1-8724-a3df43b79453",
+  "buildNumber": "159",
+  "reviewDetailId": "c92f7d61-9e63-454d-befc-bd432941b486",
+  "reviewSubmissionId": "69049be5-2c96-44a7-82ff-78df7372fa96",
+  "reviewSubmissionItemId": "NjkwNDliZTUtMmM5Ni00NGE3LTgyZmYtNzhkZjczNzJmYTk2fDZ8ODk4MzM4NDI2",
+  "submissionAttributes": {
+    "platform": "IOS",
+    "state": "WAITING_FOR_REVIEW",
+    "submittedDate": "2026-12-22T08:41:31.619Z"
+  },
+  "liveReviewStatus": {
+    "appId": "6774354746",
+    "version": {
+      "id": "b608574b-e75c-4ad6-93aa-cb69ca79a103",
+      "version": "2.6.4",
+      "platform": "IOS",
+      "state": "WAITING_FOR_REVIEW",
+      "createdDate": "2026-12-20T09:37:53-08:00"
+    },
+    "reviewDetailId": "c92f7d61-9e63-454d-befc-bd432941b486",
+    "latestSubmission": {
+      "id": "69049be5-2c96-44a7-82ff-78df7372fa96",
+      "state": "WAITING_FOR_REVIEW",
+      "platform": "IOS",
+      "submittedDate": "2026-12-22T08:41:31.619Z"
+    },
+    "reviewState": "WAITING_FOR_REVIEW",
+    "nextAction": "Wait for App Store review outcome."
+  },
+  "liveVersion": {
+    "id": "b608574b-e75c-4ad6-93aa-cb69ca79a103",
+    "versionString": "2.6.4",
+    "platform": "IOS",
+    "state": "WAITING_FOR_REVIEW"
+  },
+  "validationSummary": {
+    "errors": 0,
+    "warnings": 1,
+    "infos": 2,
+    "blocking": 0
+  },
+  "updatedAppStoreLocales": [
+    "ar-SA",
+    "de-DE",
+    "el",
+    "en-US",
+    "es-ES",
+    "hi",
+    "ja",
+    "pt-PT",
+    "ro",
+    "ru",
+    "tr"
+  ]
+}
