@@ -341,6 +341,14 @@ final class DeviceSafetyMonitor: ObservableObject {
             effectiveThermalState = .critical
             if before != .critical {
                 surfaceToast(for: .critical)
+                // The chat runtimes watch the heat themselves; Lens, video
+                // and LFM3-Omni replies only checked it before starting.
+                if case .generating = LlamaCppVLMService.shared.state {
+                    LlamaCppVLMService.shared.cancelCurrentInference()
+                }
+                if case .generating = MLXVisionService.shared.state {
+                    MLXVisionService.shared.cancelCurrentInference()
+                }
             }
             return
         }

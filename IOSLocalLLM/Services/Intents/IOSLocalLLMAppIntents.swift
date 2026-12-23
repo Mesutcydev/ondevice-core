@@ -20,7 +20,7 @@ import Foundation
 struct AskIOSLocalLLMIntent: AppIntent {
     static var title: LocalizedStringResource = "Ask Token AI"
     static var description = IntentDescription(
-        "Ask the on-device assistant a question. Opens Token AI and answers locally — nothing leaves your device."
+        "Ask the assistant a question. Opens Token AI and answers with the model selected there."
     )
     static var openAppWhenRun: Bool = true
 
@@ -79,7 +79,7 @@ struct QuickAskIOSLocalLLMIntent: AppIntent {
 
 struct NewChatIntent: AppIntent {
     static var title: LocalizedStringResource = "New Token AI Chat"
-    static var description = IntentDescription("Start a fresh conversation with the on-device assistant.")
+    static var description = IntentDescription("Start a fresh conversation with the assistant.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
@@ -107,7 +107,7 @@ struct LiveCaptionIntent: AppIntent {
 
 struct VoiceChatIntent: AppIntent {
     static var title: LocalizedStringResource = "Talk to Token AI"
-    static var description = IntentDescription("Open hands-free voice conversation with the on-device assistant.")
+    static var description = IntentDescription("Open a hands-free voice conversation with the assistant.")
     static var openAppWhenRun: Bool = true
 
     @MainActor

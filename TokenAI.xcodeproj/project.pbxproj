@@ -327,6 +327,7 @@
 		85B777624A129EA4524E931A /* OnboardingModelPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B47B1EBDB841EAD6FE97FA0C /* OnboardingModelPickerView.swift */; };
 		85C4B1A37D7012137293B984 /* UserGuideChapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B20CDC8792D20942E223EAA /* UserGuideChapters.swift */; };
 		85D9F2B9C7993A160036AC73 /* KokoroPhonemizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 363FDA3816ACAC013449F3DC /* KokoroPhonemizer.swift */; };
+		861D14A9721883F8CB23B8FE /* QuickControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A22DDEB7EFED3525B7407C99 /* QuickControls.swift */; };
 		8681D57444D745C20D230D5A /* LensVoiceNarratorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 467B5F4CC5ACAC4DCE72F0F8 /* LensVoiceNarratorTests.swift */; };
 		86B85AC4F241207F10E032EA /* BundledVLMInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77B6890B16475CFC86CFC962 /* BundledVLMInstaller.swift */; };
 		877EB346F60BEC1A28ED2F22 /* AIContentPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88A9EC0C47FC105FD7492C89 /* AIContentPolicy.swift */; };
@@ -411,6 +412,7 @@
 		A27B4C50BC76099AEDF964BC /* VoiceControlsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EEA94867295AB64FC4AF34B /* VoiceControlsView.swift */; };
 		A286BAAC88058E493AB151AF /* WebToolPromptBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B86783C29D4E7C99F727D38 /* WebToolPromptBuilder.swift */; };
 		A2D5B16BEEBC6DCDFF843C02 /* FileAttachmentPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0EBE11B7AF2D49D34C7D3B /* FileAttachmentPicker.swift */; };
+		A2EC700E5F1B0EA9F07BC267 /* QuickControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A22DDEB7EFED3525B7407C99 /* QuickControls.swift */; };
 		A2F44330EBE845521C97D99E /* OnDeviceCompatibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = D576015E3F96555F82CC74E9 /* OnDeviceCompatibility.swift */; };
 		A3E522B9C9076C19F9975C9B /* WorkbenchSelectionObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6236ADE3AFC72024794241A4 /* WorkbenchSelectionObserver.swift */; };
 		A4D1B853303A56ADA06AE97E /* VoiceValidationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C235F759CFA152D8ADD7B5FB /* VoiceValidationView.swift */; };
@@ -1088,6 +1090,7 @@
 		A09AC3E78D3AC1E96B0EB0CC /* TextChunker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextChunker.swift; sourceTree = "<group>"; };
 		A12B2C11645AE0A7FE53E734 /* BackgroundDownloadJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundDownloadJournal.swift; sourceTree = "<group>"; };
 		A1C0D1222DEA9192E0CB1908 /* MCPWorkspaceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPWorkspaceService.swift; sourceTree = "<group>"; };
+		A22DDEB7EFED3525B7407C99 /* QuickControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickControls.swift; sourceTree = "<group>"; };
 		A238AE5FB6738D8A1BD631B7 /* ContentConcernView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentConcernView.swift; sourceTree = "<group>"; };
 		A2D8CDEB27A7242E213E3891 /* OmniVoiceEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmniVoiceEngine.swift; sourceTree = "<group>"; };
 		A2E7C60808554840091BC872 /* FastVLMPromptBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FastVLMPromptBuilder.swift; sourceTree = "<group>"; };
@@ -1960,6 +1963,7 @@
 			children = (
 				33F0F980DC9ECA9D97B45B4C /* DownloadActivityAttributes.swift */,
 				B98D5F82029AEBD07C4FDE24 /* DownloadActivityContent.swift */,
+				A22DDEB7EFED3525B7407C99 /* QuickControls.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -3003,6 +3007,7 @@
 				09D7BF55C9D267E76C08F2BB /* DownloadActivityAttributes.swift in Sources */,
 				A83C0D02B70D3D03293B883F /* DownloadActivityContent.swift in Sources */,
 				629B9B5B9514E144CD8517A1 /* DownloadActivityWidget.swift in Sources */,
+				A2EC700E5F1B0EA9F07BC267 /* QuickControls.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3354,6 +3359,7 @@
 				7736EC3792A72735187E4CF1 /* PredDurWordAligner.swift in Sources */,
 				FA3113365C9910FAC50DDE22 /* PresentationRequestLifetime.swift in Sources */,
 				B13A70BB6CB420FD037642D0 /* QualityEvalView.swift in Sources */,
+				861D14A9721883F8CB23B8FE /* QuickControls.swift in Sources */,
 				1CA8DAFB458B0DA17B2DED9D /* Qwen4Catalog.swift in Sources */,
 				1CDD34D35B6DB06177739EDF /* ReasoningCompletionGuard.swift in Sources */,
 				271CE4C6A882E0B5904DEF69 /* ReasoningStripper.swift in Sources */,

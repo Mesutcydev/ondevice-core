@@ -25,6 +25,7 @@ public struct ODGuidanceTipCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .subheadline) private var symbolSide: CGFloat = 24
 
     private let tip: ODTipID
     private let symbol: String
@@ -62,12 +63,15 @@ public struct ODGuidanceTipCard: View {
         if store.isTipVisible(tip) {
             VStack(alignment: .leading, spacing: compact ? ODLayout.elementGap : ODLayout.labelGap) {
                 HStack(alignment: .top, spacing: ODLayout.labelGap) {
-                    Image(systemName: symbol)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(ODPalette.text)
-                        .frame(width: 24, height: 24)
-                        .background(ODPalette.input, in: RoundedRectangle(cornerRadius: ODLayout.cornerSmall, style: .continuous))
-                        .accessibilityHidden(true)
+                    // Decoration; the largest text needs the width more.
+                    if !dynamicTypeSize.isAccessibilitySize {
+                        Image(systemName: symbol)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(ODPalette.text)
+                            .frame(width: symbolSide, height: symbolSide)
+                            .background(ODPalette.input, in: RoundedRectangle(cornerRadius: ODLayout.cornerSmall, style: .continuous))
+                            .accessibilityHidden(true)
+                    }
 
                     VStack(alignment: .leading, spacing: ODLayout.smallGap) {
                         Text(odKey: title)
@@ -103,11 +107,14 @@ public struct ODGuidanceTipCard: View {
                     VStack(alignment: .leading, spacing: ODLayout.smallGap) {
                         ForEach(highlights, id: \.self) { item in
                             HStack(alignment: .firstTextBaseline, spacing: ODLayout.elementGap) {
-                                Circle()
-                                    .fill(ODPalette.secondary)
-                                    .frame(width: 4, height: 4)
-                                    .offset(y: -2)
-                                    .accessibilityHidden(true)
+                                // Numbered steps carry their own marker.
+                                if item.first?.isNumber != true {
+                                    Circle()
+                                        .fill(ODPalette.secondary)
+                                        .frame(width: 4, height: 4)
+                                        .offset(y: -2)
+                                        .accessibilityHidden(true)
+                                }
                                 Text(odKey: item)
                                     .font(.caption)
                                     .foregroundStyle(ODPalette.secondary)

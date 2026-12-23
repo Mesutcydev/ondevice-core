@@ -299,15 +299,17 @@ private struct ODSidebarFooter: View {
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
             Button {
-                store.conversationsPresented = false
-                store.selectedTab = .chat
-                store.send(.newConversation)
+                store.leaveCurrentReply {
+                    store.conversationsPresented = false
+                    store.selectedTab = .chat
+                    store.send(.newConversation)
+                }
             } label: {
                 Label(ODLocalizedString("New chat"), systemImage: "square.and.pencil").font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
             }
             .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large)
             .odInkProminent()
-            .disabled(!store.canPerformActions || store.isResponding)
+            .disabled(!store.canPerformActions)
             .accessibilityLabel(Text("New chat", bundle: .module)).accessibilityIdentifier("sidebar.newChat")
         }
         .padding(.top, ODLayout.elementGap)

@@ -142,8 +142,21 @@ struct AssistantChatPresentationTests {
         let restored = try JSONDecoder().decode(StoredMessage.self, from: JSONEncoder().encode(StoredMessage(message))).chatMessage
         #expect(restored.id == originalID && restored.reasoningDuration == 8)
         #expect(AssistantReplyPresentation(content: restored.content, isStreaming: false).hasReasoning)
+        // A call without reasoning stays in the model's history, unseen in the chat.
         var plain = ChatMessage(role: .assistant, content: "```tool\n{}\n```")
         #expect(!AssistantActivity.retainReasoningForTool(&plain))
+        #expect(plain.content.isEmpty && plain.contentForModel == "```tool\n{}\n```")
+    }
+
+    @Test func toolStepLimitEndsToolsForTheTurnOnly() throws {
+        let ask = ChatMessage(role: .user, content: "Compare these pages")
+        let found = try result("web_search", "Found it")
+        let limited = try result("web_search", AssistantActivity.toolLimitResult)
+        #expect(AssistantActivity.toolsAllowedThisTurn([ask, found]))
+        #expect(!AssistantActivity.toolsAllowedThisTurn([ask, found, limited]))
+        #expect(!AssistantActivity.userDeclinedToolThisTurn([ask, limited]))
+        #expect(!AssistantActivity.toolsAllowedThisTurn([ask, try result("web_search", "The user declined web access.")]))
+        #expect(AssistantActivity.toolsAllowedThisTurn([ask, limited, ChatMessage(role: .assistant, content: "Done"), ask]))
     }
 
     @Test func implicitReasoningNormalizesOnEveryCompletionPath() {

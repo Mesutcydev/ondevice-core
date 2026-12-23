@@ -1288,6 +1288,11 @@ nonisolated struct MCPServerConfiguration: Codable, Equatable, Identifiable, Sen
     var hasConsent: Bool {
         consentFingerprint == privacyFingerprint
     }
+
+    /// Everything an open session was negotiated with. A saved change here ends that session.
+    var sessionFingerprint: String {
+        "\(privacyFingerprint)|\(isEnabled)|\(allowElicitation)|\(hasConsent)"
+    }
 }
 
 // MARK: - WWW-Authenticate Challenge & Error Types

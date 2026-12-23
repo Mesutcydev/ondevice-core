@@ -282,15 +282,15 @@ final class ReviewFixture: ObservableObject {
         store.voiceAvailabilityMessage = nil
         if screen == "home" {
             store.recentConversations = [
-                .init(id: "day", title: "Plan a focused workday", subtitle: "Choose three priorities", dateLabel: "Today", isPinned: true),
-                .init(id: "notes", title: "Notes from this week", subtitle: "Review and organize", dateLabel: "Today", isPinned: true),
-                .init(id: "swift", title: "Review a Swift function", subtitle: "A small code review", dateLabel: "Yesterday", isPinned: true),
-                .init(id: "weekend", title: "A quiet weekend", subtitle: "Ideas for Saturday", dateLabel: "Yesterday"),
-                .init(id: "outline", title: "Make an outline from these notes", subtitle: "Writing", dateLabel: "Yesterday"),
-                .init(id: "translate", title: "Translate this paragraph", subtitle: "English and Turkish", dateLabel: "Earlier"),
-                .init(id: "reading", title: "My reading list", subtitle: "Books for autumn", dateLabel: "Earlier"),
-                .init(id: "ideas", title: "Ideas for the next update", subtitle: "A short checklist", dateLabel: "Earlier"),
-                .init(id: "email", title: "Draft a reply", subtitle: "Keep it concise", dateLabel: "Earlier")
+                .init(id: "day", title: "Plan a focused workday", subtitle: "Choose three priorities", dateLabel: "Today", isPinned: true, updatedAt: .now.addingTimeInterval(-0 * 86_400)),
+                .init(id: "notes", title: "Notes from this week", subtitle: "Review and organize", dateLabel: "Today", isPinned: true, updatedAt: .now.addingTimeInterval(-0 * 86_400)),
+                .init(id: "swift", title: "Review a Swift function", subtitle: "A small code review", dateLabel: "Yesterday", isPinned: true, updatedAt: .now.addingTimeInterval(-1 * 86_400)),
+                .init(id: "weekend", title: "A quiet weekend", subtitle: "Ideas for Saturday", dateLabel: "Yesterday", updatedAt: .now.addingTimeInterval(-1 * 86_400)),
+                .init(id: "outline", title: "Make an outline from these notes", subtitle: "Writing", dateLabel: "Yesterday", updatedAt: .now.addingTimeInterval(-1 * 86_400)),
+                .init(id: "translate", title: "Translate this paragraph", subtitle: "English and Turkish", dateLabel: "Earlier", updatedAt: .now.addingTimeInterval(-4 * 86_400)),
+                .init(id: "reading", title: "My reading list", subtitle: "Books for autumn", dateLabel: "Earlier", updatedAt: .now.addingTimeInterval(-4 * 86_400)),
+                .init(id: "ideas", title: "Ideas for the next update", subtitle: "A short checklist", dateLabel: "Earlier", updatedAt: .now.addingTimeInterval(-20 * 86_400)),
+                .init(id: "email", title: "Draft a reply", subtitle: "Keep it concise", dateLabel: "Earlier", updatedAt: .now.addingTimeInterval(-60 * 86_400))
             ]
         }
         if screen == "home", args.contains("-short-history") {
@@ -298,6 +298,7 @@ final class ReviewFixture: ObservableObject {
                 var conversation = $0; conversation.isPinned = false; return conversation
             }
         }
+        if args.contains("-reply-running") { store.isResponding = true }
         if screen == "api" {
             store.selectedTab = .apiServer
             // Explicit API-server fixtures. No socket is ever opened.
@@ -582,6 +583,10 @@ final class ReviewFixture: ObservableObject {
             case .setConversationPinned(let id, let pinned):
                 if let index = store.recentConversations.firstIndex(where: { $0.id == id }) {
                     store.recentConversations[index].isPinned = pinned
+                }
+            case .renameConversation(let id, let title):
+                if let index = store.recentConversations.firstIndex(where: { $0.id == id }) {
+                    store.recentConversations[index].title = title
                 }
             case .openConversation(let id):
                 store.selectedConversationID = id

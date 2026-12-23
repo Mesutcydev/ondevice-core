@@ -32,11 +32,11 @@ struct BridgePairingView: View {
     private var bannerCopy: String {
         switch assistant.state {
         case .unloaded:
-            return "Load a model first — the Mac needs a model resident in memory to run inference."
+            return L("Load a model first — the Mac needs a model resident in memory to run inference.")
         case .loading(let msg):
-            return "Model loading… \(msg). The Mac can pair now but inference will queue until ready."
+            return L("Model loading… %@. The Mac can pair now but inference will queue until ready.", L(msg))
         case .failed(let err):
-            return "Model failed to load: \(err). Open the Assistant tab to retry."
+            return L("Model failed to load: %@. Open the Assistant tab to retry.", err)
         case .ready, .generating:
             // Should never display in these states — isModelLoaded
             // guards the banner — but kept for exhaustiveness so a
@@ -237,7 +237,7 @@ struct BridgePairingView: View {
                 .tracking(-0.4)
                 .foregroundColor(T.ink)
                 .padding(.top, StudioSpacing.m)
-            Text("Pair a Mac to run its prompts on this iPhone — nothing leaves your devices.")
+            Text("Pair a Mac to run its prompts with the model selected on this device.")
                 .font(T.sans(14))
                 .foregroundColor(T.ink2)
                 .padding(.top, StudioSpacing.xs)
@@ -284,13 +284,13 @@ struct BridgePairingView: View {
     private var statusLabel: String {
         switch manager.serverState {
         case .running(let host, let port):
-            return "Mac pairing bridge (TLS) · \(host):\(port)"
+            return "\(L("Mac pairing bridge")) (TLS) · \(host):\(port)"
         case .starting:
-            return "Mac pairing bridge starting…"
+            return L("Mac pairing bridge starting…")
         case .failed(let msg):
-            return "Mac pairing bridge error: \(msg)"
+            return L("Mac pairing bridge error: %@", msg)
         case .stopped:
-            return "Mac pairing bridge stopped"
+            return L("Mac pairing bridge stopped")
         }
     }
 
@@ -401,7 +401,7 @@ struct BridgePairingView: View {
                 Text("Paired with \(macName)")
                     .font(T.mono(14, .semibold))
                     .foregroundColor(T.ink)
-                Text("The Mac can now send inference requests to this iPhone.")
+                Text("The Mac can now send inference requests to this device.")
                     .font(T.mono(11, .regular))
                     .foregroundColor(T.ink3)
                     .multilineTextAlignment(.center)
@@ -598,11 +598,11 @@ private struct LocalAPIServerCard: View {
 
     private var modelStatusText: String {
         switch assistant.state {
-        case .unloaded: return "Not loaded"
-        case .loading(let detail): return detail.isEmpty ? "Loading…" : "Loading · \(detail)"
-        case .ready: return "Ready for API requests"
-        case .generating: return "Generating · server busy"
-        case .failed(let message): return "Load failed · \(message)"
+        case .unloaded: return L("Not loaded")
+        case .loading(let detail): return detail.isEmpty ? L("Loading…") : L("Loading · %@", L(detail))
+        case .ready: return L("Ready for API requests")
+        case .generating: return L("Generating · server busy")
+        case .failed(let message): return "\(L("Load failed")) · \(message)"
         }
     }
 
@@ -686,10 +686,10 @@ private struct LocalAPIServerCard: View {
 
     private var statusText: String {
         switch manager.state {
-        case .running(let port): return "running on port \(port)"
-        case .starting: return "starting…"
-        case .failed(let message): return "error: \(message)"
-        case .stopped: return "stopped"
+        case .running(let port): return L("Running on port %@", String(port))
+        case .starting: return L("Starting…")
+        case .failed(let message): return L("Failed: %@", message)
+        case .stopped: return L("Stopped")
         }
     }
 
@@ -720,14 +720,14 @@ private struct LocalAPIServerCard: View {
                            activePort == UInt16(port) {
                             ToastCenter.shared.success(
                                 "Local API port changed",
-                                detail: "Now listening on \(activePort)."
+                                detail: L("Accepting requests on port %@.", String(activePort))
                             )
                         }
                     }
                 } else {
                     ToastCenter.shared.success(
                         "Local API port saved",
-                        detail: "The server will use \(port) when enabled."
+                        detail: L("The server will use %@ when it starts.", String(port))
                     )
                 }
             }
@@ -847,7 +847,7 @@ private struct CopyableAPIEndpoint: View {
     var body: some View {
         Button {
             UIPasteboard.general.string = value
-            ToastCenter.shared.success("\(label) URL copied")
+            ToastCenter.shared.success("API URL copied")
         } label: {
             HStack(spacing: StudioSpacing.s) {
                 Text(label)

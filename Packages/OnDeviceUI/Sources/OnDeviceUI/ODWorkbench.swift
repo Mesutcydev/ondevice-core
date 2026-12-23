@@ -319,7 +319,6 @@ public struct OnDeviceWorkbench: View {
                     .modifier(ODSidebarSlideModifier(
                         motion: drawerMotion,
                         width: width,
-                        direction: direction,
                         pinned: pinned,
                         reduceMotion: reduceMotion,
                         isOpen: store.conversationsPresented
@@ -358,7 +357,6 @@ public struct OnDeviceWorkbench: View {
                     .modifier(ODWorkspaceSlideModifier(
                         motion: drawerMotion,
                         width: width,
-                        direction: direction,
                         pinned: pinned,
                         reduceMotion: reduceMotion,
                         isOpen: store.conversationsPresented,
@@ -439,6 +437,18 @@ public struct OnDeviceWorkbench: View {
             Button(ODLocalizedString("Keep voice conversation"), role: .cancel) { store.cancelInterruption() }
         } message: {
             Text("\(Text(odKey: store.interruptionReason)) needs the shared model or microphone. Your voice conversation will end before continuing.", bundle: .module)
+        }
+        .confirmationDialog(ODLocalizedString("Stop the current reply?"), isPresented: $store.replyStopConfirmationPresented, titleVisibility: .visible) {
+            Button(ODLocalizedString("Stop and continue"), role: .destructive) { store.confirmReplyStop() }
+        } message: {
+            Text("The answer so far is kept in its chat.", bundle: .module)
+        }
+        .alert(ODLocalizedString("Rename chat"), isPresented: Binding(
+            get: { store.renameTarget != nil }, set: { if !$0 { store.renameTarget = nil } })) {
+            TextField(ODLocalizedString("Chat name"), text: $store.renameText)
+                .accessibilityIdentifier("conversation.rename.field")
+            Button(ODLocalizedString("Save")) { store.commitRename() }
+            Button(ODLocalizedString("Cancel"), role: .cancel) { store.renameTarget = nil }
         }
         .fullScreenCover(isPresented: $store.voiceSessionPresented) {
             voiceWorkspace
@@ -540,10 +550,11 @@ private struct ODPrimaryWorkspace: View {
 /// Applies parallax translation and subtle depth reveal to the leading drawer.
 /// Reads `motion.progress` inside a leaf `ViewModifier` so `ODConversationDrawer`'s
 /// body is never re-evaluated during 120 Hz drags.
+/// `offset(x:)` already mirrors in right-to-left layouts, so these offsets are
+/// always written as if the drawer were on the left.
 private struct ODSidebarSlideModifier: ViewModifier {
     let motion: ODDrawerMotion
     let width: CGFloat
-    let direction: CGFloat
     let pinned: Bool
     let reduceMotion: Bool
     let isOpen: Bool
@@ -552,7 +563,7 @@ private struct ODSidebarSlideModifier: ViewModifier {
         let progress = pinned ? 1 : motion.progress
         let clamped = min(1, max(0, progress))
         let visible = pinned || motion.isVisuallyActive || isOpen
-        let offsetX: CGFloat = (reduceMotion || pinned) ? 0 : -(1 - clamped) * width * 0.22 * direction
+        let offsetX: CGFloat = (reduceMotion || pinned) ? 0 : -(1 - clamped) * width * 0.22
         let opacity: Double = pinned ? 1 : reduceMotion ? (isOpen ? 1 : 0) : (visible ? 0.45 + 0.55 * clamped : 0)
         content
             .offset(x: offsetX)
@@ -566,7 +577,6 @@ private struct ODSidebarSlideModifier: ViewModifier {
 private struct ODWorkspaceSlideModifier: ViewModifier {
     let motion: ODDrawerMotion
     let width: CGFloat
-    let direction: CGFloat
     let pinned: Bool
     let reduceMotion: Bool
     let isOpen: Bool
@@ -581,8 +591,8 @@ private struct ODWorkspaceSlideModifier: ViewModifier {
         let offsetX: CGFloat = pinned
             ? 0
             : reduceMotion
-                ? (isOpen ? width * direction : 0)
-                : progress * width * direction
+                ? (isOpen ? width : 0)
+                : progress * width
         // Use a constant display corner radius while active so Core Animation never
         // re-tessellates the continuous squircle path on every drag frame; at rest
         // (`!active`) cornerRadius is 0 so the workspace pays zero clipping cost.
@@ -615,9 +625,10 @@ private struct ODWorkspaceSlideModifier: ViewModifier {
                         startPoint: .trailing,
                         endPoint: .leading
                     )
+                    .flipsForRightToLeftLayoutDirection(true)
                     .frame(width: 24)
                     .ignoresSafeArea(.container)
-                    .offset(x: -24 * direction)
+                    .offset(x: -24)
                     .opacity(clamped)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -633,6 +644,9 @@ private struct ODScreenCardClipShape: Shape {
     let cornerRadius: CGFloat
     let insets: EdgeInsets
     let isRTL: Bool
+
+    /// The path below is already written for the actual side.
+    var layoutDirectionBehavior: LayoutDirectionBehavior { .fixed }
 
     func path(in rect: CGRect) -> Path {
         let leftInset = isRTL ? insets.trailing : insets.leading

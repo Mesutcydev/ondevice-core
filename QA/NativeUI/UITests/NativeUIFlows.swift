@@ -773,6 +773,32 @@ final class NativeUIFlows: XCTestCase {
         app.buttons["keyboard.dismiss"].tap()
     }
 
+    @MainActor func testRenameAChatAndLeaveARunningReplyOnlyAfterAsking() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-screen", "home", "-short-history", "-reply-running", "-AppleLanguages", "(en)"]
+        app.launch()
+        let notes = app.buttons["home.conversation.notes"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Yesterday"].exists)
+        notes.press(forDuration: 1)
+        app.buttons["Rename chat"].firstMatch.tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        name.typeText(" and next")
+        capture("chat-rename")
+        app.alerts.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Notes from this week and next"].waitForExistence(timeout: 3))
+
+        notes.tap()
+        let stop = app.buttons["Stop and continue"].firstMatch
+        XCTAssertTrue(stop.waitForExistence(timeout: 3))
+        let chat = app.navigationBars["Notes from this week and next"]
+        XCTAssertFalse(chat.exists, "The chat must not open before the answer")
+        capture("chat-leave-reply")
+        stop.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: 3))
+    }
+
     @MainActor func testHomeSearchPinOpenAndNewChat() {
         let app = XCUIApplication()
         app.launchArguments = ["-screen", "home", "-AppleLanguages", "(en)"]

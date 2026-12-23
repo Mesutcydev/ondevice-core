@@ -105,6 +105,11 @@ func L(_ key: String) -> String {
     LocalizationService.shared.t(key)
 }
 
+/// A translated sentence with values in it: `L("Port %@ is busy", "8080")`.
+func L(_ key: String, _ arguments: CVarArg...) -> String {
+    String(format: L(key), arguments: arguments)
+}
+
 extension String {
     /// `"Settings".tr` → reads the active translation for this key.
     /// Use inside SwiftUI body of an `@ObservedObject loc = LocalizationService.shared`

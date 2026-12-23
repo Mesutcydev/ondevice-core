@@ -287,7 +287,7 @@ struct CodingAssistantView: View {
                 if gitHubConnection.isEnabled {
                     GitHubRepositoryIndicator(selection: gitHub.draft?.selection,
                         changes: gitHub.draft?.changes.count ?? 0, isAvailable: gitHub.isAvailable,
-                        onSelect: { if isGenerating { stopGeneration() }; inputFocused = false; showGitHub = true },
+                        onSelect: { prepareToOpenToolPicker(); showGitHub = true },
                         onReview: { openGitHubReview() })
                 }
                 if mcpStore.isEnabled && (!mcp.selectedServerIDs.isEmpty || mcpStore.servers.contains(where: \.isEnabled)) {
@@ -302,7 +302,7 @@ struct CodingAssistantView: View {
                             )
                             return "\(only.name) · \(status)"
                         }
-                        return "\(disconnectedSelected.count) MCP servers · Disconnected"
+                        return "\(loc.t("MCP servers")) (\(disconnectedSelected.count)) · \(loc.t("Disconnected"))"
                     }()
                     let canQuickConnect = disconnectedSelected.contains { server in
                         guard server.hasConsent else { return false }
@@ -327,7 +327,7 @@ struct CodingAssistantView: View {
                                 Task { await mcp.connect(serverID: server.id) }
                             }
                         } : nil,
-                        onTap: { if isGenerating { stopGeneration() }; inputFocused = false; showMCPPicker = true }
+                        onTap: { prepareToOpenToolPicker(); showMCPPicker = true }
                     )
                 }
                 if showConversationSearch {
@@ -913,6 +913,10 @@ struct CodingAssistantView: View {
                 consumeOpenConversation()
             }
         }
+        .onChange(of: store.lastDeletedID) { _, id in
+            // Deleted from the chat list: this screen would save it again.
+            if let id, id == currentConversationID { deleteCurrentConversation() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .onDeviceDataWiped)) { _ in
             // Discard, never persist: the store was just emptied on purpose.
             stopGeneration()
@@ -942,7 +946,8 @@ struct CodingAssistantView: View {
                 store.flush()
             }
         }
-        .onChange(of: gitHub.draft) { _, draft in
+        .onChange(of: gitHub.draft) { previous, draft in
+            if showGitHub, isGenerating, previous?.selection != draft?.selection { stopGeneration() }
             guard draft != nil || currentConversationID != nil else { return }
             if currentConversationID == nil {
                 currentConversationID = store.create().id
@@ -956,6 +961,8 @@ struct CodingAssistantView: View {
             gitHubReview = nil
         }
         .onChange(of: mcp.selectedServerIDs) { _, ids in
+            // The reply was written for the tools it was offered.
+            if showMCPPicker, isGenerating { stopGeneration() }
             guard !ids.isEmpty || currentConversationID != nil else { return }
             if currentConversationID == nil {
                 currentConversationID = store.create().id
@@ -1246,7 +1253,7 @@ struct CodingAssistantView: View {
                 assistantModelID: assistant.activeSelectionID
             )
         }
-        messages = conv.messages.map { $0.chatMessage }
+        messages = store.messages(for: conv.id)
         currentConversationID = conv.id
         conversationContextMemory = conv.contextMemory
         gitHub.restore(conv.gitHubWorkspace)
@@ -1431,102 +1438,16 @@ struct CodingAssistantView: View {
            messages.last(where: { $0.role == .assistant })?.wasInterrupted != true,
            let firstUser = messages.first(where: { $0.role == .user })?.content,
            !firstUser.isEmpty {
+            // A picture would make the title a second vision request.
+            let extendsChat = assistant.titleCanExtendCachedPrompt
+                && !messages.contains { !$0.imageThumbnails.isEmpty || $0.imageThumbnailData != nil }
+            let conversation = extendsChat ? preparedRuntimeContext(messages) : []
             Task { await ConversationTitler.titleIfNeeded(
                 conversationID: id,
-                firstUserMessage: firstUser
+                firstUserMessage: firstUser,
+                conversation: conversation
             ) }
         }
-    }
-
-    // MARK: - Model status bar
-
-    /// Quiet collapsed runtime status. Technical metrics live in the details
-    /// sheet so the conversation keeps visual priority.
-    private var modelStatusBar: some View {
-        Button {
-            if assistant.activeExecutionLocation.isCloud {
-                showModelPicker = true
-                Task { await assistant.refreshApplePrivateCloudStatus() }
-                HapticManager.impact(.light)
-            } else if cannotRetryModelLoad {
-                showModelPicker = true
-                HapticManager.impact(.light)
-            } else if canLoadSelectedModel {
-                // Load the model this bar names, which may be the chat's own.
-                Task { await assistant.load(reselectFromSettings: false) }
-                HapticManager.impact(.medium)
-            } else {
-                showRuntimeDetails = true
-                HapticManager.impact(.light)
-            }
-        } label: {
-            HStack(spacing: AppSpacing.small) {
-                if isModelPreparing {
-                    ODBrandMark(height: 9, motion: .live).foregroundStyle(statusColor)
-                } else {
-                    Image(systemName: modelStatusDescriptor.title == "Ready"
-                          ? "checkmark.circle.fill"
-                          : modelStatusDescriptor.symbol)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(statusColor)
-                        .accessibilityHidden(true)
-                }
-                Text(
-                    modelStatusDescriptor.title == "Ready"
-                        ? {
-                            switch assistant.activeExecutionLocation {
-                            case .externalCloud: return "Ready via API provider"
-                            case .applePrivateCloud: return "Ready via Apple Private Cloud"
-                            case .localCoreAI:       return "Ready via Apple Core AI"
-                            default:                 return "Ready on device"
-                            }
-                        }()
-                        : (isModelPreparing ? modelProgressTitle : modelStatusDescriptor.title)
-                )
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(T.ink2)
-                if modelStatusDescriptor.title != "Ready" {
-                    Text(ODPresentation.modelName(assistant.activeDisplayName, compact: true))
-                        .font(.caption)
-                        .foregroundStyle(T.ink3)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                Spacer(minLength: AppSpacing.small)
-                if canLoadSelectedModel {
-                    Label(
-                        cannotRetryModelLoad ? "Choose" : "Load",
-                        systemImage: cannotRetryModelLoad
-                            ? "square.stack.3d.up.fill"
-                            : "arrow.down.circle.fill"
-                    )
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(T.accent)
-                        .padding(.horizontal, StudioSpacing.s)
-                        .padding(.vertical, StudioSpacing.xs)
-                        .background(
-                            RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
-                                .fill(T.accent.opacity(T.isDark ? 0.18 : 0.10))
-                        )
-                } else {
-                    Image(systemName: "info.circle")
-                        .foregroundStyle(T.ink3)
-                }
-            }
-            .padding(.horizontal, AppSpacing.large)
-            .frame(minHeight: ODLayout.minimumHit)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Runtime status: \(modelStatusDescriptor.title)")
-        .accessibilityHint(
-            canLoadSelectedModel
-                ? (cannotRetryModelLoad
-                    ? "Shows compatible on-device models"
-                    : "Loads the selected on-device model")
-                : "Shows on-device model and performance details"
-        )
-        .accessibilityValue(isModelPreparing ? "In progress" : modelStatusDescriptor.title)
     }
 
     private var canLoadSelectedModel: Bool {
@@ -1542,9 +1463,9 @@ struct CodingAssistantView: View {
     private var modelProgressTitle: String {
         guard !assistant.activeExecutionLocation.isCloud else { return modelStatusDescriptor.title }
         if case .loading(let detail) = assistant.state, detail.localizedCaseInsensitiveContains("downloading") {
-            return "Downloading model"
+            return L("Downloading model")
         }
-        return "Preparing model"
+        return L("Preparing model")
     }
 
     private var isModelPreparing: Bool {
@@ -1805,21 +1726,6 @@ struct CodingAssistantView: View {
             .help(mon.topLabel ?? (mon.isActive ? "Network in use" : "Local-only"))
     }
 
-    private var statusGlyph: String {
-        if assistant.activeExecutionLocation == .externalCloud {
-            return assistant.isGeneratingSelectedTarget ? "◐" : assistant.canGenerateSelectedTarget ? "●" : "○"
-        }
-        if assistant.activeExecutionLocation == .applePrivateCloud {
-            return assistant.applePrivateCloudGenerationState == .generating ? "◐" : "●"
-        }
-        switch assistant.state {
-        case .ready:      return "●"
-        case .generating: return "◐"
-        case .loading:    return "◐"
-        case .failed:     return "✕"
-        case .unloaded:   return "○"
-        }
-    }
     private var statusColor: Color {
         if assistant.activeExecutionLocation == .externalCloud {
             if case .failed = assistant.apiProviderGenerationState { return T.bad }
@@ -1915,55 +1821,6 @@ struct CodingAssistantView: View {
         return first.uppercased() + trimmed.dropFirst()
     }
 
-    /// Nav row identity. Empty thread: a 6pt state dot + the model name + a
-    /// small chevron — not a pill, no background. Once a conversation exists
-    /// it becomes a two-line title with the mode summary underneath.
-    private var assistantPickerPill: some View {
-        let S = T.studio
-        return Button {
-            showModelPicker = true
-            HapticManager.impact(.light)
-        } label: {
-            Group {
-                if let title = currentConversationTitle {
-                    VStack(spacing: StudioSpacing.xs) {
-                        // The thread's proper name — editorial content, so it
-                        // carries the serif like the model name on SYS and the
-                        // voice names on VOX. The machine facts under it stay
-                        // mono.
-                        Text(title)
-                            .font(S.serif(15, .semibold))
-                            .foregroundStyle(S.ink)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        StudioMonoLabel(text: navModeSummary, size: 11)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: 230)
-                } else {
-                    HStack(spacing: StudioSpacing.xs) {
-                        RoundedRectangle(cornerRadius: StudioRadius.glyph, style: .continuous)
-                            .fill(assistant.state == .ready ? S.accent : S.ink4)
-                            .frame(width: 6, height: 6)
-                        Text(ODPresentation.modelName(assistant.activeDisplayName, compact: true))
-                            .font(S.sans(14, .medium))
-                            .foregroundStyle(S.ink)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Image(systemName: "chevron.down")
-                            .font(.system(.caption2, weight: .medium))
-                            .foregroundStyle(S.ink3)
-                    }
-                    .frame(maxWidth: 230)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Assistant, \(assistant.activeDisplayName)")
-        .accessibilityHint("Shows available assistant models")
-    }
-
     /// Title of the conversation being viewed, if it has been named yet.
     private var currentConversationTitle: String? {
         guard !messages.isEmpty,
@@ -1994,18 +1851,14 @@ struct CodingAssistantView: View {
             ODBridge.shared.store.requestExclusiveOperation("Changing the active model") { showModelPicker = true }
         case .search: showConversationSearch = true
         case .share: shareCurrentConversation()
+        case .rename:
+            if let conversation = currentStoredConversation {
+                ODBridge.shared.store.beginRename(ODRecentConversation(
+                    id: conversation.id.uuidString, title: conversation.title, subtitle: "", dateLabel: ""))
+            }
         case .delete: showClearConfirm = true
         case .pin: break
         }
-    }
-
-    /// "qwen3 · thinks first" — the machine facts under the nav title.
-    private var navModeSummary: String {
-        var parts = [assistant.activeDisplayName]
-        if assistant.activeModel.supportsThinking {
-            parts.append(thinkingEnabledBinding.wrappedValue ? "thinks first" : "answers directly")
-        }
-        return parts.joined(separator: " · ")
     }
 
     // MARK: - Bridge status pill
@@ -2303,16 +2156,14 @@ struct CodingAssistantView: View {
                 }
                 .accessibilityIdentifier("chat.session.open")
                 Button {
-                    if isGenerating { stopGeneration() }
-                    inputFocused = false
+                    prepareToOpenToolPicker()
                     showGitHub = true
                 } label: {
                     Label("GitHub repository", systemImage: "arrow.triangle.branch")
                     Text(gitHubConnection.isEnabled ? gitHub.draft?.selection.label ?? "Choose repository" : "Off")
                 }
                 Button {
-                    if isGenerating { stopGeneration() }
-                    inputFocused = false
+                    prepareToOpenToolPicker()
                     showMCPPicker = true
                 } label: {
                     Label("MCP servers", systemImage: "puzzlepiece.extension")
@@ -2825,7 +2676,7 @@ struct CodingAssistantView: View {
     @ViewBuilder
     private var activityCards: some View {
         if documentSearchID != nil {
-            AssistantLiveStatusRow(title: "Searching your documents", symbol: "doc.text.magnifyingglass")
+            AssistantLiveStatusRow(title: L("Searching your documents"), symbol: "doc.text.magnifyingglass")
         }
         if let last = messages.last(where: { $0.role == .assistant }),
            last.isStreaming,
@@ -3033,6 +2884,17 @@ struct CodingAssistantView: View {
         }
         assistant.stopGeneration()
         HapticManager.impact(.medium)
+    }
+
+    /// Text keeps streaming behind the GitHub and MCP pickers. A tool that is
+    /// already running stops instead: it may need its own approval sheet,
+    /// which cannot open over a picker.
+    private func prepareToOpenToolPicker() {
+        if gitHub.isRunning || mcp.isRunning || runningToolName != nil
+            || pendingToolGitHub != nil || pendingToolMCP != nil {
+            stopGeneration()
+        }
+        inputFocused = false
     }
 
     private func assistantStreamingMessage() -> ChatMessage {
@@ -3334,7 +3196,7 @@ struct CodingAssistantView: View {
         let persona = PersonaStore.shared.active
         let coreAI = assistant.activeExecutionLocation != .externalCloud && assistant.activeModel.runtime == .coreAI
         let budget = assistant.currentInputBudget
-        let offersTools = activeModelToolsEnabled && !AssistantActivity.userDeclinedToolThisTurn(source)
+        let offersTools = activeModelToolsEnabled && AssistantActivity.toolsAllowedThisTurn(source)
         let tools: CodingAssistantService.PromptContext.Tools = offersTools
             ? (coreAI || budget <= 2_048 ? .compact : .full)
             : (AppSettings.shared.toolsEnabled && coreAI ? .unavailable : .none)
@@ -4145,7 +4007,10 @@ struct CodingAssistantView: View {
     }
 
     private func openGitHubReview() {
-        if isGenerating { stopGeneration() }
+        guard !isGenerating else {
+            ToastCenter.shared.info("Reply in progress", detail: "Review the changes when it finishes, or stop it first.")
+            return
+        }
         inputFocused = false
         let scope = captureRequest()
         Task {
@@ -4286,6 +4151,7 @@ struct CodingAssistantView: View {
         }
         let modelName = assistant.activeDisplayName
         let accumulator = MCPSamplingAccumulator()
+        let failure = ChatGenerationFailure()
         let allowedTools = Set((request.tools ?? []).map(\.name))
         let replyText: String = try await withCheckedThrowingContinuation { continuation in
             assistant.generate(
@@ -4295,8 +4161,13 @@ struct CodingAssistantView: View {
                 onToken: { token in accumulator.append(token) },
                 onComplete: { _ in
                     guard let text = accumulator.takeTextOnce() else { return }
-                    continuation.resume(returning: text)
-                }
+                    if let detail = failure.detail {
+                        continuation.resume(throwing: MCPError.capabilityUnavailable(detail))
+                    } else {
+                        continuation.resume(returning: text)
+                    }
+                },
+                onError: { failure.record($0) }
             )
         }
         if !allowedTools.isEmpty,
@@ -4326,6 +4197,18 @@ struct CodingAssistantView: View {
 
     private func executeToolCallAndFollowUp(_ call: ToolCall, depth: Int = 0) async {
         guard AssistantActivity.shouldFollowUpAfterTool(aborted: userAbortedToolTurn) else { return }
+        if showMCPPicker || showGitHub {
+            // The tool may ask for approval, so it waits for the open picker.
+            let scope = captureRequest()
+            runningToolName = call.name
+            while showMCPPicker || showGitHub {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard accepts(scope), !userAbortedToolTurn else { return }
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+            guard accepts(scope), !userAbortedToolTurn else { return }
+            runningToolName = nil
+        }
         if call.name.hasPrefix("mcp_") {
             await runMCPTool(call, depth: depth)
             return
@@ -4638,16 +4521,34 @@ struct CodingAssistantView: View {
                     let streamedCall = self.detectedStreamingToolCalls.removeValue(
                         forKey: followID
                     )
-                    let nextCall = self.activeModelToolsEnabled && depth + 1 < self.maxToolDepth
-                        && !AssistantActivity.userDeclinedToolThisTurn(self.messages)
+                    let nextCall = self.activeModelToolsEnabled
                         ? streamedCall ?? self.messages
                             .first(where: { $0.id == followID })
                             .flatMap({ ToolRunner.extractCall(from: $0.content, extraToolNames: self.mcp.activeToolNames) })
                         : nil
+                    if nextCall != nil, !AssistantActivity.toolsAllowedThisTurn(self.messages) {
+                        // Tools are over for this turn, so the call can't run
+                        // and its raw text is no answer.
+                        self.retainReasoningBeforeTool(messageID: followID)
+                        if let idx = self.messages.firstIndex(where: { $0.id == followID }) {
+                            self.messages[idx].content += loc.t(AssistantActivity.toolTurnEndedMessage)
+                            self.messages[idx].modelContent = nil
+                        }
+                        self.persistCurrentConversation()
+                        return
+                    }
                     if let next = nextCall {
                         self.retainReasoningBeforeTool(messageID: followID)
                         self.persistCurrentConversation()
-                        await self.executeToolCallAndFollowUp(next, depth: depth + 1)
+                        if depth + 1 < self.maxToolDepth {
+                            await self.executeToolCallAndFollowUp(next, depth: depth + 1)
+                        } else {
+                            self.feedToolResultAndFollowUp(
+                                name: next.name,
+                                result: AssistantActivity.toolLimitResult,
+                                depth: depth + 1
+                            )
+                        }
                         return
                     }
                     if self.recoverUnfinishedReasoningIfNeeded(
@@ -4683,15 +4584,7 @@ struct CodingAssistantView: View {
         guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
         // LFM3 may answer before its call; that text stays visible.
         let preamble = usesLFM3NativeTools ? LFM3ToolProtocol.preamble(of: messages[index].content) : ""
-        if !AssistantActivity.retainReasoningForTool(&messages[index]) {
-            if usesLFM3NativeTools {
-                messages[index].modelContent = messages[index].content
-                messages[index].content = ""
-                messages[index].isStreaming = false
-            } else {
-                messages.remove(at: index)
-            }
-        }
+        AssistantActivity.retainReasoningForTool(&messages[index])
         if !preamble.isEmpty { messages[index].content += preamble }
     }
 
@@ -4870,18 +4763,7 @@ struct CodingAssistantView: View {
                             tokensPerSecond: rate
                         )
                     }
-                    let streamedCall = self.detectedStreamingToolCalls.removeValue(forKey: msgID)
-                    let toolCall = self.activeModelToolsEnabled
-                        ? streamedCall ?? self.messages
-                            .first(where: { $0.id == msgID })
-                            .flatMap({ ToolRunner.extractCall(from: $0.content, extraToolNames: self.mcp.activeToolNames) })
-                        : nil
-                    if let call = toolCall {
-                        self.retainReasoningBeforeTool(messageID: msgID)
-                        self.persistCurrentConversation()
-                        await self.executeToolCallAndFollowUp(call)
-                        return
-                    }
+                    if await self.runToolCallIfPresent(messageID: msgID) { return }
                     if self.recoverUnfinishedReasoningIfNeeded(
                         messageID: msgID,
                         contextMessages: context
@@ -4893,6 +4775,19 @@ struct CodingAssistantView: View {
                 }
             }
         )
+    }
+
+    /// Runs the tool a finished reply asks for. False when it is an answer.
+    private func runToolCallIfPresent(messageID: UUID) async -> Bool {
+        let streamedCall = detectedStreamingToolCalls.removeValue(forKey: messageID)
+        guard activeModelToolsEnabled,
+              let call = streamedCall ?? messages.first(where: { $0.id == messageID })
+                .flatMap({ ToolRunner.extractCall(from: $0.content, extraToolNames: mcp.activeToolNames) })
+        else { return false }
+        retainReasoningBeforeTool(messageID: messageID)
+        persistCurrentConversation()
+        await executeToolCallAndFollowUp(call)
+        return true
     }
 
     // MARK: - Regenerate
@@ -4932,6 +4827,7 @@ struct CodingAssistantView: View {
                     guard self.accepts(responseScope) else { return }
                     if let idx = self.messages.firstIndex(where: { $0.id == msgID }) {
                         self.appendAssistantToken(token, at: idx)
+                        self.stopAfterCompleteToolCallIfNeeded(messageID: msgID)
                     }
                 }
             },
@@ -4945,6 +4841,7 @@ struct CodingAssistantView: View {
                             tokensPerSecond: rate
                         )
                     }
+                    if await self.runToolCallIfPresent(messageID: msgID) { return }
                     if self.recoverUnfinishedReasoningIfNeeded(
                         messageID: msgID,
                         contextMessages: regenerateContext
@@ -5688,9 +5585,14 @@ struct ConversationPickerView: View {
     @State private var searchText: String = ""
     @State private var shareItems: [Any] = []
     @State private var showShare = false
+    @State private var showImporter = false
+    @State private var isWorking = false
+    @State private var pendingDeletion: StoredConversation?
+    @State private var renaming: StoredConversation?
+    @State private var newTitle = ""
 
     private var filtered: [StoredConversation] {
-        store.conversations.filter { $0.matches(searchText) }
+        store.conversations.filter { $0.matches(searchText) }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     var body: some View {
@@ -5703,7 +5605,7 @@ struct ConversationPickerView: View {
                         Image(systemName: "magnifyingglass")
                             .font(.system(.title))
                             .foregroundColor(T.ink3)
-                        KMono(text: "no matches", size: 12, color: T.ink2)
+                        KMono(text: L("No matches"), size: 12, color: T.ink2)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -5711,13 +5613,11 @@ struct ConversationPickerView: View {
                         ForEach(filtered) { conv in
                             row(for: conv)
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    Button(role: .destructive) {
-                                        if let idx = store.conversations.firstIndex(where: { $0.id == conv.id }) {
-                                            store.deleteConversations(at: IndexSet(integer: idx))
-                                        }
-                                    } label: {
+                                    // Not the destructive role: that removes the row before the answer.
+                                    Button { pendingDeletion = conv } label: {
                                         Label("Delete", systemImage: "trash")
                                     }
+                                    .tint(.red)
                                 }
                                 .swipeActions(edge: .leading) {
                                     Button {
@@ -5729,12 +5629,18 @@ struct ConversationPickerView: View {
                                 }
                                 .contextMenu {
                                     Button {
+                                        newTitle = conv.title
+                                        renaming = conv
+                                    } label: {
+                                        Label("Rename chat", systemImage: "pencil")
+                                    }
+                                    Button {
                                         exportMarkdown(conv)
                                     } label: {
                                         Label("Export as Markdown", systemImage: "doc.text")
                                     }
                                     Button {
-                                        exportJSON(conv)
+                                        backUp([conv])
                                     } label: {
                                         Label("Export as JSON", systemImage: "curlybraces")
                                     }
@@ -5745,11 +5651,7 @@ struct ConversationPickerView: View {
                                         Label("Copy text", systemImage: "doc.on.doc")
                                     }
                                     Divider()
-                                    Button(role: .destructive) {
-                                        if let idx = store.conversations.firstIndex(where: { $0.id == conv.id }) {
-                                            store.deleteConversations(at: IndexSet(integer: idx))
-                                        }
-                                    } label: {
+                                    Button(role: .destructive) { pendingDeletion = conv } label: {
                                         Label("Delete", systemImage: "trash")
                                     }
                                 }
@@ -5765,12 +5667,38 @@ struct ConversationPickerView: View {
             .navigationTitle("Conversations")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu("Backup", systemImage: "ellipsis") {
+                        Button("Back up all chats", systemImage: "square.and.arrow.up") { backUp(store.conversations) }
+                            .disabled(store.conversations.isEmpty)
+                        Button("Import chats", systemImage: "square.and.arrow.down") { showImporter = true }
+                    }
+                    .disabled(isWorking)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                         .foregroundColor(T.ink)
                 }
             }
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json], onCompletion: importBackup)
             .scrollContentBackground(.hidden)
+            .confirmationDialog("Delete this conversation?", isPresented: Binding(
+                get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
+            ), titleVisibility: .visible, presenting: pendingDeletion) { conv in
+                Button("Delete conversation", role: .destructive) { store.delete(id: conv.id) }
+            } message: { conv in
+                Text(verbatim: conv.title)
+            }
+            .alert("Rename chat", isPresented: Binding(
+                get: { renaming != nil }, set: { if !$0 { renaming = nil } }
+            ), presenting: renaming) { conv in
+                TextField("Chat name", text: $newTitle)
+                Button("Save") {
+                    let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !title.isEmpty { store.setTitle(String(title.prefix(120)), for: conv.id) }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
             .sheet(isPresented: $showShare) {
                 ShareSheet(items: shareItems)
             }
@@ -5791,7 +5719,7 @@ struct ConversationPickerView: View {
                 HStack(spacing: StudioSpacing.s) {
                     KMono(text: conv.updatedAt.relativeShort, size: 10, color: T.ink3)
                     KMono(text: "·", size: 10, color: T.ink4)
-                    KMono(text: "\(conv.messages.filter { $0.role != "system" }.count) msgs",
+                    KMono(text: L("%@ messages", String(conv.messages.count { $0.role != "system" })),
                            size: 10, color: T.ink3)
                 }
             }
@@ -5808,33 +5736,43 @@ struct ConversationPickerView: View {
     // MARK: - Export
 
     private func exportMarkdown(_ conv: StoredConversation) {
-        let md = conv.markdownExport
-        let safeTitle = conv.title.replacingOccurrences(
-            of: "/", with: "-").prefix(80)
-        let tmpURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(safeTitle).md")
-        try? md.write(to: tmpURL, atomically: true, encoding: .utf8)
-        guard let onShareFile else {
-            shareItems = [tmpURL]
-            showShare = true
-            return
-        }
-        onShareFile(tmpURL)
+        let safeTitle = conv.title.replacingOccurrences(of: "/", with: "-").prefix(80)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeTitle).md")
+        try? conv.markdownExport.write(to: url, atomically: true, encoding: .utf8)
+        share(url)
     }
 
-    private func exportJSON(_ conv: StoredConversation) {
-        guard let data = conv.jsonExport else { return }
-        let safeTitle = conv.title.replacingOccurrences(
-            of: "/", with: "-").prefix(80)
-        let tmpURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(safeTitle).json")
-        try? data.write(to: tmpURL)
+    private func backUp(_ chats: [StoredConversation]) {
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do { share(try await store.backup(chats)) }
+            catch { ToastCenter.shared.error("Couldn’t create the backup", detail: error.localizedDescription) }
+        }
+    }
+
+    private func importBackup(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                let (added, existing) = try await store.importBackup(from: url)
+                ToastCenter.shared.success(L("Chats imported: %@", String(added)),
+                                           detail: existing > 0 ? L("Already here: %@", String(existing)) : nil)
+            } catch {
+                ToastCenter.shared.error("Couldn’t import this file", detail: "Choose a chat backup made by Token AI.")
+            }
+        }
+    }
+
+    private func share(_ url: URL) {
         guard let onShareFile else {
-            shareItems = [tmpURL]
+            shareItems = [url]
             showShare = true
             return
         }
-        onShareFile(tmpURL)
+        onShareFile(url)
     }
 }
 

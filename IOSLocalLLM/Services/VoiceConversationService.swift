@@ -1185,13 +1185,17 @@ final class VoiceConversationService: ObservableObject {
         // Generation is done by now, so a long stretch with no audio and no
         // engine load means synthesis or playback hung; the 5-minute
         // deadline alone left a silent "speaking" orb with the mic closed.
+        // A load counts as progress for 90 s; one that hangs must not either.
         var lastAudio = Date()
+        var loadStarted: Date?
         while !Task.isCancelled
                 && owns(operation) && turnOperationID == turn
                 && voice.isPlaying
                 && phase == .speaking
                 && Date() < deadline {
-            if AudioPlaybackService.shared.isPlaying || voice.isLoadingEngine {
+            loadStarted = voice.isLoadingEngine ? loadStarted ?? Date() : nil
+            if AudioPlaybackService.shared.isPlaying
+                || loadStarted.map({ Date().timeIntervalSince($0) < 90 }) == true {
                 lastAudio = Date()
             } else if Date().timeIntervalSince(lastAudio) > 15 {
                 Diagnostics.shared.warning("no speech audio for 15 s; giving the mic back", category: "voiceconversation")

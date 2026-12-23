@@ -89,7 +89,10 @@ final class MCPClientContractTests: XCTestCase {
                 return .init(status: 405, headers: [:], body: Data())
             }
             if request.httpMethod == "GET", request.url?.path == "/legacy" {
-                return MCPReviewURLProtocol.sse("event: endpoint\ndata: /legacy/msg\n\n")
+                // The 2024-11-05 transport keeps this stream open for the whole session.
+                var stream = MCPReviewURLProtocol.sse("event: endpoint\ndata: /legacy/msg\n\n")
+                stream.staysOpen = true
+                return stream
             }
             if request.httpMethod == "POST", request.url?.path == "/legacy/msg" {
                 sawLegacyPost = true

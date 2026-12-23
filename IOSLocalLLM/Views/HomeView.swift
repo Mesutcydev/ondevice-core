@@ -19,7 +19,8 @@ struct NativeDeviceView: View {
         NavigationStack {
             List {
                 if store.isTipVisible(.device) {
-                    Section {
+                    // A header, because a row would clip the card's own corners.
+                    Section {} header: {
                         ODGuidanceTipCard(
                             tip: .device,
                             symbol: "iphone",
@@ -27,8 +28,8 @@ struct NativeDeviceView: View {
                             message: "Check live memory usage, heat, and free model storage here. Open Advanced tools below for benchmarks, model comparisons, and your Knowledge base.",
                             guideTopic: "settings"
                         )
+                        .textCase(nil)
                         .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
                     }
                 }
                 Section("Current model") {

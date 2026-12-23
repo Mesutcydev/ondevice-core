@@ -445,7 +445,7 @@ final class ODBridge: ObservableObject {
         // ── Conversations ────────────────────────────────────────────────
         let allConversations = ConversationStore.shared.conversations
         let convSig = "\(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970)#\(allConversations.count)#"
-            + allConversations.map { "\($0.id.uuidString):\($0.updatedAt.timeIntervalSince1970):\($0.isPinned == true)" }.joined(separator: "|")
+            + allConversations.map { "\($0.id.uuidString):\($0.updatedAt.timeIntervalSince1970):\($0.isPinned == true):\($0.title)" }.joined(separator: "|")
         if convSig != conversationsSignature {
             conversationsSignature = convSig
             store.recentConversations = allConversations
@@ -456,7 +456,8 @@ final class ODBridge: ObservableObject {
                         title: convo.title.isEmpty ? loc.t("Untitled") : convo.title,
                         subtitle: Self.lastLine(convo) ?? "",
                         dateLabel: ODPresentation.conversationDate(convo.updatedAt),
-                        isPinned: convo.isPinned ?? false
+                        isPinned: convo.isPinned ?? false,
+                        updatedAt: convo.updatedAt
                     )
                 }
         }
@@ -704,6 +705,10 @@ final class ODBridge: ObservableObject {
         case .setConversationPinned(let id, let pinned):
             guard let uuid = UUID(uuidString: id) else { return }
             ConversationStore.shared.setPinned(pinned, for: uuid)
+            refresh()
+        case .renameConversation(let id, let title):
+            guard let uuid = UUID(uuidString: id) else { return }
+            ConversationStore.shared.setTitle(title, for: uuid)
             refresh()
         case .openMacBridge:
             routes.openMacBridge()

@@ -480,12 +480,10 @@ final class LlamaCppVLMService: ObservableObject {
         load?.cancel()
         inference?.cancel()
         #if LFM3_OMNI
-        let omni = omniQueue
-        let activeOmni = activeOmniWork
+        omniQueue?.cancel()
         omniQueue = nil
-        activeOmniWork = nil
-        omni?.cancel()
-        activeOmni?.cancel()
+        // Kept, like the two tasks above, so the next load can wait for it.
+        activeOmniWork?.cancel()
         #endif
         vlm?.cancelCurrent()
         vlm = nil

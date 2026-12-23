@@ -118,6 +118,14 @@ final class LifecycleController: Sendable {
         await LocalAPIManager.shared.stop()
         await BridgeManager.shared.stop()
 
+        // The user can be back before both servers have stopped. Going on
+        // would stop the reply they returned to, and `onActive` found the
+        // servers still running, so it didn't start them.
+        guard epoch == lifecycleEpoch else {
+            if !isBackgrounded { await startNetworkServices() }
+            return
+        }
+
         // Cancel any previous background transition.
         backgroundTransitionTask?.cancel()
 
@@ -254,17 +262,7 @@ final class LifecycleController: Sendable {
         isBackgrounded = false
         deferredCleanupPending = false
         Diagnostics.shared.breadcrumb("scene active · epoch=\(epoch)", category: "lifecycle")
-        if AppSettings.shared.localAPIEnabled {
-            await LocalAPIManager.shared.start()
-        }
-        // A paired Mac must be able to reconnect after an app relaunch without
-        // requiring the user to open the Mac settings sheet first. The pairing
-        // credentials already authorize the client; starting the LAN listener
-        // here only restores the previously established local connection.
-        if !BridgePairingStore.shared.clients().isEmpty,
-           BridgeManager.shared.serverState == .stopped {
-            await BridgeManager.shared.start()
-        }
+        await startNetworkServices()
 
         // Cancel any background cleanup that's still running — we're back.
         backgroundTransitionTask?.cancel()
@@ -292,6 +290,20 @@ final class LifecycleController: Sendable {
         await LocalAPIManager.shared.autoLoadModelIfEnabled()
         await BackgroundModelDownloadRecovery.restore()
         Diagnostics.shared.breadcrumb("scene active complete · epoch=\(epoch)", category: "lifecycle")
+    }
+
+    private func startNetworkServices() async {
+        if AppSettings.shared.localAPIEnabled {
+            await LocalAPIManager.shared.start()
+        }
+        // A paired Mac must be able to reconnect after an app relaunch without
+        // requiring the user to open the Mac settings sheet first. The pairing
+        // credentials already authorize the client; starting the LAN listener
+        // here only restores the previously established local connection.
+        if !BridgePairingStore.shared.clients().isEmpty,
+           BridgeManager.shared.serverState == .stopped {
+            await BridgeManager.shared.start()
+        }
     }
 
     // MARK: - Background task management

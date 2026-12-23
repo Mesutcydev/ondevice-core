@@ -1,6 +1,6 @@
 import SwiftUI
 
-public enum ODConversationDetailAction: Equatable { case model, pin, search, share, delete }
+public enum ODConversationDetailAction: Equatable { case model, pin, search, share, rename, delete }
 
 /// A brief conversation control sheet. The existing host owns every action.
 public struct ODConversationDetails: View {
@@ -37,6 +37,14 @@ public struct ODConversationDetails: View {
                     hasTranscript: hasTranscript, onAction: onAction)
                 ODConversationSheetModel(modelName: modelName, executionLabel: executionLabel) { onAction(.model) }
                 if hasConversation {
+                    Button { onAction(.rename) } label: {
+                        Label(ODLocalizedString("Rename chat"), systemImage: "pencil")
+                            .font(.subheadline).foregroundStyle(ODPalette.text)
+                            .frame(maxWidth: .infinity, minHeight: ODLayout.minimumHit, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ODPressButtonStyle())
+                    .accessibilityIdentifier("chat.session.rename")
                     Button(role: .destructive) { onAction(.delete) } label: {
                         Label(ODLocalizedString("Delete conversation"), systemImage: "trash")
                             .font(.subheadline).foregroundStyle(ODPalette.red)

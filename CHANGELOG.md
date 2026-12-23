@@ -5,6 +5,35 @@ and intends to use semantic version tags for source releases.
 
 ## [Unreleased]
 
+### Added
+
+- Back up all chats, or one, to a JSON file with their pictures, and import it
+  again (Chats > Manage chats). Cloud model choices, drafts and text only the
+  model saw are left out.
+- Control Center, Lock Screen and Action button controls: New chat and Voice
+  conversation.
+- Rename a chat from the chat list, the drawer and the chat's details. Chats are
+  grouped by date.
+- Function tools in `POST /v1/responses`.
+- An MCP server that drops its connection is reconnected once by itself.
+
+### Fixed
+
+- Photos sent in a chat, and images made in it, are kept when it is reopened.
+- MCP: recovers from expired sessions and sign-ins, closes the old session when
+  a server is edited (a new token no longer reaches the old address), and gives
+  up on unreachable servers promptly.
+- Local API: the model stops when a client disconnects, replies cut at the limit
+  say so, and a restart can reuse the port.
+- Returning to the app quickly no longer stops the reply or leaves the local API
+  and Mac bridge off.
+- Arabic: the page no longer covers the open menu.
+- A new or another chat can be opened during a reply, after asking. Deleting the
+  open chat from a list no longer brings it back.
+- Lens, video and omni replies stop when the device gets critically hot.
+- The local API screen, Mac connection states and app messages follow the
+  chosen language.
+
 ## [2.6.4] - 2026-12-20
 
 - Added the **Pack of Pups** catalog preset (`pack-of-pups-q2k-gguf`,

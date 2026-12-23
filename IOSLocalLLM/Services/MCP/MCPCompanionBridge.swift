@@ -241,7 +241,7 @@ nonisolated enum MCPCompanionClient {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
-        request.setValue("TokenAI/2.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(MCPClientIdentity.userAgent, forHTTPHeaderField: "User-Agent")
         if let token = bearerToken?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }

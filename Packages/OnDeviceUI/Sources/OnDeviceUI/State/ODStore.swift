@@ -156,6 +156,39 @@ public final class ODStore: ObservableObject {
         pendingExclusiveOperation = perform
         interruptionConfirmationPresented = true
     }
+
+    // MARK: Chat list
+
+    @Published public var replyStopConfirmationPresented = false
+    private var pendingChatSwitch: (() -> Void)?
+
+    /// Opening another chat ends the reply being written, so ask first.
+    public func leaveCurrentReply(perform: @escaping () -> Void) {
+        guard isResponding else { perform(); return }
+        pendingChatSwitch = perform
+        replyStopConfirmationPresented = true
+    }
+    public func confirmReplyStop() {
+        let perform = pendingChatSwitch
+        pendingChatSwitch = nil
+        perform?()
+    }
+
+    @Published public var renameTarget: ODRecentConversation?
+    @Published public var renameText = ""
+
+    public func beginRename(_ conversation: ODRecentConversation) {
+        renameText = conversation.title
+        renameTarget = conversation
+    }
+    public func commitRename() {
+        let title = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let renameTarget, !title.isEmpty, title != renameTarget.title {
+            send(.renameConversation(renameTarget.id, title: String(title.prefix(120))))
+        }
+        renameTarget = nil
+    }
+
     public func confirmInterruption() {
         let operation = pendingExclusiveOperation
         pendingExclusiveOperation = nil

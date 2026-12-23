@@ -67,11 +67,32 @@ enum AssistantActivity {
     /// again, small models asked for another one (a declined image, then a
     /// web search) instead of answering.
     static func userDeclinedToolThisTurn(_ messages: [ChatMessage]) -> Bool {
-        for message in messages.reversed() where message.role == .user {
-            guard let result = parseToolResult(message.content) else { return false }
-            if toolStatus(result: result.result) == .cancelled { return true }
+        toolResultsThisTurn(messages).contains { toolStatus(result: $0) == .cancelled }
+    }
+
+    /// Whether the turn may still call tools: nothing was declined and the
+    /// step limit is not used up.
+    static func toolsAllowedThisTurn(_ messages: [ChatMessage]) -> Bool {
+        !toolResultsThisTurn(messages).contains {
+            toolStatus(result: $0) == .cancelled || $0 == toolLimitResult
         }
-        return false
+    }
+
+    /// Answers a call made after the last allowed step, so the model closes
+    /// the turn in words instead of leaving the raw call as its reply.
+    static let toolLimitResult =
+        "Error: the tool step limit for this reply is reached. Answer now with the results you already have, without calling a tool."
+
+    static let toolTurnEndedMessage =
+        "I couldn’t finish this answer without another tool. Send a message to continue."
+
+    private static func toolResultsThisTurn(_ messages: [ChatMessage]) -> [String] {
+        var results: [String] = []
+        for message in messages.reversed() where message.role == .user {
+            guard let result = parseToolResult(message.content) else { break }
+            results.append(result.result)
+        }
+        return results
     }
 
     static func toolPillTitle(name: String, result: String) -> String {
@@ -139,13 +160,16 @@ enum AssistantActivity {
     }
 
     /// Returns false only when this protocol-only turn has no thoughts to keep.
+    @discardableResult
     static func retainReasoningForTool(_ message: inout ChatMessage) -> Bool {
         let presentation = AssistantReplyPresentation(content: message.content, isStreaming: false)
-        guard presentation.hasReasoning || message.reasoningStartedAt != nil else { return false }
+        let hasReasoning = presentation.hasReasoning || message.reasoningStartedAt != nil
+        // The model reads its own call again before the result; without it,
+        // small models repeat a call they no longer know they made.
         message.modelContent = message.content
-        message.content = "<think>" + presentation.reasoning + "</think>"
+        message.content = hasReasoning ? "<think>" + presentation.reasoning + "</think>" : ""
         message.isStreaming = false
-        return true
+        return hasReasoning
     }
 
     static func streamingStatus(
@@ -255,7 +279,7 @@ enum AssistantActivity {
         where message.role == .user && parseToolResult(message.content)?.name == "generate_image" {
             dropped.insert(message.id)
             if let call = dialog[..<index].last(where: { $0.role == .assistant }),
-               ToolRunner.extractCall(from: call.content)?.name == "generate_image" {
+               ToolRunner.extractCall(from: call.contentForModel)?.name == "generate_image" {
                 dropped.insert(call.id)
             }
         }

@@ -4,7 +4,11 @@ import WidgetKit
 
 @main
 struct DownloadActivityWidgets: WidgetBundle {
-    var body: some Widget { ModelDownloadActivity() }
+    var body: some Widget {
+        ModelDownloadActivity()
+        NewChatControl()
+        VoiceControl()
+    }
 }
 
 struct ModelDownloadActivity: Widget {

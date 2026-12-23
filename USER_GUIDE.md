@@ -69,7 +69,7 @@ The **Assistant Tab** is a fully-featured local chat interface powered by your c
 Click the ellipsis icon (`...`) in the top right to access advanced power tools:
 1. **Voice Conversation**: Full-screen hands-free talk interface.
 2. **Image Generation**: Generates high-quality images locally on your device (see details below).
-3. **Past Conversations**: Swap between saved chats, search conversation histories, or export chat threads to markdown files.
+3. **Past Conversations**: Swap between saved chats, search conversation histories, or export chat threads to markdown files. **Manage chats** also backs up all chats to one file and imports them again.
 4. **Mac Bridge Status**: Inspect paired Mac connection latency or trigger a ping request.
 5. **Persona Selector**: Swap active system instructions (e.g., switching between a *Software Engineer*, *Technical Educator*, or *System Administrator*).
 6. **Web Search Options**: Toggle the web browsing agent (Web Tool) on/off or configure confirmation rules.

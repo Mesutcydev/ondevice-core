@@ -40,6 +40,7 @@ targets:
       - path: DownloadActivityReview.swift
       - path: ../../Shared/DownloadActivityAttributes.swift
       - path: ../../Shared/DownloadActivityContent.swift
+      - path: ../../Shared/QuickControls.swift
       - path: ../../IOSLocalLLM/Services/DownloadLiveActivity.swift
       - path: ResponseRenderingReview.swift
       - path: ../../IOSLocalLLM/Views/Assistant/AssistantStructuredAnswer.swift
@@ -179,6 +180,7 @@ targets:
       - path: ../../DownloadActivityExtension/DownloadActivityWidget.swift
       - path: ../../Shared/DownloadActivityAttributes.swift
       - path: ../../Shared/DownloadActivityContent.swift
+      - path: ../../Shared/QuickControls.swift
     info:
       path: DownloadActivityReview-Info.plist
       properties:

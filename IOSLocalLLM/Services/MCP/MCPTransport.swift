@@ -1,5 +1,10 @@
 import Foundation
 
+nonisolated enum MCPClientIdentity {
+    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+    static let userAgent = "TokenAI/\(version)"
+}
+
 // MARK: - SSE Event & Incremental Parser
 
 nonisolated struct MCPSSEEvent: Equatable, Sendable {
@@ -12,11 +17,17 @@ nonisolated struct MCPSSEEvent: Equatable, Sendable {
 /// Incremental UTF-8 Server-Sent Events parser compliant with the HTML SSE spec.
 nonisolated struct MCPSSEParser: Sendable {
     private var lineBuffer = ""
+    private var lineBytes = 0
+    private var dataBytes = 0
     private var pendingCR = false
     private var eventType: String?
     private var dataLines: [String] = []
     private var lastID: String?
     private var retryMs: Int?
+
+    /// Bytes held for the event being assembled. Callers cap this: an event can
+    /// span any number of lines, so a per-line limit alone never bounds it.
+    var bufferedBytes: Int { lineBytes + dataBytes }
 
     mutating func feed(chunk: String) -> [MCPSSEEvent] {
         var events: [MCPSSEEvent] = []
@@ -34,6 +45,7 @@ nonisolated struct MCPSSEParser: Sendable {
                 lineBuffer.removeAll(keepingCapacity: true)
             } else {
                 lineBuffer.unicodeScalars.append(scalar)
+                lineBytes += UTF8.width(scalar)
             }
         }
         return events
@@ -52,6 +64,7 @@ nonisolated struct MCPSSEParser: Sendable {
     }
 
     private mutating func processLine(_ line: String) -> MCPSSEEvent? {
+        defer { lineBytes = 0 }
         if line.isEmpty {
             return dispatchEvent()
         }
@@ -71,7 +84,9 @@ nonisolated struct MCPSSEParser: Sendable {
         }
         switch field {
         case "event": eventType = value
-        case "data": dataLines.append(value)
+        case "data":
+            dataLines.append(value)
+            dataBytes += value.utf8.count + 1
         case "id":
             if !value.contains("\0") { lastID = value }
         case "retry":
@@ -86,6 +101,7 @@ nonisolated struct MCPSSEParser: Sendable {
         defer {
             eventType = nil
             dataLines.removeAll(keepingCapacity: true)
+            dataBytes = 0
         }
         guard !dataLines.isEmpty else { return nil }
         return MCPSSEEvent(
@@ -123,11 +139,20 @@ protocol MCPTransport: Actor, Sendable {
     func close() async
 }
 
+private extension URLSession {
+    /// Starting a request on an invalidated session raises an Objective-C exception, and a
+    /// request can be on its way to the session while `close()` runs. The session is therefore
+    /// only emptied here; the transport invalidates it in `deinit`, when nothing can use it.
+    nonisolated func cancelAllRequests() {
+        getAllTasks { tasks in tasks.forEach { $0.cancel() } }
+    }
+}
+
 // MARK: - Streamable HTTP Transport (2025-03-26 through 2026-07-28)
 
 actor MCPStreamableHTTPTransport: MCPTransport {
     private static let maxJSONBytes = 16 * 1_024 * 1_024
-    private static let maxSSEEventBytes = 16 * 1_024 * 1_024
+    static let maxSSEEventBytes = 16 * 1_024 * 1_024
 
     let endpoint: URL
     private let session: URLSession
@@ -159,16 +184,21 @@ actor MCPStreamableHTTPTransport: MCPTransport {
 
     func send(body: Data, metadata: MCPTransportRequestMetadata) async throws -> MCPTransportResponse {
         guard !isClosed else { throw MCPError.notConnected }
-        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        // The timeout counts silence, and a tool may work for minutes before its first byte.
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: metadata.method == "tools/call" ? 300 : 60)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("TokenAI/2.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(MCPClientIdentity.userAgent, forHTTPHeaderField: "User-Agent")
         if let version = metadata.protocolVersion {
             request.setValue(version.rawValue, forHTTPHeaderField: "MCP-Protocol-Version")
         }
-        if let sessionID, metadata.protocolVersion?.isStateless != true {
-            request.setValue(sessionID, forHTTPHeaderField: "Mcp-Session-Id")
+        // `initialize` opens a new session, so it never names the previous one.
+        let isInitialize = metadata.method == "initialize"
+        let sentSessionID = metadata.protocolVersion?.isStateless == true || isInitialize ? nil : sessionID
+        if let sentSessionID {
+            request.setValue(sentSessionID, forHTTPHeaderField: "Mcp-Session-Id")
         }
         if let method = metadata.method, !method.isEmpty, MCPValidation.isValidHeaderValue(method) {
             request.setValue(method, forHTTPHeaderField: "Mcp-Method")
@@ -185,6 +215,7 @@ actor MCPStreamableHTTPTransport: MCPTransport {
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
+            guard !isClosed else { throw CancellationError() }   // closed during the hop above
             (bytes, response) = try await session.bytes(for: request)
         } catch {
             await MainActor.run { NetworkActivityMonitor.shared.end(label: "MCP") }
@@ -197,14 +228,18 @@ actor MCPStreamableHTTPTransport: MCPTransport {
             throw MCPError.invalidResponse
         }
 
-        if let returnedSessionID = http.value(forHTTPHeaderField: "Mcp-Session-Id"),
-           !returnedSessionID.isEmpty,
-           metadata.protocolVersion?.isStateless != true {
-            self.sessionID = returnedSessionID
+        if metadata.protocolVersion?.isStateless != true, (200...299).contains(http.statusCode) || !isInitialize {
+            let returned = http.value(forHTTPHeaderField: "Mcp-Session-Id") ?? ""
+            if !returned.isEmpty { sessionID = returned }
+            else if isInitialize { sessionID = nil }
         }
 
         do {
-            try validateHTTPStatus(http, hasSession: self.sessionID != nil)
+            try validateHTTPStatus(http, hasSession: sentSessionID != nil)
+        } catch MCPError.sessionExpired {
+            bytes.task.cancel()
+            await MainActor.run { NetworkActivityMonitor.shared.end(label: "MCP") }
+            throw MCPError.sessionExpired
         } catch {
             // Allow JSON-RPC error envelopes carried on 400/404/405 responses when probing.
             let contentType = http.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
@@ -215,7 +250,13 @@ actor MCPStreamableHTTPTransport: MCPTransport {
                     Task { @MainActor in NetworkActivityMonitor.shared.end(label: "MCP") }
                 }
                 let data = try await readBounded(bytes, limit: Self.maxJSONBytes)
-                if (try? MCPJSONRPCMessage.decode(from: data)) != nil {
+                if let message = try? MCPJSONRPCMessage.decode(from: data) {
+                    // Common servers answer 400 "No valid session ID provided" after a restart.
+                    if http.statusCode == 400, sentSessionID != nil,
+                       case .error(_, let detail) = message,
+                       detail.message.localizedCaseInsensitiveContains("session id") {
+                        throw MCPError.sessionExpired
+                    }
                     return .json(data)
                 }
             }
@@ -254,7 +295,7 @@ actor MCPStreamableHTTPTransport: MCPTransport {
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
         request.httpMethod = "GET"
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("TokenAI/2.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(MCPClientIdentity.userAgent, forHTTPHeaderField: "User-Agent")
         if let version = protocolVersion {
             request.setValue(version.rawValue, forHTTPHeaderField: "MCP-Protocol-Version")
         }
@@ -272,6 +313,7 @@ actor MCPStreamableHTTPTransport: MCPTransport {
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
+            guard !isClosed else { throw CancellationError() }   // closed during the hop above
             (bytes, response) = try await session.bytes(for: request)
         } catch {
             await MainActor.run { NetworkActivityMonitor.shared.end(label: "MCP") }
@@ -325,7 +367,7 @@ actor MCPStreamableHTTPTransport: MCPTransport {
 
     func close() async {
         isClosed = true
-        session.invalidateAndCancel()
+        session.cancelAllRequests()
     }
 
     private func validateHTTPStatus(_ http: HTTPURLResponse, hasSession: Bool) throws {
@@ -338,7 +380,6 @@ actor MCPStreamableHTTPTransport: MCPTransport {
             throw MCPError.insufficientScope(challenge)
         }
         if http.statusCode == 404 && hasSession {
-            sessionID = nil
             throw MCPError.sessionExpired
         }
         throw MCPError.http(http.statusCode)
@@ -357,7 +398,7 @@ actor MCPStreamableHTTPTransport: MCPTransport {
                     for try await byte in bytes {
                         try Task.checkCancellation()
                         buffer.append(byte)
-                        if buffer.count > Self.maxSSEEventBytes {
+                        if buffer.count + parser.bufferedBytes > Self.maxSSEEventBytes {
                             continuation.finish(throwing: MCPError.responseTooLarge)
                             return
                         }
@@ -436,10 +477,11 @@ actor MCPLegacySSETransport: MCPTransport {
     func openEventStream(authHeaders: [String: String],
                          protocolVersion: MCPProtocolVersion?) async throws -> AsyncThrowingStream<MCPSSEEvent, Error>? {
         guard !isClosed else { return nil }
-        var request = URLRequest(url: baseEndpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
+        // Every reply arrives on this stream, so an idle server must not time it out.
+        var request = URLRequest(url: baseEndpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 86_400)
         request.httpMethod = "GET"
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("TokenAI/2.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(MCPClientIdentity.userAgent, forHTTPHeaderField: "User-Agent")
         for (name, value) in authHeaders {
             request.setValue(value, forHTTPHeaderField: name)
         }
@@ -448,6 +490,7 @@ actor MCPLegacySSETransport: MCPTransport {
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
+            guard !isClosed else { throw CancellationError() }   // closed during the hop above
             (bytes, response) = try await session.bytes(for: request)
         } catch {
             await MainActor.run { NetworkActivityMonitor.shared.end(label: "MCP") }
@@ -487,6 +530,9 @@ actor MCPLegacySSETransport: MCPTransport {
                     for try await byte in bytes {
                         try Task.checkCancellation()
                         buffer.append(byte)
+                        if buffer.count + parser.bufferedBytes > MCPStreamableHTTPTransport.maxSSEEventBytes {
+                            throw MCPError.responseTooLarge
+                        }
                         if byte == 0x0A || byte == 0x0D || buffer.count >= 1_024 {
                             if let chunk = String(data: buffer, encoding: .utf8) {
                                 buffer.removeAll(keepingCapacity: true)
@@ -555,7 +601,7 @@ actor MCPLegacySSETransport: MCPTransport {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("TokenAI/2.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(MCPClientIdentity.userAgent, forHTTPHeaderField: "User-Agent")
         for (name, value) in metadata.authHeaders {
             request.setValue(value, forHTTPHeaderField: name)
         }
@@ -563,7 +609,9 @@ actor MCPLegacySSETransport: MCPTransport {
 
         await MainActor.run { NetworkActivityMonitor.shared.begin(label: "MCP") }
         defer { Task { @MainActor in NetworkActivityMonitor.shared.end(label: "MCP") } }
+        guard !isClosed else { throw MCPError.cancelled }
         let (data, response) = try await session.data(for: request)
+        guard data.count <= MCPStreamableHTTPTransport.maxSSEEventBytes else { throw MCPError.responseTooLarge }
         guard let http = response as? HTTPURLResponse else { throw MCPError.invalidResponse }
         if http.statusCode == 401 {
             throw MCPError.authRequired(MCPWWWAuthenticateChallenge.parse(header: http.value(forHTTPHeaderField: "WWW-Authenticate")))
@@ -583,7 +631,7 @@ actor MCPLegacySSETransport: MCPTransport {
         isClosed = true
         streamTask?.cancel()
         streamTask = nil
-        session.invalidateAndCancel()
+        session.cancelAllRequests()
     }
 
     private func setPostEndpoint(_ url: URL) {

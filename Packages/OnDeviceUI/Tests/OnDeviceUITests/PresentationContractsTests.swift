@@ -203,6 +203,37 @@ struct PresentationContractsTests {
         // An earlier turn the preview doesn't show still finds its chat.
         let transcript = ODConversationGroups(conversations: conversations, query: "tolstoy", transcriptMatches: ["c"])
         #expect(transcript.recent.map(\.id) == ["c"])
+        #expect(all.sections.map(\.title) == ["Recents"])
+    }
+
+    @Test func recentChatsGroupByAgeOutsideSearch() throws {
+        let calendar = Calendar.current
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 1)))
+        let chats = [-1, 0, 1, 2, 7, 8, 30, 31].map { days in
+            ODRecentConversation(id: "\(days)", title: "Chat", subtitle: "", dateLabel: "",
+                                 updatedAt: calendar.date(byAdding: .day, value: -days, to: now))
+        }
+        let sections = ODConversationGroups(conversations: chats, now: now).sections
+        #expect(sections.map(\.title) == ["Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"])
+        #expect(sections.map { $0.conversations.map(\.id) } == [["-1", "0"], ["1"], ["2", "7"], ["8", "30"], ["31"]])
+        #expect(ODConversationGroups(conversations: chats, query: "chat", now: now).sections.map(\.title) == ["Recents"])
+    }
+
+    @Test func leavingAReplyAsksFirstAndRenameIgnoresEmptyNames() {
+        let store = ODStore()
+        var opened = 0, renamed: [String] = []
+        store.onAction = { if case .renameConversation(_, let title) = $0 { renamed.append(title) } }
+        store.leaveCurrentReply { opened += 1 }
+        store.isResponding = true
+        store.leaveCurrentReply { opened += 1 }
+        #expect(opened == 1 && store.replyStopConfirmationPresented)
+        store.confirmReplyStop(); store.confirmReplyStop()
+        #expect(opened == 2)
+        let chat = ODRecentConversation(id: "a", title: "Old", subtitle: "", dateLabel: "")
+        for name in ["  ", "Old", " New name "] {
+            store.beginRename(chat); store.renameText = name; store.commitRename()
+        }
+        #expect(renamed == ["New name"] && store.renameTarget == nil)
     }
 
     @Test func guidanceTipsPersistDismissalAndResetCleanly() throws {

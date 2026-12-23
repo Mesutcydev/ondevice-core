@@ -11,8 +11,15 @@ final class ConversationStore: ObservableObject {
     static let unreadableCopyPrefix = "conversations-unreadable-"
 
     @Published private(set) var conversations: [StoredConversation] = []
+    /// Lets an open chat close itself instead of saving the deleted one again.
+    @Published private(set) var lastDeletedID: UUID?
 
     private let fileURL: URL
+    /// Photos sent in chats and images made in them, one folder per chat.
+    /// Kept out of the JSON, which is rewritten in full on every save.
+    private var imagesURL: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent("Images", isDirectory: true)
+    }
 
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
@@ -87,8 +94,12 @@ final class ConversationStore: ObservableObject {
 
     func update(id: UUID, messages: [ChatMessage]) {
         guard let idx = conversations.firstIndex(where: { $0.id == id }) else { return }
-        conversations[idx].messages = messages.map(StoredMessage.init)
-        conversations[idx].updatedAt = .now
+        let stored = storedMessages(messages, in: id, replacing: conversations[idx].messages)
+        // Leaving a chat saves it too, which must not count as activity.
+        if stored != conversations[idx].messages {
+            conversations[idx].messages = stored
+            conversations[idx].updatedAt = .now
+        }
         if conversations[idx].title == "New Chat", let first = messages.first(where: { $0.role == .user }) {
             conversations[idx].title = String(first.content.prefix(40))
         }
@@ -97,7 +108,9 @@ final class ConversationStore: ObservableObject {
 
     func delete(id: UUID) {
         conversations.removeAll { $0.id == id }
+        try? FileManager.default.removeItem(at: imageFolder(for: id))
         scheduleSave()
+        lastDeletedID = id
     }
 
     /// Navigation metadata only. Pinning never rewrites a transcript or draft.
@@ -105,12 +118,154 @@ final class ConversationStore: ObservableObject {
         guard let index = conversations.firstIndex(where: { $0.id == id }),
               (conversations[index].isPinned ?? false) != pinned else { return }
         conversations[index].isPinned = pinned
-        conversations[index].updatedAt = .now
         scheduleSave()
     }
 
     func messages(for id: UUID) -> [ChatMessage] {
-        conversations.first(where: { $0.id == id })?.messages.map(\.chatMessage) ?? []
+        conversations.first(where: { $0.id == id })?.messages.map { restored($0, in: id) } ?? []
+    }
+
+    // MARK: - Images
+
+    private func imageFolder(for id: UUID) -> URL {
+        imagesURL.appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
+    private func imageURL(_ index: Int, of messageID: UUID, in id: UUID) -> URL {
+        imageFolder(for: id).appendingPathComponent("\(messageID.uuidString)-\(index)")
+    }
+
+    /// A message's images never change, so each is written once. A message
+    /// that is already stored keeps its record even if its files couldn't be
+    /// read this time (a locked device).
+    private func storedMessages(_ messages: [ChatMessage], in id: UUID,
+                                replacing old: [StoredMessage] = []) -> [StoredMessage] {
+        let known = Dictionary(old.compactMap { message in message.images.map { (message.id, $0) } },
+                               uniquingKeysWith: { first, _ in first })
+        let result = messages.map { message in
+            var stored = StoredMessage(message)
+            stored.images = known[message.id] ?? writeImages(of: message, in: id)
+            return stored
+        }
+        for (messageID, images) in known where !result.contains(where: { $0.id == messageID }) {
+            for index in images.indices {
+                try? FileManager.default.removeItem(at: imageURL(index, of: messageID, in: id))
+            }
+        }
+        return result
+    }
+
+    private func writeImages(of message: ChatMessage, in id: UUID) -> [StoredMessage.Image]? {
+        let images = message.imageThumbnails.isEmpty
+            ? message.imageThumbnailData.map { [ChatMessage.ImageAttachment(data: $0)] } ?? []
+            : message.imageThumbnails
+        guard !images.isEmpty else { return nil }
+        do {
+            try FileManager.default.createDirectory(at: imageFolder(for: id), withIntermediateDirectories: true)
+            for (index, image) in images.enumerated() {
+                try image.data.write(to: imageURL(index, of: message.id, in: id),
+                                     options: [.atomic, .completeFileProtectionUnlessOpen])
+            }
+            return images.map { StoredMessage.Image(caption: $0.caption) }
+        } catch {
+            Diagnostics.shared.error("chat image save failed: \(error.localizedDescription)",
+                                     category: "conversations")
+            return nil
+        }
+    }
+
+    private func restored(_ stored: StoredMessage, in id: UUID) -> ChatMessage {
+        var message = stored.chatMessage
+        let images = (stored.images ?? []).enumerated().compactMap { index, image in
+            (try? Data(contentsOf: imageURL(index, of: stored.id, in: id)))
+                .map { ChatMessage.ImageAttachment(data: $0, caption: image.caption) }
+        }
+        message.imageThumbnailData = images.first?.data
+        // An image made in the chat is shown with the reply; only photos the
+        // user sent are model input.
+        if message.role == .user { message.imageThumbnails = images }
+        return message
+    }
+
+    // MARK: - Backup
+
+    /// Writes chats with their pictures to one JSON file that `importBackup` reads.
+    @MainActor
+    func backup(_ chats: [StoredConversation]) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) { [self] in
+            let portable = chats.map { chat in
+                var chat = chat.portable
+                for m in chat.messages.indices {
+                    let message = chat.messages[m]
+                    chat.messages[m].images = message.images.map { images in
+                        images.enumerated().map { index, image in
+                            .init(caption: image.caption,
+                                  data: try? Data(contentsOf: imageURL(index, of: message.id, in: chat.id)))
+                        }
+                    }
+                }
+                return chat
+            }
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let name = chats.count == 1
+                ? String(chats[0].title.replacingOccurrences(of: "/", with: "-").prefix(80)) : "Token AI chats"
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).json")
+            try encoder.encode(portable).write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+            return url
+        }.value
+    }
+
+    /// Adds the chats of a backup. Those already here are left as they are.
+    @MainActor
+    func importBackup(from url: URL) async throws -> (added: Int, existing: Int) {
+        let known = Set(conversations.map(\.id))
+        let (found, new) = try await Task.detached(priority: .userInitiated) { [self] in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let data = try Data(contentsOf: url)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            // Earlier versions exported one chat, not a list.
+            let chats = try (try? decoder.decode([LossyConversation].self, from: data).compactMap(\.value))
+                ?? [decoder.decode(StoredConversation.self, from: data)]
+            guard !chats.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            var seen = known
+            let new = try chats.filter { seen.insert($0.id).inserted }.map { try unpackImages(of: $0.portable) }
+            return (chats.count, new)
+        }.value
+        // The list may have changed while the file was read.
+        let added = new.filter { chat in !conversations.contains { $0.id == chat.id } }
+        conversations.append(contentsOf: added)
+        if !added.isEmpty { scheduleSave() }
+        return (added.count, found - added.count)
+    }
+
+    private func unpackImages(of chat: StoredConversation) throws -> StoredConversation {
+        var chat = chat
+        for m in chat.messages.indices {
+            guard let images = chat.messages[m].images else { continue }
+            let kept = images.filter { $0.data != nil }
+            if !kept.isEmpty {
+                try FileManager.default.createDirectory(at: imageFolder(for: chat.id), withIntermediateDirectories: true)
+            }
+            for (i, image) in kept.enumerated() {
+                try image.data?.write(to: imageURL(i, of: chat.messages[m].id, in: chat.id),
+                                      options: [.atomic, .completeFileProtectionUnlessOpen])
+            }
+            chat.messages[m].images = kept.isEmpty ? nil : kept.map { .init(caption: $0.caption) }
+        }
+        return chat
+    }
+
+    /// Folders without a chat are left behind when the app closes between a
+    /// new photo and the save that mentions it.
+    private func removeOrphanedImages() {
+        let known = Set(conversations.map(\.id.uuidString))
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: imagesURL.path)) ?? []
+        where !known.contains(name) {
+            try? FileManager.default.removeItem(at: imagesURL.appendingPathComponent(name))
+        }
     }
 
     // Creates a new conversation or updates an existing one by id.
@@ -131,7 +286,7 @@ final class ConversationStore: ObservableObject {
         } else {
             var conv = StoredConversation()
             conv.id = id
-            conv.messages = messages.map(StoredMessage.init)
+            conv.messages = storedMessages(messages, in: id)
             conv.contextMemory = contextMemory
             conv.assistantModelID = assistantModelID
             if let first = messages.first(where: { $0.role == .user }) {
@@ -140,10 +295,6 @@ final class ConversationStore: ObservableObject {
             conversations.insert(conv, at: 0)
         }
         scheduleSave()
-    }
-
-    func deleteConversations(at offsets: IndexSet) {
-        offsets.map { conversations[$0].id }.forEach { delete(id: $0) }
     }
 
     /// UI restoration belongs to the same protected, atomically saved conversation file.
@@ -252,6 +403,10 @@ final class ConversationStore: ObservableObject {
         let restoredIDs = Set(restored.map(\.id))
         let created = conversations.filter { !restoredIDs.contains($0.id) }
         conversations = created + restored
+        // Chats that couldn't be read were set aside with their images.
+        let folder = fileURL.deletingLastPathComponent().path
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+        if !names.contains(where: { $0.hasPrefix(Self.unreadableCopyPrefix) }) { removeOrphanedImages() }
         if changed || !created.isEmpty { scheduleSave() }
     }
 
@@ -390,13 +545,13 @@ final class ConversationStore: ObservableObject {
         unlockObservers.forEach(NotificationCenter.default.removeObserver)
         unlockObservers = []
         conversations = []
+        try? FileManager.default.removeItem(at: imagesURL)
     }
 
     /// Public title update — used by ConversationTitler.
     func setTitle(_ title: String, for id: UUID) {
         guard let idx = conversations.firstIndex(where: { $0.id == id }) else { return }
         conversations[idx].title = title
-        conversations[idx].updatedAt = .now
         scheduleSave()
     }
 
@@ -405,7 +560,6 @@ final class ConversationStore: ObservableObject {
     func setContextMemory(_ memory: ConversationContextMemory?, for id: UUID) {
         guard let idx = conversations.firstIndex(where: { $0.id == id }) else { return }
         conversations[idx].contextMemory = memory
-        conversations[idx].updatedAt = .now
         scheduleSave()
     }
 
@@ -414,7 +568,6 @@ final class ConversationStore: ObservableObject {
         guard let index = conversations.firstIndex(where: { $0.id == id }),
               conversations[index].gitHubWorkspace != workspace else { return }
         conversations[index].gitHubWorkspace = workspace
-        conversations[index].updatedAt = .now
         scheduleSave()
     }
 
@@ -423,7 +576,6 @@ final class ConversationStore: ObservableObject {
         guard let index = conversations.firstIndex(where: { $0.id == id }),
               conversations[index].mcpServerIDs != serverIDs else { return }
         conversations[index].mcpServerIDs = serverIDs
-        conversations[index].updatedAt = .now
         scheduleSave()
     }
 
@@ -433,10 +585,7 @@ final class ConversationStore: ObservableObject {
     /// a flag indicating whether older messages exist. Use to lazy-load long
     /// chat histories instead of loading 500+ messages on conversation open.
     func recentMessages(for id: UUID, pageSize: Int = 200) -> (messages: [ChatMessage], hasMore: Bool) {
-        guard let conv = conversations.first(where: { $0.id == id }) else {
-            return ([], false)
-        }
-        let all = conv.messages.map(\.chatMessage)
+        let all = messages(for: id)
         if all.count <= pageSize { return (all, false) }
         return (Array(all.suffix(pageSize)), true)
     }
@@ -445,8 +594,7 @@ final class ConversationStore: ObservableObject {
     /// `before` is the index from the end of the conversation (so callers
     /// can paginate without keeping cursors).
     func olderMessages(for id: UUID, before: Int, pageSize: Int = 200) -> [ChatMessage] {
-        guard let conv = conversations.first(where: { $0.id == id }) else { return [] }
-        let all = conv.messages.map(\.chatMessage)
+        let all = messages(for: id)
         let endIdx = Swift.max(0, all.count - before)
         let startIdx = Swift.max(0, endIdx - pageSize)
         return Array(all[startIdx..<endIdx])
@@ -503,12 +651,30 @@ struct StoredConversation: Identifiable, Codable {
         return out
     }
 
-    /// Structured JSON export for round-tripping back into the app.
-    var jsonExport: Data? {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try? encoder.encode(self)
+    /// What a backup holds, and all that is taken from one: the chat as shown.
+    /// Drafts and tool selections belong to this device, and text only the
+    /// model would see must not arrive unseen in someone else's file.
+    var portable: StoredConversation {
+        var chat = self
+        chat.gitHubWorkspace = nil
+        chat.mcpServerIDs = nil
+        chat.contextMemory = nil
+        chat.presentation = nil
+        chat.unsentDrafts = nil
+        // A file must never be what moves a chat to a cloud model.
+        if let id = assistantModelID, ModelExecutionLocation.of(assistantModelID: id).isCloud {
+            chat.assistantModelID = nil
+        }
+        var seen = Set<UUID>()
+        chat.messages = messages.compactMap { message in
+            guard ["user", "assistant", "tool"].contains(message.role),
+                  !message.content.isEmpty || message.images != nil,
+                  seen.insert(message.id).inserted else { return nil }
+            var message = message
+            message.modelContent = nil
+            return message
+        }
+        return chat
     }
 
     /// True when any message body matches `query` (case-insensitive),
@@ -539,7 +705,14 @@ struct ConversationPresentation: Codable, Equatable {
     var hasDraft: Bool { !text.isEmpty || !files.isEmpty || !images.isEmpty || legacyImage != nil }
 }
 
-struct StoredMessage: Codable {
+struct StoredMessage: Codable, Equatable {
+    /// The picture itself is a file; see `ConversationStore.imageURL`.
+    struct Image: Codable, Equatable {
+        var caption: String?
+        /// Only in a backup file.
+        var data: Data?
+    }
+
     var id: UUID
     var role: String        // "user" | "assistant" | "system"
     var content: String
@@ -555,6 +728,8 @@ struct StoredMessage: Codable {
     var generationExecutionLocation: ModelExecutionLocation?
     var hitTokenLimit: Bool?
     var documentSources: [ChatMessage.DocumentSource]?
+    /// Set by `ConversationStore`. Optional for chats from older builds.
+    var images: [Image]?
 
     init(_ msg: ChatMessage) {
         self.id = msg.id

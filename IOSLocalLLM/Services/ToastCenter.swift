@@ -147,12 +147,12 @@ struct ToastBanner: View {
                 .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(toast.title)
+                Text(L(toast.title))
                     .font(T.mono(12, .semibold))
                     .foregroundColor(T.ink)
                     .lineLimit(2)
                 if let detail = toast.detail, !detail.isEmpty {
-                    Text(detail)
+                    Text(L(detail))
                         .font(T.sans(11))
                         .foregroundColor(T.ink2)
                         .lineLimit(4)

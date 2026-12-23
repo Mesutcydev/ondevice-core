@@ -63,10 +63,12 @@ struct ODConversationsHome: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(ODLocalizedString("New chat"), systemImage: "square.and.pencil") {
-                        store.selectedTab = .chat
-                        store.send(.newConversation)
+                        store.leaveCurrentReply {
+                            store.selectedTab = .chat
+                            store.send(.newConversation)
+                        }
                     }
-                    .disabled(store.isResponding || !store.canPerformActions)
+                    .disabled(!store.canPerformActions)
                     .accessibilityIdentifier("home.newChat")
                 }
                 ToolbarItemGroup(placement: .keyboard) {
@@ -85,16 +87,45 @@ struct ODConversationsHome: View {
 
 /// Computed only when the query or host conversation snapshot changes.
 struct ODConversationGroups: Equatable {
+    struct Section: Equatable, Identifiable {
+        let title: String
+        var conversations: [ODRecentConversation]
+        var id: String { title }
+    }
+
     var pinned: [ODRecentConversation] = []
     var recent: [ODRecentConversation] = []
+    /// `recent` by age, newest group first. One "Recents" group while
+    /// searching, or when the host gives no dates.
+    var sections: [Section] = []
 
-    init(conversations: [ODRecentConversation] = [], query: String = "", transcriptMatches: Set<String> = []) {
+    init(conversations: [ODRecentConversation] = [], query: String = "", transcriptMatches: Set<String> = [],
+         now: Date = .now, calendar: Calendar = .current) {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         for conversation in conversations {
             guard query.isEmpty || transcriptMatches.contains(conversation.id)
                 || "\(conversation.title) \(conversation.subtitle)".localizedCaseInsensitiveContains(query) else { continue }
             if conversation.isPinned { pinned.append(conversation) }
             else { recent.append(conversation) }
+        }
+        let today = calendar.startOfDay(for: now)
+        for conversation in recent {
+            var title = "Recents"
+            if query.isEmpty, let date = conversation.updatedAt {
+                let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: today).day ?? 0
+                title = switch days {
+                case ...0: "Today"
+                case 1: "Yesterday"
+                case ...7: "Previous 7 days"
+                case ...30: "Previous 30 days"
+                default: "Older"
+                }
+            }
+            if let index = sections.firstIndex(where: { $0.title == title }) {
+                sections[index].conversations.append(conversation)
+            } else {
+                sections.append(Section(title: title, conversations: [conversation]))
+            }
         }
     }
 }
@@ -180,11 +211,11 @@ struct ODConversationListing: View {
                     }
                 }
             }
-            if !groups.recent.isEmpty {
+            ForEach(groups.sections) { section in
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Recents", bundle: .module).font(.subheadline.weight(.semibold))
+                    Text(odKey: section.title).font(.subheadline.weight(.semibold))
                         .frame(minHeight: ODLayout.minimumHit, alignment: .leading).accessibilityAddTraits(.isHeader)
-                    ForEach(groups.recent) { conversation in
+                    ForEach(section.conversations) { conversation in
                         ODConversationNavigationRow(conversation: conversation, sidebar: sidebar)
                     }
                 }
@@ -215,15 +246,21 @@ struct ODConversationNavigationRow: View {
 
     var body: some View {
         Button {
-            store.conversationsPresented = false
-            let resumeCurrent = store.hasOpenChat && store.selectedConversationID == conversation.id
-            store.selectedTab = .chat
-            if !resumeCurrent { store.send(.openConversation(conversation.id)) }
+            if store.hasOpenChat && store.selectedConversationID == conversation.id {
+                store.conversationsPresented = false
+                store.selectedTab = .chat
+            } else {
+                store.leaveCurrentReply {
+                    store.conversationsPresented = false
+                    store.selectedTab = .chat
+                    store.send(.openConversation(conversation.id))
+                }
+            }
         } label: {
             if sidebar { sidebarLabel } else { homeLabel }
         }
         .buttonStyle(ODPressButtonStyle())
-        .disabled(!store.canPerformActions || (store.isResponding && store.selectedConversationID != conversation.id))
+        .disabled(!store.canPerformActions)
         .accessibilityIdentifier("\(sidebar ? "sidebar" : "home").conversation.\(conversation.id)")
         .accessibilityAddTraits(sidebar && isOpen ? .isSelected : [])
         .accessibilityHint(store.capabilities.canPinConversations ? Text("Open conversation. More actions are available.", bundle: .module) : Text(verbatim: ""))
@@ -233,6 +270,7 @@ struct ODConversationNavigationRow: View {
                        systemImage: conversation.isPinned ? "pin.slash" : "pin") {
                     store.send(.setConversationPinned(conversation.id, !conversation.isPinned))
                 }
+                Button(ODLocalizedString("Rename chat"), systemImage: "pencil") { store.beginRename(conversation) }
             }
         }
         .accessibilityActions {
@@ -240,6 +278,7 @@ struct ODConversationNavigationRow: View {
                 Button(ODLocalizedString(key: conversation.isPinned ? "Unpin conversation" : "Pin conversation")) {
                     store.send(.setConversationPinned(conversation.id, !conversation.isPinned))
                 }
+                Button(ODLocalizedString("Rename chat")) { store.beginRename(conversation) }
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {

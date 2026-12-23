@@ -50,7 +50,10 @@ validate emitted tool arguments against their supplied JSON schemas, automatical
 load an already downloaded selected model when the server starts in the foreground,
 ask the model to skip reasoning, and lower the API output cap. Existing
 installations keep their previous behavior until these controls are changed.
-Tool selection retains its separate 256-token safety limit.
+Requests with tools use the same output cap as plain ones (4,096 tokens at
+most), and every reply has five minutes. A reply that was cut short says so:
+`finish_reason: "length"`, `stop_reason: "max_tokens"`, `done_reason: "length"`,
+or a Responses `status` of `incomplete`. Closing the connection stops the model.
 API inference requires a loaded on-device model; selecting Apple Private Cloud
 does not route API requests to the cloud. Auto-loading uses the app's existing
 memory and thermal admission checks and never downloads weights implicitly.
@@ -67,7 +70,7 @@ can be reused for multiple requests, including chunked streaming responses.
 | OpenAI | `GET /v1/models/{model}` | Returns metadata for the selected model ID or repository ID |
 | OpenAI | `GET /v1/aider/config` | Exports local Aider metadata and setup commands using current device limits |
 | OpenAI | `POST /v1/chat/completions` | Text/image chat, streaming, and supported tool calls |
-| OpenAI | `POST /v1/responses` | Text/image input and text output compatibility; no tool calling |
+| OpenAI | `POST /v1/responses` | Text/image input, streaming, and function tool calls; nothing is stored |
 | Classifiers | `GET /v1/classifiers` | Installed encoder classifiers, supported tasks and loaded state |
 | Classifiers | `POST /v1/classifiers/activate` | Explicitly activates an installed classifier through shared memory/thermal admission |
 | Classifiers | `POST /v1/classifications` | Choice probabilities, expected rubric score or yes probability; requested classifier must already be active |
@@ -156,8 +159,11 @@ definitions and normalize them into the app's internal tool-call format. The
 optional validation setting checks emitted arguments against common JSON Schema
 constraints, including required properties, types, enums, composition, and
 additional properties. The parser also accepts structured XML function calls.
-Tool-choice and parallel-call behavior differ by dialect. The Responses
-compatibility route is currently text-only.
+Tool-choice and parallel-call behavior differ by dialect. The Responses route
+accepts `function` tools, `function_call` and `function_call_output` input items;
+built-in tools such as web search are rejected.
+
+`scripts/test_local_api_server.sh` runs the server over loopback sockets on a Mac.
 
 Treat a model's emitted tool call as untrusted input:
 

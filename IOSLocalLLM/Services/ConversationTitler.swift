@@ -16,9 +16,14 @@ enum ConversationTitler {
     /// Generates a title for `firstUserMessage` and writes it to the
     /// conversation in `store`. Skips when the title was already
     /// auto-titled or manually edited. Best-effort — fails silently.
+    ///
+    /// `conversation` is the prompt the next reply will start from. Passing it
+    /// asks for the title as one more turn of the chat, so a runtime that
+    /// caches prompts keeps the chat's prefix instead of replacing it.
     static func titleIfNeeded(
         conversationID: UUID,
-        firstUserMessage: String
+        firstUserMessage: String,
+        conversation: [ChatMessage] = []
     ) async {
         let store = ConversationStore.shared
         let assistant = CodingAssistantService.shared
@@ -33,7 +38,9 @@ enum ConversationTitler {
 
         // A short request already is its title. Asked to title "Summarize",
         // LFM3 echoed the instruction ("summarize the user request in").
-        if firstUserMessage.split(whereSeparator: \.isWhitespace).count <= 5 {
+        // Languages written without spaces need the length check as well.
+        if firstUserMessage.count <= 60,
+           firstUserMessage.split(whereSeparator: \.isWhitespace).count <= 5 {
             let title = cleanTitle(firstUserMessage)
             if !title.isEmpty { store.setTitle(title, for: conversationID) }
             return
@@ -50,13 +57,13 @@ enum ConversationTitler {
         // The opening of a long paste names its topic; the whole paste only
         // lengthens prefill while the composer waits on this request.
         let request = String(firstUserMessage.prefix(Self.maximumRequestCharacters))
-        let prompt = "Summarize the following user request in 3 to 5 words. Lowercase, no punctuation, no quotes. Just the title.\n\nRequest:\n\(request)"
+        let prompt = "Summarize the following user request in 3 to 5 words, in the language it is written in. Lowercase, no punctuation, no quotes. Just the title.\n\nRequest:\n\(request)"
         let originalTitle = conv.title
         let stopEpoch = assistant.stopEpoch
-        let messages: [ChatMessage] = [
-            ChatMessage(role: .system, content: "You produce ultra-short conversation titles. Output only the title."),
-            ChatMessage(role: .user, content: prompt)
-        ]
+        let messages = (conversation.isEmpty
+            ? [ChatMessage(role: .system, content: "You produce ultra-short conversation titles. Output only the title.")]
+            : conversation)
+            + [ChatMessage(role: .user, content: prompt)]
 
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             final class Acc: @unchecked Sendable { var value = "" }
@@ -111,6 +118,8 @@ enum ConversationTitler {
              .replacingOccurrences(of: "'", with: "")
              .replacingOccurrences(of: "Title:", with: "", options: .caseInsensitive)
              .trimmingCharacters(in: .whitespaces)
+        // The chat's own prompt offers tools; a call is not a title.
+        guard !s.contains(where: { "{}[]<>`".contains($0) }) else { return "" }
         // Cap word count to 5 in case the model rambles.
         let words = s.split(separator: " ").prefix(5).map(String.init)
         return words.joined(separator: " ").lowercased()

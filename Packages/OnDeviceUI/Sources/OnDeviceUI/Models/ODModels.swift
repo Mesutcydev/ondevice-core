@@ -196,9 +196,12 @@ public struct ODRecentConversation: Identifiable, Equatable {
     public var subtitle: String
     public var dateLabel: String
     public var isPinned: Bool
-    public init(id: String, title: String, subtitle: String, dateLabel: String, isPinned: Bool = false) {
+    /// Groups the chat by age. Without it the chat stays under Recents.
+    public var updatedAt: Date?
+    public init(id: String, title: String, subtitle: String, dateLabel: String, isPinned: Bool = false,
+                updatedAt: Date? = nil) {
         self.id = id; self.title = title; self.subtitle = subtitle; self.dateLabel = dateLabel
-        self.isPinned = isPinned
+        self.isPinned = isPinned; self.updatedAt = updatedAt
     }
 }
 
@@ -388,7 +391,7 @@ public struct ODPersona: Identifiable, Hashable {
 }
 
 public enum ODAction {
-    case setConversationPinned(String, Bool), openMacBridge
+    case setConversationPinned(String, Bool), renameConversation(String, title: String), openMacBridge
     case openSettings, openUserGuide(topic: String?), openModelPicker, openDiscovery, openCoreAIPacks, manageStorage
     case importModel, showModelDownloads
     case loadModel(String)

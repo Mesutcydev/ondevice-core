@@ -71,6 +71,26 @@ import XCTest
         XCTAssertLessThan(CodingAssistantService.shared.lastPrompt.count, ConversationTitler.maximumRequestCharacters + 200)
         XCTAssertTrue(CodingAssistantService.shared.lastPrompt.contains(request))
     }
+    func testTitleRequestExtendsTheChatItFollows() async {
+        let id = fixture()
+        let chat = [ChatMessage(role: .system, content: "persona"), ChatMessage(role: .user, content: request),
+                    ChatMessage(role: .assistant, content: "Here it is")]
+        await ConversationTitler.titleIfNeeded(conversationID: id, firstUserMessage: request, conversation: chat)
+        XCTAssertEqual(CodingAssistantService.shared.lastMessages.dropLast().map(\.id), chat.map(\.id))
+        XCTAssertEqual(ConversationStore.shared.conversations.first?.title, "animated gradient background")
+    }
+    func testToolCallIsNotATitle() async {
+        let id = fixture()
+        CodingAssistantService.shared.generatedTitle = "{\"name\": \"web_search\""
+        await ConversationTitler.titleIfNeeded(conversationID: id, firstUserMessage: request)
+        XCTAssertEqual(ConversationStore.shared.titleWrites, 0)
+    }
+    func testLongRequestWithoutSpacesStillGetsAGeneratedTitle() async {
+        let long = String(repeating: "网页动画渐变背景", count: 20)
+        let id = fixture(title: String(long.prefix(40)))
+        await ConversationTitler.titleIfNeeded(conversationID: id, firstUserMessage: long)
+        XCTAssertEqual(CodingAssistantService.shared.generationCalls, 1)
+    }
     func testEmptyGeneratedTitlePreservesTheOriginal() async {
         let id = fixture()
         CodingAssistantService.shared.generatedTitle = "<think>"

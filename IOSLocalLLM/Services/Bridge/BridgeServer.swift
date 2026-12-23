@@ -237,41 +237,62 @@ actor BridgeServer {
         do { try await sendRaw(conn, Data(sseHeaders.utf8)) }
         catch { conn.cancel(); return }
 
-        let messages = ir.toChatMessages()
-        for await token in inferStream(messages: messages) {
-            guard let json = try? JSONSerialization.data(withJSONObject: ["type": "token", "text": token]) else {
-                continue
+        let (tokens, continuation) = AsyncThrowingStream<String, Error>.makeStream()
+        startInference(messages: ir.toChatMessages(), into: continuation)
+        // The Mac sends nothing more, so this receive ends only when it hangs
+        // up. Without it the model would work on until the next token is sent.
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, isComplete, error in
+            if isComplete || error != nil { continuation.finish() }
+        }
+        // Same limits as the local API, including a Mac that stopped reading.
+        let deadline = Task {
+            try await Task.sleep(for: LocalAPIInferencePolicy.responseDeadline)
+            continuation.finish()
+            try await Task.sleep(for: LocalAPIInferencePolicy.stalledClientGrace)
+            conn.cancel()
+        }
+        defer { deadline.cancel() }
+        do {
+            for try await token in tokens {
+                try await sendEvent(conn, ["type": "token", "text": token])
             }
-            var frame = Data("data: ".utf8)
-            frame.append(json)
-            frame.append(Data("\n\n".utf8))
-            do { try await sendRaw(conn, frame) }
-            catch { break }
+        } catch BridgeServerError.inferenceFailed(let message) {
+            try? await sendEvent(conn, ["type": "error", "message": message])
+        } catch {
+            // The Mac is gone; leaving the loop stops the model.
         }
         try? await sendRaw(conn, Data("event: done\n\n".utf8))
         conn.cancel()
     }
 
-    // Wraps CodingAssistantService.generate() in an AsyncStream.
-    private func inferStream(messages: [ChatMessage]) -> AsyncStream<String> {
-        AsyncStream { continuation in
+    private func sendEvent(_ conn: NWConnection, _ object: [String: String]) async throws {
+        let json = try JSONSerialization.data(withJSONObject: object)
+        try await sendRaw(conn, Data("data: ".utf8) + json + Data("\n\n".utf8))
+    }
+
+    // Feeds CodingAssistantService.generate() into the stream.
+    private func startInference(messages: [ChatMessage],
+                                into continuation: AsyncThrowingStream<String, Error>.Continuation) {
+        Task { @MainActor in
+            CodingAssistantService.shared.generate(
+                messages: messages,
+                onToken:    { continuation.yield($0) },
+                onComplete: { _ in continuation.finish() },
+                onError:    { continuation.finish(throwing: BridgeServerError.inferenceFailed($0)) }
+            )
+        }
+        // When the SSE peer disconnects mid-stream, handleInfer's send
+        // throws and leaves the consuming loop — but generate() would keep
+        // producing tokens into a now-unconsumed stream and pin the
+        // single-flight slot until it finishes on its own. Ending the stream
+        // stops the model. A normal finish must not count as a Stop: that
+        // would drop a chat request waiting for this decode to end.
+        continuation.onTermination = { termination in
             Task { @MainActor in
-                CodingAssistantService.shared.generate(
-                    messages: messages,
-                    onToken:    { continuation.yield($0) },
-                    onComplete: { _ in continuation.finish() }
-                )
-            }
-            // When the SSE peer disconnects mid-stream, handleInfer's send
-            // throws and breaks the consuming loop — but generate() keeps
-            // producing tokens into a now-unconsumed stream and pins the
-            // single-flight slot until it finishes on its own. Terminating
-            // the stream (consumer stops iterating, or finish() on natural
-            // completion) now cancels the underlying generation so the model
-            // stops immediately and isGenerating is released promptly.
-            continuation.onTermination = { _ in
-                Task { @MainActor in
+                if case .cancelled = termination {
                     CodingAssistantService.shared.stopGeneration()
+                } else {
+                    CodingAssistantService.shared.cancelBackendGeneration()
                 }
             }
         }
@@ -338,6 +359,7 @@ actor BridgeServer {
         case connectionClosed
         case requestTooLarge
         case requestTimedOut
+        case inferenceFailed(String)
     }
 }
 

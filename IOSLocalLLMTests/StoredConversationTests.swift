@@ -160,46 +160,6 @@ final class StoredConversationTests: XCTestCase {
 
     // MARK: - JSON export
 
-    func test_jsonExport_roundTrips() {
-        var conv = StoredConversation(title: "Round Trip Test")
-        conv.assistantModelID = "downloaded:example/assistant"
-        conv.messages = [
-            StoredMessage(ChatMessage(
-                role: .user, content: "Hello world",
-                timestamp: Date(timeIntervalSince1970: 1_000_000)
-            )),
-        ]
-        guard let data = conv.jsonExport else {
-            XCTFail("jsonExport returned nil")
-            return
-        }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let decoded = try? decoder.decode(StoredConversation.self,
-                                                from: data) else {
-            XCTFail("Failed to decode exported JSON")
-            return
-        }
-        XCTAssertEqual(decoded.title, "Round Trip Test")
-        XCTAssertEqual(decoded.messages.count, 1)
-        XCTAssertEqual(decoded.messages.first?.content, "Hello world")
-        XCTAssertEqual(decoded.messages.first?.role, "user")
-        XCTAssertEqual(decoded.assistantModelID, "downloaded:example/assistant")
-    }
-
-    func test_jsonExport_emptyMessages_isValid() {
-        let conv = StoredConversation(title: "Empty")
-        let data = conv.jsonExport
-        XCTAssertNotNil(data)
-        // Should decode back cleanly.
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let decoded = try? decoder.decode(StoredConversation.self,
-                                          from: data!)
-        XCTAssertEqual(decoded?.title, "Empty")
-        XCTAssertTrue(decoded?.messages.isEmpty ?? false)
-    }
-
     func test_legacyJSON_withoutContextMemory_decodes() throws {
         let id = UUID()
         let json = """

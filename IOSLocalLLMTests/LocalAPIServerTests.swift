@@ -51,76 +51,17 @@ final class LocalAPIServerTests: XCTestCase {
         XCTAssertFalse(LocalAPIValidation.isReachableLANInterface("pdp_ip0"))
     }
 
-    func testRemoteInferenceLimitsBoundToolSelection() {
-        XCTAssertEqual(
-            LocalAPIInferencePolicy.maxTokens(
-                requested: 65_536,
-                toolCallingEnabled: true
-            ),
-            256
-        )
-        XCTAssertEqual(
-            LocalAPIInferencePolicy.maxTokens(
-                requested: 128,
-                toolCallingEnabled: true
-            ),
-            128
-        )
-        XCTAssertEqual(
-            LocalAPIInferencePolicy.maxTokens(
-                requested: nil,
-                toolCallingEnabled: true
-            ),
-            256
-        )
-        XCTAssertEqual(
-            LocalAPIInferencePolicy.maxTokens(
-                requested: 65_536,
-                toolCallingEnabled: false
-            ),
-            4_096
-        )
-        XCTAssertNil(
-            LocalAPIInferencePolicy.maxTokens(
-                requested: nil,
-                toolCallingEnabled: false
-            )
-        )
-        XCTAssertEqual(
-            LocalAPIInferencePolicy.maxTokens(
-                requested: 2_048,
-                toolCallingEnabled: false,
-                configuredLimit: 512
-            ),
-            512
-        )
-        XCTAssertEqual(
-            LocalAPIInferencePolicy.maxTokens(
-                requested: nil,
-                toolCallingEnabled: false,
-                configuredLimit: 512
-            ),
-            512
-        )
-        XCTAssertEqual(
-            LocalAPIInferencePolicy.maxTokens(
-                requested: 2_048,
-                toolCallingEnabled: true,
-                configuredLimit: 512
-            ),
-            256
-        )
+    func testRemoteInferenceTokenLimits() {
+        XCTAssertEqual(LocalAPIInferencePolicy.maxTokens(requested: 65_536), 4_096)
+        XCTAssertEqual(LocalAPIInferencePolicy.maxTokens(requested: 128), 128)
+        XCTAssertEqual(LocalAPIInferencePolicy.maxTokens(requested: 0), 1)
+        XCTAssertNil(LocalAPIInferencePolicy.maxTokens(requested: nil))
+        XCTAssertEqual(LocalAPIInferencePolicy.maxTokens(requested: 2_048, configuredLimit: 512), 512)
+        XCTAssertEqual(LocalAPIInferencePolicy.maxTokens(requested: nil, configuredLimit: 512), 512)
     }
 
-    func testRemoteInferenceDeadlinesCoverToolsAndPlainResponses() {
-        XCTAssertEqual(
-            LocalAPIInferencePolicy.deadline(toolCallingEnabled: true),
-            .seconds(30)
-        )
-        XCTAssertEqual(
-            LocalAPIInferencePolicy.deadline(toolCallingEnabled: false),
-            .seconds(90)
-        )
+    func testDeadlineLeavesTimeForAFullReply() {
+        XCTAssertEqual(LocalAPIInferencePolicy.responseDeadline, .seconds(300))
     }
 
     func testToolDecisionBuffersOnlyPotentialToolSyntax() {

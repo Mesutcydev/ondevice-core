@@ -43,9 +43,14 @@ nonisolated final class MCPReviewHTTPState: @unchecked Sendable {
         var status = 200
         var headers: [String: String] = ["Content-Type": "application/json"]
         var body: Data
+        /// Fails like an unreachable host instead of answering.
+        var refusesConnection = false
+        /// Leaves the response open, like a live event stream, until `closeStreams()`.
+        var staysOpen = false
     }
 
     private let lock = NSLock()
+    private var openStreams: [@Sendable () -> Void] = []
     private var handler: (@Sendable (URLRequest) -> MockResponse)?
     private var recorded: [URLRequest] = []
 
@@ -78,6 +83,13 @@ nonisolated final class MCPReviewHTTPState: @unchecked Sendable {
     }
 
     var requests: [URLRequest] { lock.withLock { recorded } }
+
+    func addOpenStream(_ close: @escaping @Sendable () -> Void) { lock.withLock { openStreams.append(close) } }
+
+    func closeStreams() {
+        let open = lock.withLock { defer { openStreams = [] }; return openStreams }
+        open.forEach { $0() }
+    }
 }
 
 nonisolated final class MCPReviewURLProtocol: URLProtocol, @unchecked Sendable {
@@ -93,6 +105,10 @@ nonisolated final class MCPReviewURLProtocol: URLProtocol, @unchecked Sendable {
 
     override func startLoading() {
         let mock = Self.state.handle(request)
+        if mock.refusesConnection {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
+        }
         guard let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: mock.status, httpVersion: "HTTP/1.1", headerFields: mock.headers) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
@@ -102,7 +118,11 @@ nonisolated final class MCPReviewURLProtocol: URLProtocol, @unchecked Sendable {
         if !mock.body.isEmpty {
             client?.urlProtocol(self, didLoad: mock.body)
         }
-        client?.urlProtocolDidFinishLoading(self)
+        if mock.staysOpen {
+            Self.state.addOpenStream { [self] in client?.urlProtocolDidFinishLoading(self) }
+        } else {
+            client?.urlProtocolDidFinishLoading(self)
+        }
     }
 
     override func stopLoading() {}

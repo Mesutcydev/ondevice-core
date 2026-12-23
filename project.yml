@@ -160,6 +160,7 @@ targets:
           # .mil / .bin / weight blob and fail.
           - "Resources/BundledVoiceModels/**"
       - path: Shared/DownloadActivityAttributes.swift
+      - path: Shared/QuickControls.swift
       - path: Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/Localizable.xcstrings
         buildPhase: resources
     resources:
@@ -633,6 +634,7 @@ targets:
         excludes: [Info.plist]
       - path: Shared/DownloadActivityAttributes.swift
       - path: Shared/DownloadActivityContent.swift
+      - path: Shared/QuickControls.swift
       - path: Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/Localizable.xcstrings
         buildPhase: resources
     resources:

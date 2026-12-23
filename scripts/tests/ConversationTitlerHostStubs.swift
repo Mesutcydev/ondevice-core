@@ -43,6 +43,7 @@ struct TitleFixtureConversation {
     var stopEpoch = 0
     var generationCalls = 0
     var lastPrompt = ""
+    var lastMessages: [ChatMessage] = []
     var generatedTitle = "\"Animated Gradient Background\""
     var beforeCompletion: (() -> Void)?
     func generate(messages: [ChatMessage], maxTokensOverride: Int, forceNoThinking: Bool,
@@ -51,6 +52,7 @@ struct TitleFixtureConversation {
         precondition(maxTokensOverride == 16 && forceNoThinking)
         generationCalls += 1
         lastPrompt = messages.last?.content ?? ""
+        lastMessages = messages
         onToken(generatedTitle)
         beforeCompletion?()
         onComplete(1)

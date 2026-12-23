@@ -15,6 +15,7 @@ struct LocalAPIServerView: View {
     @ObservedObject private var manager = LocalAPIManager.shared
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var assistant = CodingAssistantService.shared
+    @ObservedObject private var loc = LocalizationService.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -40,7 +41,7 @@ struct LocalAPIServerView: View {
                         tip: .apiServer,
                         symbol: "network",
                         title: "Serve local models on Wi-Fi",
-                        message: "Connect OpenAI, Anthropic, or Ollama-compatible apps on your trusted local network to a model running on this iPhone.",
+                        message: "Connect OpenAI, Anthropic, or Ollama-compatible apps on your trusted local network to a model running on this device.",
                         highlights: [
                             "1. Select and load a downloaded local model below.",
                             "2. Start the server and copy the URL and API key into your client.",
@@ -236,22 +237,23 @@ struct LocalAPIServerView: View {
                     .font(.system(size: dynamicTypeSize.isAccessibilitySize ? 21 : 14, weight: .medium))
                     .foregroundStyle(ODPalette.accent)
                     .accessibilityHidden(true)
-                Text(title)
+                Text(loc.t(title))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(ODPalette.text)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity, minHeight: 50)
             .contentShape(Rectangle())
         }
         .buttonStyle(APIConnectionPressStyle())
         .disabled(!enabled)
-        .accessibilityLabel(title)
+        .accessibilityLabel(loc.t(title))
     }
 
     private var networkStatus: String {
-        guard let host = manager.addresses.first else { return "Local API · waiting for LAN" }
-        return "Local API · \(host):\(currentPort)"
+        guard let host = manager.addresses.first else { return loc.t("Local API · waiting for LAN") }
+        return "\(loc.t("Local API")) · \(host):\(currentPort)"
     }
 
     private var currentPort: UInt16 {
@@ -376,7 +378,7 @@ struct LocalAPIServerView: View {
 
     private func operatorLabel(_ title: String, trailing: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title)
+            Text(loc.t(title))
                 .font(.caption.weight(.bold).monospaced())
                 .tracking(0.6)
                 .foregroundStyle(.secondary)
@@ -580,13 +582,13 @@ struct LocalAPIServerView: View {
                 } else if let symbol {
                     Image(systemName: symbol).font(.subheadline.weight(.semibold)).accessibilityHidden(true)
                 }
-                Text(title).font(.subheadline.weight(.semibold))
+                Text(loc.t(title)).font(.subheadline.weight(.semibold))
             }
             .frame(maxWidth: .infinity, minHeight: 48)
         }
         .buttonStyle(APIActionButtonStyle(tone: tone))
         .accessibilityIdentifier(identifier)
-        .accessibilityLabel(title)
+        .accessibilityLabel(loc.t(title))
     }
 
     // MARK: - Device health
@@ -619,7 +621,7 @@ struct LocalAPIServerView: View {
 
     private func healthCell(_ title: String, _ value: String?, symbol: String) -> some View {
         VStack(alignment: .leading, spacing: StudioSpacing.xs) {
-            Label(title, systemImage: symbol)
+            Label(loc.t(title), systemImage: symbol)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -743,7 +745,7 @@ struct LocalAPIServerView: View {
     private func addressRow(_ value: String, label: String) -> some View {
         HStack(spacing: StudioSpacing.m) {
             VStack(alignment: .leading, spacing: StudioSpacing.xs) {
-                Text(label)
+                Text(loc.t(label))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(value)
@@ -768,7 +770,7 @@ struct LocalAPIServerView: View {
                     }
             }
             .buttonStyle(APIConnectionPressStyle())
-            .accessibilityLabel("Copy \(label) address, \(value)")
+            .accessibilityLabel("Copy \(loc.t(label)) address, \(value)")
             .accessibilityIdentifier("api.copy.address")
         }
     }
@@ -836,14 +838,14 @@ struct LocalAPIServerView: View {
     private func keyAction(_ title: String, symbol: String, label: String,
                            identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol)
+            Label(loc.t(title), systemImage: symbol)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(ODPalette.text)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(APIConnectionPressStyle())
-        .accessibilityLabel(label)
+        .accessibilityLabel(loc.t(label))
         .accessibilityIdentifier(identifier)
     }
 
@@ -883,7 +885,7 @@ struct LocalAPIServerView: View {
 
                 Text(format == .ollama
                      ? "Ollama clients must also send the Authorization bearer header."
-                     : "Run it on another device on this network. The selected model on this iPhone answers.")
+                     : "Run it on another device on this network. The selected model on this device answers.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -976,8 +978,8 @@ struct LocalAPIServerView: View {
                                isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
             VStack(alignment: .leading, spacing: StudioSpacing.xs) {
-                Text(title)
-                Text(detail)
+                Text(loc.t(title))
+                Text(loc.t(detail))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1061,7 +1063,7 @@ struct LocalAPIServerView: View {
     // MARK: - Shared pieces
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
+        Text(loc.t(title)).textCase(.uppercase)
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
             .frame(minHeight: 28, alignment: .leading)
@@ -1093,7 +1095,7 @@ struct LocalAPIServerView: View {
                 .frame(minWidth: 44, minHeight: 44)
         }
         .buttonStyle(APIConnectionPressStyle())
-        .accessibilityLabel(label)
+        .accessibilityLabel(loc.t(label))
         .accessibilityIdentifier(identifier)
     }
 
@@ -1114,38 +1116,38 @@ struct LocalAPIServerView: View {
     // MARK: - Presentation model
 
     private var statusTitle: String {
-        if isStopping { return "Stopping…" }
+        if isStopping { return loc.t("Stopping…") }
         switch manager.state {
-        case .stopped: return "Stopped"
-        case .starting: return "Starting…"
-        case .running: return "Running"
-        case .failed: return "Couldn’t start"
+        case .stopped: return loc.t("Stopped")
+        case .starting: return loc.t("Starting…")
+        case .running: return loc.t("Running")
+        case .failed: return loc.t("Couldn’t start")
         }
     }
 
     private var statusDetail: String {
-        if isStopping { return "Finishing open requests and closing the listener." }
+        if isStopping { return loc.t("Finishing open requests and closing the listener.") }
         switch manager.state {
         case .stopped:
-            return modelReady ? "Model loaded. Start the server to accept requests."
-                : "Clients can’t connect until you start the server."
+            return modelReady ? loc.t("Model loaded. Start the server to accept requests.")
+                : loc.t("Clients can’t connect until you start the server.")
         case .starting:
-            return "Opening the listener on port \(settings.localAPIPort)…"
+            return L("Opening the listener on port %@…", String(settings.localAPIPort))
         case .running(let port):
-            return "Accepting requests on port \(port)."
+            return L("Accepting requests on port %@.", String(port))
         case .failed:
-            return "The listener could not start. Review the message and try again."
+            return loc.t("The listener could not start. Review the message and try again.")
         }
     }
 
     /// VoiceOver/tests read one unambiguous sentence; color is never the only signal.
     private var statusAccessibilityValue: String {
-        if isStopping { return "Stopping" }
+        if isStopping { return loc.t("Stopping") }
         switch manager.state {
-        case .stopped: return "Stopped"
-        case .starting: return "Starting"
-        case .running(let port): return "Running on port \(port)"
-        case .failed(let message): return "Failed: \(message)"
+        case .stopped: return loc.t("Stopped")
+        case .starting: return loc.t("Starting")
+        case .running(let port): return L("Running on port %@", String(port))
+        case .failed(let message): return L("Failed: %@", message)
         }
     }
 
@@ -1174,42 +1176,42 @@ struct LocalAPIServerView: View {
     }
 
     private var activityTitle: String {
-        if assistant.activeExecutionLocation.isCloud { return "Local model required" }
+        if assistant.activeExecutionLocation.isCloud { return loc.t("Local model required") }
         switch assistant.state {
-        case .generating: return "Model is generating"
-        case .ready: return modelReady ? "Waiting for requests" : "Can’t answer yet"
-        case .loading: return "Loading the model"
-        case .unloaded, .failed: return "Can’t answer yet"
+        case .generating: return loc.t("Model is generating")
+        case .ready: return modelReady ? loc.t("Waiting for requests") : loc.t("Can’t answer yet")
+        case .loading: return loc.t("Loading the model")
+        case .unloaded, .failed: return loc.t("Can’t answer yet")
         }
     }
 
     private var activityDetail: String {
-        if assistant.activeExecutionLocation.isCloud { return "Choose a downloaded model for local API requests." }
+        if assistant.activeExecutionLocation.isCloud { return loc.t("Choose a downloaded model for local API requests.") }
         switch assistant.state {
-        case .generating: return "The shared local runtime is producing a response."
-        case .ready: return modelReady ? "Requests are answered by the loaded model."
-                : "No model is loaded. Requests fail until a model loads."
-        case .loading: return "Requests can be answered once the model finishes loading."
-        case .failed: return "The model failed to load. Requests fail until a model loads."
-        case .unloaded: return "No model is loaded. Requests fail until a model loads."
+        case .generating: return loc.t("The shared local runtime is producing a response.")
+        case .ready: return modelReady ? loc.t("Requests are answered by the loaded model.")
+                : loc.t("No model is loaded. Requests fail until a model loads.")
+        case .loading: return loc.t("Requests can be answered once the model finishes loading.")
+        case .failed: return loc.t("The model failed to load. Requests fail until a model loads.")
+        case .unloaded: return loc.t("No model is loaded. Requests fail until a model loads.")
         }
     }
 
     private var modelName: String {
         let name = ODPresentation.modelName(assistant.activeDisplayName, compact: true)
-        return name.isEmpty ? "No model selected" : name
+        return name.isEmpty ? loc.t("No model selected") : name
     }
 
     /// Model-scoped wording only. The server's own readiness lives in statusTitle.
     private var modelStatus: String {
-        if assistant.activeExecutionLocation.isCloud { return "Unavailable to the local API" }
-        if assistant.activeDisplayName.isEmpty { return "Choose a model to serve" }
+        if assistant.activeExecutionLocation.isCloud { return loc.t("Unavailable to the local API") }
+        if assistant.activeDisplayName.isEmpty { return loc.t("Choose a model to serve") }
         switch assistant.state {
-        case .unloaded: return "Not loaded"
-        case .loading(let detail): return detail.isEmpty ? "Loading…" : "Loading · \(detail)"
-        case .ready: return modelReady ? "Model loaded" : "Not loaded"
-        case .generating: return "Answering a request"
-        case .failed: return "Load failed"
+        case .unloaded: return loc.t("Not loaded")
+        case .loading(let detail): return detail.isEmpty ? loc.t("Loading…") : L("Loading · %@", loc.t(detail))
+        case .ready: return modelReady ? loc.t("Model loaded") : loc.t("Not loaded")
+        case .generating: return loc.t("Answering a request")
+        case .failed: return loc.t("Load failed")
         }
     }
 
@@ -1582,9 +1584,9 @@ private struct LocalAPIPortSheet: View {
         focused = false
         if isRunning {
             Task { await manager.restart() }
-            ToastCenter.shared.success("Port saved", detail: "The server is restarting on port \(port).")
+            ToastCenter.shared.success("Port saved", detail: L("The server is restarting on port %@.", String(port)))
         } else {
-            ToastCenter.shared.success("Port saved", detail: "The server will use \(port) when it starts.")
+            ToastCenter.shared.success("Port saved", detail: L("The server will use %@ when it starts.", String(port)))
         }
         dismiss()
     }

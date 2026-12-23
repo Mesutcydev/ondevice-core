@@ -132,8 +132,21 @@ final class MCPWorkspaceService: ObservableObject {
     @Published private(set) var runningProgress: MCPProgressUpdate?
     @Published private(set) var lastRetryableApproval: MCPApprovalRetryContext?
     @Published private(set) var lastToolThumbnailData: Data?
-    @Published var pendingElicitation: MCPElicitationPrompt?
-    @Published var pendingSampling: MCPSamplingApprovalPrompt?
+    // SwiftUI clears these on a swipe-dismiss, so leaving a prompt always answers its server.
+    @Published var pendingElicitation: MCPElicitationPrompt? {
+        didSet {
+            guard let old = oldValue, old.id != pendingElicitation?.id else { return }
+            elicitationContinuations.removeValue(forKey: old.id)?.resume(returning: MCPElicitationResponse(action: .cancel))
+            presentNextPrompts()
+        }
+    }
+    @Published var pendingSampling: MCPSamplingApprovalPrompt? {
+        didSet {
+            guard let old = oldValue, old.id != pendingSampling?.id else { return }
+            samplingContinuations.removeValue(forKey: old.id)?.resume(returning: false)
+            presentNextPrompts()
+        }
+    }
 
     let store: MCPServerStore
     let oauth: MCPOAuthManager
@@ -145,6 +158,11 @@ final class MCPWorkspaceService: ObservableObject {
     var samplingHandler: ((MCPSamplingRequest) async throws -> MCPSamplingResult)?
 
     private var sessions: [UUID: MCPClientSession] = [:]
+    private var lastReconnects: [UUID: ContinuousClock.Instant] = [:]
+    private var sessionFingerprints: [UUID: String] = [:]
+    private var oauthRefreshes: [UUID: Task<Bool, Never>] = [:]
+    private var queuedElicitations: [MCPElicitationPrompt] = []
+    private var queuedSamplings: [MCPSamplingApprovalPrompt] = []
     private var activeTasks: [UUID: Task<String, Never>] = [:]
     private var elicitationContinuations: [UUID: CheckedContinuation<MCPElicitationResponse, Never>] = [:]
     private var samplingContinuations: [UUID: CheckedContinuation<Bool, Never>] = [:]
@@ -164,6 +182,7 @@ final class MCPWorkspaceService: ObservableObject {
         self.storeObserver = resolvedStore.$revision.dropFirst().sink { [weak self] _ in
             guard let self else { return }
             self.pruneDeletedServers()
+            self.closeOutdatedSessions()
             if !self.store.isEnabled {
                 self.cancelActiveOperations()
                 self.bridgeStage.dismiss()
@@ -344,20 +363,33 @@ final class MCPWorkspaceService: ObservableObject {
         }
 
         updateState(serverID) { $0.status = .connecting }
-        if let existing = sessions.removeValue(forKey: serverID) {
-            await existing.disconnect(terminateSession: false)
-        }
-
-        let delegate = WorkspaceClientDelegate(workspace: self)
+        let delegate = WorkspaceClientDelegate(workspace: self, fingerprint: config.sessionFingerprint)
         let session = MCPClientSession(
             configuration: config,
             sessionConfiguration: sessionConfiguration,
             delegate: delegate
         )
-        sessions[serverID] = session
+        // Registered before the first await: a second Connect, an edit or a disconnect
+        // replaces this session, and only the registered one may report its outcome.
+        let existing = sessions.updateValue(session, forKey: serverID)
+        sessionFingerprints[serverID] = config.sessionFingerprint
+        delegate.session = session
+        await existing?.disconnect(terminateSession: false)
 
         do {
-            let snap = try await session.connect()
+            guard isCurrent(session, for: serverID) else { return }
+            let snap: MCPConnectionSnapshot
+            do {
+                snap = try await session.connect()
+            } catch MCPError.authRequired(let challenge) {
+                guard isCurrent(session, for: serverID), await refreshOAuthIfPossible(serverID),
+                      isCurrent(session, for: serverID) else { throw MCPError.authRequired(challenge) }
+                snap = try await session.connect()
+            }
+            guard isCurrent(session, for: serverID) else {
+                await session.disconnect(terminateSession: false)
+                return
+            }
             updateState(serverID) {
                 $0.status = .connected
                 $0.protocolVersion = snap.protocolVersion
@@ -367,15 +399,36 @@ final class MCPWorkspaceService: ObservableObject {
                 $0.usesLegacySSE = snap.usesLegacySSE
             }
             await refresh(serverID: serverID)
-        } catch MCPError.authRequired(let challenge) {
-            sessions.removeValue(forKey: serverID)
-            updateState(serverID) { $0.status = .authRequired(challenge) }
-        } catch MCPError.insufficientScope(let challenge) {
-            sessions.removeValue(forKey: serverID)
-            updateState(serverID) { $0.status = .authRequired(challenge) }
         } catch {
-            sessions.removeValue(forKey: serverID)
-            updateState(serverID) { $0.status = .failed(MCPError.safeMessage(error)) }
+            guard isCurrent(session, for: serverID) else { return }
+            forgetSession(serverID)
+            switch error {
+            case MCPError.authRequired(let challenge), MCPError.insufficientScope(let challenge):
+                updateState(serverID) { $0.status = .authRequired(challenge) }
+            default:
+                updateState(serverID) { $0.status = .failed(MCPError.safeMessage(error)) }
+            }
+        }
+    }
+
+    fileprivate func isCurrent(_ session: MCPClientSession, for id: UUID) -> Bool {
+        sessions[id] === session
+    }
+
+    @discardableResult
+    private func forgetSession(_ id: UUID) -> MCPClientSession? {
+        sessionFingerprints.removeValue(forKey: id)
+        return sessions.removeValue(forKey: id)
+    }
+
+    /// An edited address, sign-in method or permission applies to a new session only. The old
+    /// one is closed so nothing, above all a new credential, still goes to the previous server.
+    private func closeOutdatedSessions() {
+        for (id, fingerprint) in sessionFingerprints {
+            guard let config = store.server(id), config.sessionFingerprint != fingerprint else { continue }
+            let session = forgetSession(id)
+            states[id] = MCPServerState()
+            Task { await session?.disconnect(terminateSession: false) }
         }
     }
 
@@ -392,9 +445,10 @@ final class MCPWorkspaceService: ObservableObject {
     }
 
     func disconnect(serverID: UUID, terminateSession: Bool = true) async {
-        if let session = sessions.removeValue(forKey: serverID) {
+        if let session = forgetSession(serverID) {
             await session.disconnect(terminateSession: terminateSession)
         }
+        guard sessions[serverID] == nil else { return }
         updateState(serverID) {
             $0.status = .disconnected
             $0.protocolVersion = nil
@@ -423,7 +477,7 @@ final class MCPWorkspaceService: ObservableObject {
 
     func refresh(serverID: UUID) async {
         guard let session = sessions[serverID], state(for: serverID).status.isConnected else { return }
-        if let tools = try? await session.listTools() {
+        if let tools = try? await session.listTools(), isCurrent(session, for: serverID) {
             let advertised = state(for: serverID).discoveryInfo?.enabledPacks ?? []
             let packs = MCPCapabilityPack.detect(tools: tools, advertisedPacks: advertised)
             updateState(serverID) {
@@ -431,18 +485,19 @@ final class MCPWorkspaceService: ObservableObject {
                 $0.detectedPacks = packs
             }
         }
-        if let resources = try? await session.listResources() {
+        if let resources = try? await session.listResources(), isCurrent(session, for: serverID) {
             updateState(serverID) { $0.resources = resources }
         }
-        if let templates = try? await session.listResourceTemplates() {
+        if let templates = try? await session.listResourceTemplates(), isCurrent(session, for: serverID) {
             updateState(serverID) { $0.resourceTemplates = templates }
         }
-        if let prompts = try? await session.listPrompts() {
+        if let prompts = try? await session.listPrompts(), isCurrent(session, for: serverID) {
             updateState(serverID) { $0.prompts = prompts }
         }
-        if let tasks = try? await session.listTasks() {
+        if let tasks = try? await session.listTasks(), isCurrent(session, for: serverID) {
             updateState(serverID) { $0.tasks = tasks }
         }
+        guard isCurrent(session, for: serverID) else { return }
         let detected = state(for: serverID).detectedPacks
         if detected.contains(.linuxVM) {
             await refreshLinuxVMHost(serverID: serverID)
@@ -803,16 +858,25 @@ final class MCPWorkspaceService: ObservableObject {
     // MARK: Interactive Prompt Resolutions
 
     func resolveElicitation(id: UUID, response: MCPElicitationResponse) {
+        elicitationContinuations.removeValue(forKey: id)?.resume(returning: response)
         if pendingElicitation?.id == id { pendingElicitation = nil }
-        if let continuation = elicitationContinuations.removeValue(forKey: id) {
-            continuation.resume(returning: response)
-        }
     }
 
     func resolveSampling(id: UUID, approved: Bool) {
+        samplingContinuations.removeValue(forKey: id)?.resume(returning: approved)
         if pendingSampling?.id == id { pendingSampling = nil }
-        if let continuation = samplingContinuations.removeValue(forKey: id) {
-            continuation.resume(returning: approved)
+    }
+
+    /// Servers can ask at the same time; the next prompt waits until the one on screen is answered.
+    private func presentNextPrompts() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.pendingElicitation == nil, !self.queuedElicitations.isEmpty {
+                self.pendingElicitation = self.queuedElicitations.removeFirst()
+            }
+            if self.pendingSampling == nil, !self.queuedSamplings.isEmpty {
+                self.pendingSampling = self.queuedSamplings.removeFirst()
+            }
         }
     }
 
@@ -822,6 +886,8 @@ final class MCPWorkspaceService: ObservableObject {
         activeTasks.removeAll()
         isRunning = false
         runningProgress = nil
+        queuedElicitations.removeAll()
+        queuedSamplings.removeAll()
         pendingElicitation = nil
         for cont in elicitationContinuations.values { cont.resume(returning: MCPElicitationResponse(action: .cancel)) }
         elicitationContinuations.removeAll()
@@ -857,6 +923,18 @@ final class MCPWorkspaceService: ObservableObject {
             }
         case .elicitationComplete:
             break
+        case .connectionLost:
+            forgetSession(serverID)
+            updateState(serverID) {
+                $0.status = .failed(L("The MCP server closed the connection. Connect again to use its tools."))
+                $0.subscribedURIs = []
+            }
+            // One try, for a server this chat uses. One that keeps dropping waits for the user.
+            let lastTry = lastReconnects[serverID]
+            guard selectedServerIDs.contains(serverID), store.server(serverID)?.isEnabled == true,
+                  lastTry == nil || lastTry!.duration(to: .now) > .seconds(60) else { return }
+            lastReconnects[serverID] = .now
+            Task { await self.connect(serverID: serverID) }
         }
     }
 
@@ -865,7 +943,7 @@ final class MCPWorkspaceService: ObservableObject {
         let prompt = MCPElicitationPrompt(serverID: serverID, serverName: name, request: request)
         return await withCheckedContinuation { continuation in
             elicitationContinuations[prompt.id] = continuation
-            pendingElicitation = prompt
+            if pendingElicitation == nil { pendingElicitation = prompt } else { queuedElicitations.append(prompt) }
         }
     }
 
@@ -877,13 +955,22 @@ final class MCPWorkspaceService: ObservableObject {
         let prompt = MCPSamplingApprovalPrompt(serverID: serverID, serverName: name, request: request)
         let approved = await withCheckedContinuation { continuation in
             samplingContinuations[prompt.id] = continuation
-            pendingSampling = prompt
+            if pendingSampling == nil { pendingSampling = prompt } else { queuedSamplings.append(prompt) }
         }
         guard approved else { throw MCPError.cancelled }
         return try await handler(request)
     }
 
+    /// Calls that are refused together share one refresh; a rotating refresh token works only once.
     fileprivate func refreshOAuthIfPossible(_ serverID: UUID) async -> Bool {
+        if let running = oauthRefreshes[serverID] { return await running.value }
+        let task = Task { await self.refreshOAuth(serverID) }
+        oauthRefreshes[serverID] = task
+        defer { oauthRefreshes[serverID] = nil }
+        return await task.value
+    }
+
+    private func refreshOAuth(_ serverID: UUID) async -> Bool {
         guard let config = store.server(serverID),
               config.authMode == .oauth21,
               let bundle = try? store.secrets(for: serverID)?.oauth,
@@ -892,6 +979,8 @@ final class MCPWorkspaceService: ObservableObject {
         }
         do {
             let refreshed = try await oauth.refreshToken(bundle: bundle)
+            // The server may have been edited or signed out while the request was in flight.
+            guard try store.secrets(for: serverID)?.oauth?.refreshToken == bundle.refreshToken else { return false }
             try store.saveOAuthBundle(refreshed, for: serverID)
             return true
         } catch {
@@ -1029,7 +1118,7 @@ final class MCPWorkspaceService: ObservableObject {
         let valid = Set(store.servers.map(\.id))
         selectedServerIDs = selectedServerIDs.intersection(valid)
         for id in Array(sessions.keys) where !valid.contains(id) {
-            if let session = sessions.removeValue(forKey: id) {
+            if let session = forgetSession(id) {
                 Task { await session.disconnect(terminateSession: false) }
             }
             states.removeValue(forKey: id)
@@ -1051,14 +1140,18 @@ final class MCPWorkspaceService: ObservableObject {
 
 private nonisolated final class WorkspaceClientDelegate: MCPClientDelegate, @unchecked Sendable {
     private weak var workspace: MCPWorkspaceService?
+    private let fingerprint: String
+    @MainActor weak var session: MCPClientSession?
 
-    init(workspace: MCPWorkspaceService) {
+    init(workspace: MCPWorkspaceService, fingerprint: String) {
         self.workspace = workspace
+        self.fingerprint = fingerprint
     }
 
     func mcpClient(_ serverID: UUID, didReceiveEvent event: MCPServerEvent) async {
         await MainActor.run {
-            workspace?.handleServerEvent(serverID, event: event)
+            guard let workspace, let session, workspace.isCurrent(session, for: serverID) else { return }
+            workspace.handleServerEvent(serverID, event: event)
         }
     }
 
@@ -1082,6 +1175,8 @@ private nonisolated final class WorkspaceClientDelegate: MCPClientDelegate, @unc
     func mcpClientAuthHeaders(_ serverID: UUID) async throws -> [String: String] {
         try await MainActor.run {
             guard let workspace, let config = workspace.store.server(serverID) else { return [:] }
+            // Credentials belong to the server this session was opened for, not to an edited one.
+            guard config.sessionFingerprint == fingerprint else { throw MCPError.notConnected }
             return try workspace.store.authHeaders(for: config)
         }
     }

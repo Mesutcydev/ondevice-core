@@ -662,7 +662,7 @@ struct VisualModelPickerView: View {
                 // the MLX and GGUF VLM containers that the picker might
                 // have started earlier in the session.
                 vision.unload()
-                LlamaCppVLMService.shared.unload()
+                await LlamaCppVLMService.shared.unloadAndWaitForCleanup()
                 LocalModelRegistry.setVisionSelection(selectedID)
                 // Persist only after a runnable backend is confirmed. Saving a
                 // failed heavy model first made every later Lens entry retry it.
@@ -742,7 +742,7 @@ struct VisualModelPickerView: View {
                 }
                 // Drop any GGUF residency to free RAM before MLX takes
                 // over. switchTo() short-circuits when already loaded.
-                LlamaCppVLMService.shared.unload()
+                await LlamaCppVLMService.shared.unloadAndWaitForCleanup()
                 // Selecting the same repository in both pickers does not prove
                 // the runtime is shared. Lens must drain any independently
                 // owned Assistant text container before loading vision.
@@ -759,7 +759,7 @@ struct VisualModelPickerView: View {
                 // should never resolve to it, but be tolerant in case
                 // catalog wiring changes.
                 vision.unload()
-                LlamaCppVLMService.shared.unload()
+                await LlamaCppVLMService.shared.unloadAndWaitForCleanup()
                 LocalModelRegistry.setVisionSelection(selectedID)
                 AppSettings.shared.hasPickedCameraVisualModel = true
                 return true

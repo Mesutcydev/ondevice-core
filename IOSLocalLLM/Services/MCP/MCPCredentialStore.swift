@@ -223,7 +223,9 @@ final class MCPServerStore: ObservableObject {
     }
 
     func hasOAuthSession(for id: UUID) -> Bool {
-        (try? credentials.secrets(for: id)?.oauth) != nil
+        // A saved client secret alone is not a session.
+        guard let oauth = try? credentials.secrets(for: id)?.oauth else { return false }
+        return !oauth.accessToken.isEmpty
     }
 
     func authHeaders(for config: MCPServerConfiguration) throws -> [String: String] {

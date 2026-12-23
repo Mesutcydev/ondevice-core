@@ -446,7 +446,7 @@ struct AssistantModelPickerView: View {
                 settings.hasPickedAssistantModel = true
                 HapticManager.impact(.medium)
                 ToastCenter.shared.success("Default model updated",
-                                           detail: "\(model.displayName) will be used for new chats.")
+                                           detail: L("%@ will be used for new chats.", model.displayName))
             } label: {
                 Image(systemName: isDefault ? "star.fill" : "star")
                     .foregroundStyle(isDefault ? T.accent : T.ink2)
@@ -521,7 +521,7 @@ struct AssistantModelPickerView: View {
             settings.hasPickedAssistantModel = true
             ToastCenter.shared.success(
                 "Default model updated",
-                detail: "\(ApplePrivateCloud.displayName) will be used for new chats."
+                detail: L("%@ will be used for new chats.", ApplePrivateCloud.displayName)
             )
         } else {
             showApplePrivateCloudDisclosure = true
@@ -568,7 +568,7 @@ struct AssistantModelPickerView: View {
         VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             KCaption(text: "ASSISTANT")
             KPageTitle(
-                title: downloadedOnly ? "Switch model" : "Choose default model",
+                title: L(downloadedOnly ? "Switch model" : "Choose default model"),
                 size: 30
             )
             Text(
@@ -799,7 +799,7 @@ struct AssistantModelPickerView: View {
                     HapticManager.impact(.medium)
                     ToastCenter.shared.success(
                         "Default model updated",
-                        detail: "\(model.displayName) will be used for new chats."
+                        detail: L("%@ will be used for new chats.", model.displayName)
                     )
                 } label: {
                     Label(
@@ -1166,40 +1166,40 @@ private struct ApplePrivateCloudPickerSection: View {
 
     private var statusTitle: String {
         switch status {
-        case .ready: return "Available"
-        case .approachingLimit: return "Available · nearing daily limit"
-        case .limitReached: return "Daily limit reached"
-        case .unsupportedOS: return "Requires iOS 27"
-        case .unsupportedDevice: return "Device not eligible"
-        case .appleIntelligenceUnavailable: return "Apple Intelligence unavailable"
-        case .offline: return "Offline"
-        case .temporarilyUnavailable: return "Temporarily unavailable"
-        case .entitlementUnavailable: return "Not enabled for this build"
-        case .unknown: return "Availability unknown"
+        case .ready: return L("Available")
+        case .approachingLimit: return L("Available · nearing daily limit")
+        case .limitReached: return L("Daily limit reached")
+        case .unsupportedOS: return L("Requires iOS 27")
+        case .unsupportedDevice: return L("Device not eligible")
+        case .appleIntelligenceUnavailable: return L("Apple Intelligence unavailable")
+        case .offline: return L("Offline")
+        case .temporarilyUnavailable: return L("Temporarily unavailable")
+        case .entitlementUnavailable: return L("Not enabled for this build")
+        case .unknown: return L("Availability unknown")
         }
     }
 
     private func reasoningLabel(_ level: ApplePCCReasoningLevel) -> String {
         switch level {
-        case .automatic: return "Automatic reasoning"
-        case .light: return "Light reasoning"
-        case .moderate: return "Moderate reasoning"
-        case .deep: return "Deep reasoning"
+        case .automatic: return L("Automatic reasoning")
+        case .light: return L("Light reasoning")
+        case .moderate: return L("Moderate reasoning")
+        case .deep: return L("Deep reasoning")
         }
     }
 
     private var statusDetail: String {
         switch status {
         case .ready, .approachingLimit:
-            return "Uses a network connection. No model download or local memory load."
+            return L("Uses a network connection. No model download or local memory load.")
         case .limitReached:
-            return "Choose Show Options or continue with any downloaded local model."
+            return L("Choose Show Options or continue with any downloaded local model.")
         case .offline:
-            return "Connect to the internet, then reopen this picker to refresh."
+            return L("Connect to the internet, then reopen this picker to refresh.")
         case .entitlementUnavailable:
-            return "This build was signed without Apple's Private Cloud Compute entitlement, so Apple Private Cloud can't run here. Downloaded local models are unaffected."
+            return L("This build was signed without Apple's Private Cloud Compute entitlement, so Apple Private Cloud can't run here. Downloaded local models are unaffected.")
         default:
-            return "Downloaded local models remain available."
+            return L("Downloaded local models remain available.")
         }
     }
 

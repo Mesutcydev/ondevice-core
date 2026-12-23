@@ -29,6 +29,7 @@ extension FileManager { static func excludeFromBackup(_ url: URL) {} }
 SWIFT
 cp "$cleanup_root/IOSLocalLLM/Services/BackgroundDownloadJournal.swift" "$cleanup_work/Sources/IOSLocalLLM/"
 cp "$cleanup_root/IOSLocalLLM/Services/HFDownloadScope.swift" "$cleanup_work/Sources/IOSLocalLLM/"
+cp "$cleanup_root/IOSLocalLLM/Models/ModelStoragePaths.swift" "$cleanup_work/Sources/IOSLocalLLM/"
 cp "$cleanup_root/IOSLocalLLMTests/BackgroundDownloadJournalTests.swift" "$cleanup_work/Tests/CleanupTests/"
 cp "$cleanup_root/IOSLocalLLMTests/HFDownloadScopeTests.swift" "$cleanup_work/Tests/CleanupTests/"
 cat > "$cleanup_work/Package.swift" <<'SWIFT'

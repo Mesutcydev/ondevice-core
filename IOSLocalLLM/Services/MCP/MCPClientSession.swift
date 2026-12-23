@@ -11,6 +11,8 @@ nonisolated enum MCPServerEvent: Sendable {
     case logMessage(MCPLogEntry)
     case taskStatus(MCPTask)
     case elicitationComplete(id: String)
+    /// The only reply channel closed; nothing can be answered until the app reconnects.
+    case connectionLost
 }
 
 nonisolated protocol MCPClientDelegate: Sendable {
@@ -34,7 +36,7 @@ nonisolated struct MCPConnectionSnapshot: Equatable, Sendable {
 // MARK: - MCP Client Session Actor
 
 actor MCPClientSession {
-    static let clientInfo = MCPImplementation(name: "TokenAI", title: "Token AI", version: "2.6.4")
+    static let clientInfo = MCPImplementation(name: "TokenAI", title: "Token AI", version: MCPClientIdentity.version)
     private static let maxPaginationPages = 50
     private static let maxMRTRRoundTrips = 8
     private static let maxTaskPolls = 120
@@ -56,6 +58,9 @@ actor MCPClientSession {
     private var pendingResponses: [String: CheckedContinuation<MCPJSONValue, Error>] = [:]
     private var progressHandlers: [String: @Sendable (MCPProgressUpdate) async -> Void] = [:]
     private var backgroundStreamTask: Task<Void, Never>?
+    private var subscribedURIs: Set<String> = []
+    private var sessionGeneration = 0
+    private var reinitializeTask: Task<Void, Error>?
 
     init(configuration: MCPServerConfiguration,
          sessionConfiguration: URLSessionConfiguration = .ephemeral,
@@ -100,7 +105,8 @@ actor MCPClientSession {
             // Server answered discover without 2026-07-28 -> fall through to stateful initialize.
         } catch let error as MCPError {
             switch error {
-            case .authRequired, .insufficientScope, .cancelled:
+            case .authRequired, .insufficientScope, .cancelled, .connection:
+                // A host that cannot be reached will not answer `initialize` either.
                 await httpTransport.close()
                 self.transport = nil
                 throw error
@@ -126,17 +132,7 @@ actor MCPClientSession {
 
         // Step 2: Attempt stateful Streamable HTTP `initialize` (2025-11-25 .. 2024-11-05).
         do {
-            let initResult = try await performInitialize(using: httpTransport, proposedVersion: .v2025_11_25)
-            guard let version = MCPProtocolVersion(rawValue: initResult.protocolVersion) else {
-                throw MCPError.unsupportedProtocol(MCPProtocolVersion.allSupported)
-            }
-            negotiatedVersion = version
-            serverCapabilities = initResult.capabilities
-            serverInfo = initResult.serverInfo
-            serverInstructions = initResult.instructions
-            isConnected = true
-            try await sendNotification(method: "notifications/initialized", params: nil)
-            startBackgroundStreamLoop(protocolVersion: version)
+            try await openStatefulSession(using: httpTransport)
             return currentSnapshot()
         } catch let error as MCPError {
             await httpTransport.close()
@@ -148,6 +144,36 @@ actor MCPClientSession {
             }
             throw error
         }
+    }
+
+    private func openStatefulSession(using httpTransport: any MCPTransport) async throws {
+        let initResult = try await performInitialize(using: httpTransport, proposedVersion: .v2025_11_25)
+        guard let version = MCPProtocolVersion(rawValue: initResult.protocolVersion) else {
+            throw MCPError.unsupportedProtocol(MCPProtocolVersion.allSupported)
+        }
+        guard transport === httpTransport else { throw MCPError.cancelled }
+        negotiatedVersion = version
+        serverCapabilities = initResult.capabilities
+        serverInfo = initResult.serverInfo
+        serverInstructions = initResult.instructions
+        isConnected = true
+        try await sendNotification(method: "notifications/initialized", params: nil)
+        startBackgroundStreamLoop(protocolVersion: version)
+    }
+
+    /// Opens a fresh session after the server forgot the old one, for example after a restart.
+    /// Calls that fail together share one handshake; `generation` is the session the caller used.
+    private func reinitialize(after generation: Int) async throws {
+        guard generation == sessionGeneration else { return }
+        if let reinitializeTask { return try await reinitializeTask.value }
+        guard isConnected, let transport else { throw MCPError.notConnected }
+        let task = Task { try await openStatefulSession(using: transport) }
+        reinitializeTask = task
+        defer { reinitializeTask = nil }
+        try await task.value
+        sessionGeneration += 1
+        for uri in subscribedURIs { try? await subscribeResource(uri: uri) }
+        await delegate.mcpClient(configuration.id, didReceiveEvent: .toolsListChanged)
     }
 
     private func connectLegacySSE(endpoint: URL) async throws -> MCPConnectionSnapshot {
@@ -166,6 +192,7 @@ actor MCPClientSession {
         startSSEConsumer(stream)
         do {
             let initResult = try await performInitialize(using: legacy, proposedVersion: .v2024_11_05)
+            guard transport === legacy else { throw MCPError.connection }
             let version = MCPProtocolVersion(rawValue: initResult.protocolVersion) ?? .v2024_11_05
             negotiatedVersion = version
             serverCapabilities = initResult.capabilities
@@ -187,6 +214,7 @@ actor MCPClientSession {
         let pending = pendingResponses
         pendingResponses.removeAll()
         progressHandlers.removeAll()
+        subscribedURIs.removeAll()
         for continuation in pending.values {
             continuation.resume(throwing: MCPError.cancelled)
         }
@@ -348,6 +376,7 @@ actor MCPClientSession {
             throw MCPError.capabilityUnavailable("resources.subscribe")
         }
         _ = try await callRPC(method: "resources/subscribe", params: .object(["uri": .string(uri)]), targetName: uri, progressHandler: nil)
+        subscribedURIs.insert(uri)
     }
 
     func unsubscribeResource(uri: String) async throws {
@@ -356,6 +385,7 @@ actor MCPClientSession {
             throw MCPError.capabilityUnavailable("resources.subscribe")
         }
         _ = try await callRPC(method: "resources/unsubscribe", params: .object(["uri": .string(uri)]), targetName: uri, progressHandler: nil)
+        subscribedURIs.remove(uri)
     }
 
     func listPrompts() async throws -> [MCPPrompt] {
@@ -585,8 +615,10 @@ actor MCPClientSession {
                          params: MCPJSONValue?,
                          targetName: String?,
                          progressHandler: (@Sendable (MCPProgressUpdate) async -> Void)?,
-                         didRefreshAuth: Bool = false) async throws -> MCPJSONValue {
+                         didRefreshAuth: Bool = false,
+                         didReinitialize: Bool = false) async throws -> MCPJSONValue {
         guard let transport else { throw MCPError.notConnected }
+        let generation = sessionGeneration
         let version = negotiatedVersion ?? .v2025_11_25
         let id = allocateID()
 
@@ -625,6 +657,7 @@ actor MCPClientSession {
                 return try await extractSingleResponse(from: response, expectedID: id)
             } onCancel: {
                 Task { [weak self] in
+                    await self?.takePending(id.stringKey)?.resume(throwing: MCPError.cancelled)
                     await self?.sendCancellationNotification(requestID: id)
                 }
             }
@@ -637,9 +670,23 @@ actor MCPClientSession {
                         params: params,
                         targetName: targetName,
                         progressHandler: progressHandler,
-                        didRefreshAuth: true
+                        didRefreshAuth: true,
+                        didReinitialize: didReinitialize
                     )
                 }
+            }
+            // The server refused the call because it no longer knows this session, so
+            // nothing ran and sending it again is safe.
+            if case .sessionExpired = error, !didReinitialize {
+                try await reinitialize(after: generation)
+                return try await callRPC(
+                    method: method,
+                    params: params,
+                    targetName: targetName,
+                    progressHandler: progressHandler,
+                    didRefreshAuth: didRefreshAuth,
+                    didReinitialize: true
+                )
             }
             throw error
         }
@@ -714,6 +761,7 @@ actor MCPClientSession {
                 }
                 if matched != nil { break }
             }
+            if matched == nil { try Task.checkCancellation() }
             guard let matched else { throw MCPError.invalidResponse }
             return try matched.get()
         }
@@ -808,7 +856,21 @@ actor MCPClientSession {
         backgroundStreamTask?.cancel()
         backgroundStreamTask = Task { [weak self] in
             await self?.consumeSSE(stream)
+            guard !Task.isCancelled else { return }
+            await self?.legacyStreamEnded()
         }
+    }
+
+    /// Legacy servers answer only on this stream; once it closes, a waiting call would never return.
+    private func legacyStreamEnded() async {
+        let wasConnected = isConnected
+        isConnected = false
+        let pending = pendingResponses
+        pendingResponses.removeAll()
+        for continuation in pending.values { continuation.resume(throwing: MCPError.connection) }
+        await transport?.close()
+        transport = nil
+        if wasConnected { await delegate.mcpClient(configuration.id, didReceiveEvent: .connectionLost) }
     }
 
     private func consumeSSE(_ stream: AsyncThrowingStream<MCPSSEEvent, Error>) async {

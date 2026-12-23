@@ -12,6 +12,13 @@ struct IOSLocalLLMApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var isShowingSplash = true
 
+    init() {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        NewChatControlIntent.action = { AppBridge.shared.startNewChat() }
+        VoiceControlIntent.action = { AppBridge.shared.startVoiceChat() }
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             #if DEBUG

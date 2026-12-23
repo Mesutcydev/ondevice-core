@@ -944,6 +944,14 @@ final class CodingAssistantService: ObservableObject {
     /// than inferring functionality, so they stay identity-based. Adding a
     /// runtime starts at `RuntimeEngineFactory.unsupportedReason(for:)`.
     private var isLlamaCppExecution: Bool { activeModel.runtime == .llamaCpp }
+
+    /// The loaded GGUF keeps the last prompt, so a request that starts with
+    /// the chat's own messages leaves it reusable for the next reply. Qwen4
+    /// prompts open with the thinking level, which a title request changes.
+    var titleCanExtendCachedPrompt: Bool {
+        !activeExecutionLocation.isCloud && isLlamaCppExecution && ggufProfile != .compact
+            && !(ggufProfile == .qwen4 && activeThinkingSwitch && effectiveGenerationSettings.thinkingEnabled)
+    }
     /// Ends a load failure for weights that are not on this device. Retrying
     /// cannot help, so the chat offers the model picker instead.
     static let missingModelSuffix = " from the Models tab first."
@@ -3431,8 +3439,9 @@ final class CodingAssistantService: ObservableObject {
                 if self.isLoadingOrSwitching {
                     // Another caller is already loading or switching — wait it
                     // out, with a deadline so a wedged load (network stall,
-                    // HubApi hang) can't spin this poll forever and freeze the send.
-                    let deadline = Date().addingTimeInterval(60)
+                    // HubApi hang) can't spin this poll forever and freeze the
+                    // send. The largest models need more than a minute.
+                    let deadline = Date().addingTimeInterval(240)
                     while self.isLoadingOrSwitching, self.stopEpoch == epoch {
                         if Date() >= deadline {
                             onError?("Timed out waiting for the model to load")
