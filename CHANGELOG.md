@@ -5,6 +5,8 @@ and intends to use semantic version tags for source releases.
 
 ## [Unreleased]
 
+## [2.6.5] - 2026-12-23
+
 ### Added
 
 - Back up all chats, or one, to a JSON file with their pictures, and import it
