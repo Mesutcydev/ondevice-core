@@ -1,0 +1,23 @@
+What to test in Token AI 2.6.5 (build 160):
+
+CHATS
+- Rename a chat from the chat list, the drawer or its details. Chats are grouped by date.
+- Send a photo and make an image, close the chat, then open it again: both should still be there.
+- During a reply, open a new or another chat. The app asks first.
+- Chats > Manage chats: back up all chats or just one to a file, then import it. Pictures come along; cloud model choices and drafts do not.
+- Leave the app during a reply and come straight back: the reply should continue.
+
+CONTROLS
+- Add "New chat" and "Voice conversation" to Control Center, the Lock Screen or the Action button.
+
+MCP AND LOCAL API
+- MCP servers recover from expired sessions and sign-ins, and reconnect once by themselves after a dropped connection.
+- Local API: the model stops when a client disconnects, replies cut at the limit say so, and the server can restart on the same port.
+- POST /v1/responses supports function tools.
+
+LANGUAGES AND SAFETY
+- Arabic: the open menu is no longer covered by the page.
+- The local API screen, Mac connection states and app messages follow the chosen language.
+- Lens, video and omni replies stop when the phone gets critically hot.
+
+This build has not been run on a real iPhone yet, so please report anything that behaves worse than 2.6.4.
