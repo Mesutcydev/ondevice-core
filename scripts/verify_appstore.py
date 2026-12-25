@@ -151,6 +151,9 @@ def check_source():
         require(entitlements["com.apple.security.application-groups"] == [GROUP], "Distribution App Group mismatch")
         require(entitlements["com.apple.developer.kernel.increased-memory-limit"] is True, "Runtime memory capability missing")
         require(entitlements["com.apple.developer.kernel.extended-virtual-addressing"] is True, "Runtime addressing capability missing")
+        require(entitlements.get("com.apple.developer.declared-age-range") is True, "Declared Age Range entitlement missing")
+        require(entitlements.get("com.apple.developer.sensitivecontentanalysis.client") == ["analysis"],
+                "Sensitive Content Analysis entitlement missing")
         require(not any(key.startswith(ICLOUD_PREFIXES) for key in entitlements), "Distribution source claims iCloud")
     expected = dict(local, **{"com.apple.developer.private-cloud-compute": True})
     require(pcc == expected, "PCC variant must differ only by the managed PCC entitlement")

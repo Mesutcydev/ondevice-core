@@ -21,5 +21,11 @@
        space on devices with >4 GB of physical memory. -->
   <key>com.apple.developer.kernel.extended-virtual-addressing</key>
   <true/>
+  <key>com.apple.developer.declared-age-range</key>
+  <true/>
+  <key>com.apple.developer.sensitivecontentanalysis.client</key>
+  <array>
+    <string>analysis</string>
+  </array>
 </dict>
 </plist>

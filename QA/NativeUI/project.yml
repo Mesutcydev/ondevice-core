@@ -98,10 +98,13 @@ targets:
       - path: ../../IOSLocalLLM/Views/Assistant/AssistantAttachedImage.swift
       - path: ../../IOSLocalLLM/Views/Assistant/AssistantToolPresentation.swift
       - path: ../../IOSLocalLLM/Views/PhotoPickerView.swift
+      - path: ../../IOSLocalLLM/Services/DeclaredAgeRangeService.swift
+      - path: ../../IOSLocalLLM/Services/AgeAssuranceManager.swift
       - path: ../../IOSLocalLLM/Services/ParentalControlManager.swift
       - path: ../../IOSLocalLLM/Models/AppStoreModelPolicy.swift
       - path: ../../IOSLocalLLM/Models/AIContentPolicy.swift
       - path: ../../IOSLocalLLM/Models/LegalDocuments.swift
+      - path: ../../IOSLocalLLM/Views/Legal/Under13GateView.swift
       - path: ../../IOSLocalLLM/Views/Legal/ContentConcernView.swift
       - path: ../../IOSLocalLLM/Resources/AuditedModelRevisions.json
       - path: ../../IOSLocalLLM/Views/ParentalControlsView.swift

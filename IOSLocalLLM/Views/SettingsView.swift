@@ -175,7 +175,7 @@ struct SettingsView: View {
             case .appearance:   return "theme, language, interface"
             case .system:       return "status, thermal, developer tools"
             case .privacyLegal: return "data, reset, legal notices"
-            case .parentalControls: return "parent PIN, image generation restrictions"
+            case .parentalControls: return "parent PIN, age assurance, image restrictions"
             }
         }
 

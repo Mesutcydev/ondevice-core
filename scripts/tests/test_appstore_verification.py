@@ -240,6 +240,29 @@ class DistributionProfileTests(unittest.TestCase):
                     self.verify()
                 self.entitlements[key] = saved
 
+    def testSourceChecksPassWithAgeAndSensitiveContentEntitlements(self):
+        verification.check_source()
+
+    def testAgeRangeAndSensitiveContentEntitlementsRequireProfileGrant(self):
+        for key, value, wildcard in (
+            ("com.apple.developer.declared-age-range", True, False),
+            ("com.apple.developer.sensitivecontentanalysis.client", ["analysis"], True),
+        ):
+            with self.subTest(key=key):
+                self.entitlements[key] = value
+                saved = self.profile["Entitlements"].pop(key, None)
+                with self.assertRaisesRegex(ValueError, "Profile does not grant"):
+                    self.verify()
+                if wildcard:
+                    self.profile["Entitlements"][key] = ["*"]
+                    self.verify()
+                self.profile["Entitlements"][key] = value
+                self.verify()
+                if saved is not None:
+                    self.profile["Entitlements"][key] = saved
+                else:
+                    self.profile["Entitlements"].pop(key, None)
+
 
 if __name__ == "__main__":
     unittest.main()

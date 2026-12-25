@@ -69,7 +69,7 @@ enum LegalDocuments {
     - **Save to Photos:** Used when you choose to save a generated image.
 
     ## 5. Children
-    The app is not directed at children under 13. The project operates no personal-data backend, but optional features send requests to providers under their privacy terms. A parent can set a PIN to restrict image generation in the app. Parental controls do not verify age and do not replace iOS Screen Time. Separate app safeguards add chat safety instructions and image-request phrase checks locally; these are not reliable classifiers of every request or generated image. Contact us via the Support link for questions.
+    Token AI is not directed at children under 13 and is blocked for accounts reported as under 13 by Apple’s **Declared Age Range API**. Where required by regional law (such as California, Texas, Utah, or Louisiana) or when you check age range in **Settings → Parental controls**, Token AI requests only an age bracket (`<13`, `13–15`, `16–17`, or `18+`) and active parental-control signals from iOS. Token AI does not receive, store, or transmit your exact birthdate. Accounts reported as `13–15` have image generation restricted automatically, and system parental controls take precedence over the local parent PIN. A parent can also set a PIN to restrict image generation in the app; the PIN does not verify age and does not replace iOS Screen Time. Separate app safeguards add chat safety instructions, image-request phrase checks, and on-device **Sensitive Content Analysis** screening of generated images when enabled in iOS Settings; phrase checks and system instructions are not reliable classifiers of every request or output. Contact us via the Support link for questions.
 
     ## 6. Third-party AI models
     The app uses third-party AI models that run on your device. We are not the authors of these models. Each model's license, source repository, and citation is shown in **Settings → Legal → Attributions**. A model may be open source, source-available, community-licensed, or restricted to research use; review its terms before downloading or using it.
@@ -78,7 +78,7 @@ enum LegalDocuments {
     When you tap "download" on a Hugging Face model, your device makes HTTPS requests to `huggingface.co`. We do not control Hugging Face. Their privacy policy and terms of service apply. If you save a Hugging Face token for a gated repository, the app stores it in the Keychain and sends it to Hugging Face for authorized requests; Token AI does not receive it.
 
     ## 8. Apple frameworks
-    The app uses Apple-provided iOS frameworks (Vision, Speech, Core ML, MetricKit, ActivityKit). These frameworks operate under Apple's privacy practices. **Speech recognition is forced on-device** wherever the device supports it (recent iPhones).
+    The app uses Apple-provided iOS frameworks (Vision, Speech, Core ML, MetricKit, ActivityKit, DeclaredAgeRange, SensitiveContentAnalysis). These frameworks operate under Apple's privacy practices. **Speech recognition is forced on-device** wherever the device supports it (recent iPhones). Age-range signals and Sensitive Content Analysis checks stay on-device and are not transmitted off your device by Token AI.
 
     ## 9. MetricKit diagnostics
     iOS periodically sends MetricKit reports (crash, hang, CPU usage) to the app for the user's own diagnostic use. These reports stay on the device — we do not collect or transmit them. You can view and delete them in **Settings → Diagnostics**.
@@ -489,7 +489,7 @@ enum LegalDocuments {
         let f = DateFormatter()
         f.dateStyle = .long
         f.timeStyle = .none
-        return f.string(from: Date(timeIntervalSince1970: 1_792_972_800)) // 2026-10-26
+        return f.string(from: Date(timeIntervalSince1970: 1_798_156_800)) // 2026-12-25
     }
 }
 

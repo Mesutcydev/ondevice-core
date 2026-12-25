@@ -1,6 +1,6 @@
 # OnDevice Max Privacy Policy
 
-_Last updated: 2026-10-26_
+_Last updated: 2026-12-25_
 
 OnDevice Max is a local-first iOS app derived from iOS Local LLM. AI inference
 and app storage are local by default. The project does not operate an account system, analytics
@@ -101,14 +101,23 @@ Provider retention varies; local AI does not make these requests private:
 
 ## Children's privacy
 
-The project operates no personal-data backend. Optional network features send
-requests to providers under the same terms described above. A parent can set a
-PIN to restrict image generation in this app. These controls do not verify age
-and do not replace iOS Screen Time. Separate app safeguards add chat safety
-instructions and image-request phrase checks locally. They do not reliably
-classify every request or generated image. Reporting opens the support website
-only after your action; no prompt, conversation, image, or diagnostics are
-attached automatically.
+The project operates no personal-data backend. Token AI is not directed at
+children under 13 and blocks access for accounts reported as under 13 by
+Apple's **Declared Age Range API**. Where required by regional law (such as
+California, Texas, Utah, or Louisiana) or when checked in Settings → Parental
+controls, the app requests only an age bracket (`<13`, `13–15`, `16–17`, or
+`18+`) and active parental-control signals on-device without receiving,
+storing, or transmitting an exact birthdate. Accounts reported as `13–15` have
+image generation restricted automatically, and system protections take
+precedence over the local parent PIN. Optional network features send requests
+to providers under the same terms described above. A parent can also set a PIN
+to restrict image generation in this app; it does not verify age and does not
+replace iOS Screen Time. Separate app safeguards add chat safety instructions,
+image-request phrase checks, and on-device **Sensitive Content Analysis**
+screening of generated images when enabled in iOS Settings. Phrase checks and
+system instructions do not reliably classify every request or generated image.
+Reporting opens the support website only after your action; no prompt,
+conversation, image, or diagnostics are attached automatically.
 
 ## Your control
 

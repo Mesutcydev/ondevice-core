@@ -18,6 +18,11 @@ and intends to use semantic version tags for source releases.
   grouped by date.
 - Function tools in `POST /v1/responses`.
 - An MCP server that drops its connection is reconnected once by itself.
+- Apple Declared Age Range integration (`<13`, `13–15`, `16–17`, `18+` gates),
+  under-13 gate, automatic image-generation restriction for accounts under 16
+  with system parental-control precedence, manual age-range check in Settings
+  → Parental controls, and on-device Sensitive Content Analysis screening in
+  Image Studio.
 
 ### Fixed
 

@@ -1,6 +1,9 @@
 import SwiftUI
 import PhotosUI
 import OnDeviceUI
+#if canImport(DeclaredAgeRange)
+import DeclaredAgeRange
+#endif
 
 // MARK: - ContentView
 
@@ -14,6 +17,11 @@ struct ContentView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var legal = LegalAcceptanceManager.shared
     @ObservedObject private var loc = LocalizationService.shared
+    @ObservedObject private var ageAssurance = AgeAssuranceManager.shared
+    @Environment(\.scenePhase) private var scenePhase
+    #if canImport(DeclaredAgeRange)
+    @Environment(\.requestAgeRange) private var requestAgeRange
+    #endif
 
     @StateObject private var camera: CameraService
     @StateObject private var analysis: AnalysisService
@@ -66,6 +74,54 @@ struct ContentView: View {
     }
 
     var body: some View {
+        Group {
+            if ageAssurance.isBlockedUnder13 {
+                Under13GateView(ageAssurance: ageAssurance)
+            } else {
+                workbenchRoot
+            }
+        }
+        .task(id: legal.needsAnyAcceptance || !settings.hasSeenOnboarding) {
+            guard !legal.needsAnyAcceptance, settings.hasSeenOnboarding else { return }
+            await ageAssurance.evaluateOnLaunchIfNeeded {
+                await performAgeRangeRequest()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, !legal.needsAnyAcceptance, settings.hasSeenOnboarding else { return }
+            ageAssurance.resetSessionForForegroundRecheck()
+            Task {
+                await ageAssurance.evaluateOnLaunchIfNeeded {
+                    await performAgeRangeRequest()
+                }
+            }
+        }
+        .onChange(of: ageAssurance.isBlockedUnder13) { _, blocked in
+            guard blocked else { return }
+            ImageGenerationService.shared.cancel()
+            camera.stop()
+            Task { await LocalAPIManager.shared.stop() }
+        }
+    }
+
+    private func performAgeRangeRequest() async -> DeclaredAgeRangeService.Outcome {
+        #if canImport(DeclaredAgeRange)
+        do {
+            let response = try await requestAgeRange(
+                ageGates: DeclaredAgeRangeService.standardAgeGates.0,
+                DeclaredAgeRangeService.standardAgeGates.1,
+                DeclaredAgeRangeService.standardAgeGates.2
+            )
+            return DeclaredAgeRangeService.interpret(response: response)
+        } catch {
+            return DeclaredAgeRangeService.interpret(error: error)
+        }
+        #else
+        return .unavailable(.notAvailable)
+        #endif
+    }
+
+    private var workbenchRoot: some View {
         // The redesigned six-screen workbench. The host keeps ownership of
         // every service; the package supplies presentation and returns intent.
         //

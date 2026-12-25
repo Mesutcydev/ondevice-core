@@ -53,7 +53,7 @@ final class ParentalControlKeychain: ParentalControlStorage {
 
 @MainActor
 final class ParentalControlManager: ObservableObject {
-    static let shared = ParentalControlManager(storage: ParentalControlKeychain())
+    static let shared = ParentalControlManager(storage: ParentalControlKeychain(), ageAssurance: .shared)
 
     enum Failure: LocalizedError {
         case invalidPIN, mismatch, incorrectPIN, locked(Date), storageUnavailable, alreadyConfigured, notConfigured
@@ -81,24 +81,38 @@ final class ParentalControlManager: ObservableObject {
     }
 
     @Published private(set) var isEnabled = false
+    @Published private(set) var pinBlocksImageGeneration = false
+    @Published private(set) var systemBlocksImageGeneration = false
     @Published private(set) var blocksImageGeneration = false
     @Published private(set) var storageUnavailable = false
     var imageGenerationRestriction: String? {
-        guard blocksImageGeneration else { return nil }
-        return storageUnavailable ? Failure.storageUnavailable.localizedDescription
-            : String(localized: "Image generation is restricted by parental controls. A parent can change this in Settings → Parental controls.")
+        if storageUnavailable { return Failure.storageUnavailable.localizedDescription }
+        if let systemReason = ageAssurance?.imageGenerationRestriction { return systemReason }
+        guard pinBlocksImageGeneration else { return nil }
+        return String(localized: "Image generation is restricted by parental controls. A parent can change this in Settings → Parental controls.")
     }
     private let storage: any ParentalControlStorage
     private let now: () -> Date
+    private let ageAssurance: AgeAssuranceManager?
     private var record: Record?
     private var foregroundObserver: AnyCancellable?
+    private var ageAssuranceObserver: AnyCancellable?
 
-    init(storage: any ParentalControlStorage, now: @escaping () -> Date = Date.init) {
+    init(
+        storage: any ParentalControlStorage,
+        now: @escaping () -> Date = Date.init,
+        ageAssurance: AgeAssuranceManager? = nil
+    ) {
         self.storage = storage
         self.now = now
+        self.ageAssurance = ageAssurance
         reload()
         foregroundObserver = NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
             .sink { [weak self] _ in self?.reload() }
+        ageAssuranceObserver = ageAssurance?.stateDidChange
+            .sink { [weak self] _ in
+                self?.publish()
+            }
     }
 
     /// Re-read on foregrounding so locked/protected Keychain access can recover.
@@ -212,12 +226,16 @@ final class ParentalControlManager: ObservableObject {
 
     private func publish() {
         isEnabled = record != nil
-        blocksImageGeneration = record?.blocksImages ?? false
+        pinBlocksImageGeneration = record?.blocksImages ?? false
+        systemBlocksImageGeneration = ageAssurance?.restrictsImageGeneration ?? false
+        blocksImageGeneration = storageUnavailable || pinBlocksImageGeneration || systemBlocksImageGeneration
     }
 
     private func failClosed() {
         storageUnavailable = true
         isEnabled = true
+        pinBlocksImageGeneration = true
+        systemBlocksImageGeneration = ageAssurance?.restrictsImageGeneration ?? false
         blocksImageGeneration = true
     }
 }

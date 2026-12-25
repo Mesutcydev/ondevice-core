@@ -20,6 +20,12 @@
   <array>
     <string>$(TeamIdentifierPrefix)group.com.token.TokenAI</string>
   </array>
+  <key>com.apple.developer.declared-age-range</key>
+  <true/>
+  <key>com.apple.developer.sensitivecontentanalysis.client</key>
+  <array>
+    <string>analysis</string>
+  </array>
   <key>com.apple.developer.private-cloud-compute</key>
   <true/>
 </dict>

@@ -792,6 +792,20 @@ final class ImageGenerationService: ObservableObject {
 
             guard generationLifetime.accepts(requestID), !Task.isCancelled,
                   !ParentalControlManager.shared.blocksImageGeneration else { return }
+            if SensitiveContentGuard.currentPolicy.requiresScreening,
+               let source = CGImageSourceCreateWithData(pngData as CFData, nil),
+               let screeningImage = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                let verdict = await SensitiveContentGuard.analyze(image: screeningImage)
+                if case .sensitive = verdict {
+                    let blockedMessage = String(localized: "This generated image was blocked by Sensitive Content Warning.")
+                    state = .failed(blockedMessage)
+                    statusMessage = blockedMessage
+                    Diagnostics.shared.breadcrumb("imagegen blocked by sensitive content guard", category: "safety")
+                    return
+                }
+            }
+            guard generationLifetime.accepts(requestID), !Task.isCancelled,
+                  !ParentalControlManager.shared.blocksImageGeneration else { return }
             let artifact = try await Task.detached(priority: .userInitiated) {
                 try Self.prepareResult(pngData, requestID: requestID)
             }.value

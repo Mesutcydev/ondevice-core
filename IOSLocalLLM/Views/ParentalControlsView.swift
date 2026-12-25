@@ -1,8 +1,15 @@
 import SwiftUI
+#if canImport(DeclaredAgeRange)
+import DeclaredAgeRange
+#endif
 
 struct ParentalControlsView: View {
     @ObservedObject var controls: ParentalControlManager
+    @ObservedObject var ageAssurance: AgeAssuranceManager
     @Environment(\.scenePhase) private var scenePhase
+    #if canImport(DeclaredAgeRange)
+    @Environment(\.requestAgeRange) private var requestAgeRange
+    #endif
     @State private var currentPIN = ""
     @State private var newPIN = ""
     @State private var confirmation = ""
@@ -11,7 +18,10 @@ struct ParentalControlsView: View {
     @FocusState private var focusedPIN: PINField?
 
     @MainActor
-    init(controls: ParentalControlManager? = nil) { self.controls = controls ?? .shared }
+    init(controls: ParentalControlManager? = nil, ageAssurance: AgeAssuranceManager? = nil) {
+        self.controls = controls ?? .shared
+        self.ageAssurance = ageAssurance ?? .shared
+    }
 
     var body: some View {
         Form {
@@ -22,6 +32,42 @@ struct ParentalControlsView: View {
             } footer: {
                 Text("The restriction applies to Image Studio and image requests made through chat tools. It does not filter generated content or control other apps. Use Screen Time for device-wide restrictions.")
             }
+
+            Section {
+                LabeledContent("Declared age range", value: ageAssurance.statusSummary)
+                    .accessibilityIdentifier("parent.ageRange.status")
+                if ageAssurance.hasSystemCommunicationLimits {
+                    LabeledContent("Communication limits", value: String(localized: "Active"))
+                        .accessibilityIdentifier("parent.ageRange.communicationLimits")
+                }
+                if controls.systemBlocksImageGeneration, let reason = ageAssurance.imageGenerationRestriction {
+                    Label(reason, systemImage: "lock.shield")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("parent.ageRange.restriction")
+                }
+                if ageAssurance.isEntitled {
+                    Button {
+                        Task { await checkAgeRange() }
+                    } label: {
+                        HStack {
+                            Text("Check age range")
+                            if ageAssurance.isChecking {
+                                Spacer()
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(ageAssurance.isChecking)
+                    .accessibilityIdentifier("parent.ageRange.check")
+                }
+            } header: {
+                Text("System age assurance")
+            } footer: {
+                Text("Token AI uses Apple’s Declared Age Range API to receive only an age bracket (<13, 13–15, 16–17, or 18+) without storing birthdates. System protections take precedence over the in-app parent PIN.")
+            }
+
             if controls.storageUnavailable {
                 Section {
                     Text(ParentalControlManager.Failure.storageUnavailable.localizedDescription)
@@ -34,8 +80,8 @@ struct ParentalControlsView: View {
                             .focused($focusedPIN, equals: .current)
                             .keyboardType(.numberPad)
                             .accessibilityIdentifier("parent.pin.current")
-                        Button(controls.blocksImageGeneration ? "Allow image generation" : "Restrict image generation") {
-                            perform { try controls.setImageRestriction(!controls.blocksImageGeneration, pin: currentPIN) }
+                        Button(controls.pinBlocksImageGeneration ? "Allow image generation" : "Restrict image generation") {
+                            perform { try controls.setImageRestriction(!controls.pinBlocksImageGeneration, pin: currentPIN) }
                         }
                         .accessibilityIdentifier("parent.images.change")
                         Button("Turn off parental controls", role: .destructive) {
@@ -75,6 +121,9 @@ struct ParentalControlsView: View {
         }
         .navigationTitle("Parental controls")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            await ageAssurance.refreshEligibility()
+        }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { focusedPIN = nil }
@@ -88,6 +137,25 @@ struct ParentalControlsView: View {
             else { controls.reload() }
         }
         .onDisappear { clearPINs() }
+    }
+
+    private func checkAgeRange() async {
+        await ageAssurance.requestManually {
+            #if canImport(DeclaredAgeRange)
+            do {
+                let response = try await requestAgeRange(
+                    ageGates: DeclaredAgeRangeService.standardAgeGates.0,
+                    DeclaredAgeRangeService.standardAgeGates.1,
+                    DeclaredAgeRangeService.standardAgeGates.2
+                )
+                return DeclaredAgeRangeService.interpret(response: response)
+            } catch {
+                return DeclaredAgeRangeService.interpret(error: error)
+            }
+            #else
+            return .unavailable(.notAvailable)
+            #endif
+        }
     }
 
     private func perform(_ action: () throws -> Void) {
