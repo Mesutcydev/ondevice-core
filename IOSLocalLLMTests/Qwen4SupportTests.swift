@@ -592,19 +592,19 @@ final class Qwen4SupportTests: XCTestCase {
             0
         )
 
-        // 12 GB iPhone with comfortable headroom -> 7/8 of spare, bounded
-        // <= 3.75 GiB (3,840 MiB), >= 256 MiB, 64 MiB aligned.
+        // 12 GB iPhone with comfortable headroom -> 3/4 of spare, bounded
+        // <= 3.0 GiB (3,072 MiB) plain, >= 256 MiB, 64 MiB aligned.
         let iphoneBudget = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: 6_350_000_000, minimumHeadroom: 2_200_000_000,
             spareMetal: 4_800_000_000, physicalRAM: 12_000_000_000
         )
         XCTAssertGreaterThanOrEqual(iphoneBudget, 1_536 * 1_024 * 1_024)
-        XCTAssertLessThanOrEqual(iphoneBudget, 3_840 * 1_024 * 1_024)
+        XCTAssertLessThanOrEqual(iphoneBudget, 3_072 * 1_024 * 1_024)
         XCTAssertEqual(iphoneBudget % (64 * 1_024 * 1_024), 0)
 
-        // DFlash2 active reserves 512 MiB from spare RAM and Metal and caps
-        // 12 GB iPhone cache at 3,328 MiB (vs 3,840 MiB plain).
+        // DFlash2 active reserves 640 MiB from spare RAM and Metal and caps
+        // 12 GB iPhone cache at 2,048 MiB (vs 3,072 MiB plain).
         let withDrafter = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: 5_200_000_000, minimumHeadroom: 2_200_000_000,
@@ -627,7 +627,7 @@ final class Qwen4SupportTests: XCTestCase {
             spareMetal: 6_000_000_000, physicalRAM: 12_000_000_000,
             dflash2Active: true
         )
-        XCTAssertEqual(cappedWithDrafter, 3_328 * 1_024 * 1_024)
+        XCTAssertEqual(cappedWithDrafter, 2_048 * 1_024 * 1_024)
 
         // Tight headroom (< 256 MiB spare share) -> disabled cleanly.
         XCTAssertEqual(
@@ -639,19 +639,53 @@ final class Qwen4SupportTests: XCTestCase {
             0
         )
 
-        // 500 MB spare -> stays inside 7/8 of spare (no 1 GiB floor above it).
+        // 500 MB spare -> stays inside 3/4 of spare (no 1 GiB floor above it).
         let tight = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: 2_700_000_000, minimumHeadroom: 2_200_000_000,
             spareMetal: 4_800_000_000, physicalRAM: 12_000_000_000
         )
         XCTAssertGreaterThan(tight, 0)
-        XCTAssertLessThanOrEqual(tight, 500_000_000 * 7 / 8)
+        XCTAssertLessThanOrEqual(tight, 500_000_000 * 3 / 4)
+    }
+
+    func test_packOfPupsRealApp675GBHeadroomDoesNotOversizeMoECacheOrDoubleContext() {
+        let available: Int64 = 6_756_152_952
+        let minimumHeadroom: Int64 = 2_200_000_000
+        let trunk: Int64 = 3_700_000_000
+        let spareMetal: Int64 = 3_601_444_403
+        let physicalRAM: Int64 = 12_150_000_000
+
+        let cacheBytes = GGUFPerformanceTuning.moeCacheBytes(
+            isHybridMoE: true, moeExpertsOnCPU: true,
+            availableMemory: available, minimumHeadroom: minimumHeadroom,
+            spareMetal: spareMetal, physicalRAM: physicalRAM,
+            dflash2Active: true
+        )
+        XCTAssertEqual(cacheBytes, 2_048 * 1_024 * 1_024)
+
+        let kvDrafterReserve = GGUFPerformanceTuning.dflash2MemoryReserveBytes
+        let kvRAMFloor = max(minimumHeadroom, trunk + GGUFPerformanceTuning.hybridKVGrowthRuntimeReserveBytes)
+        let kvBudget = GGUFGenerationProfile.kvGrowthBudget(
+            spareMemory: available - kvRAMFloor - kvDrafterReserve - Int64(cacheBytes),
+            spareMetal: spareMetal - kvDrafterReserve - Int64(cacheBytes)
+        )
+        XCTAssertEqual(kvBudget, 0)
+        XCTAssertEqual(
+            GGUFGenerationProfile.adaptiveContextTokens(
+                baseline: 8_192,
+                trained: 262_144,
+                kvBytesPerToken: 40_960,
+                kvBudgetBytes: kvBudget,
+                ceiling: 16_384
+            ),
+            8_192
+        )
     }
 
     func test_ggufPerformanceTuningMoECacheOverrideClampedToSafeEnvelope() {
         // Manual 3 GB with an envelope big enough -> honored up to 64 MiB
-        // alignment (envelope = 7/8 of the smaller spare).
+        // alignment (envelope = 3/4 of the smaller spare).
         let override3GB = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: 8_500_000_000, minimumHeadroom: 2_200_000_000,
@@ -663,7 +697,7 @@ final class Qwen4SupportTests: XCTestCase {
         XCTAssertEqual(override3GB, 3_072 * 1_024 * 1_024)
 
         // Manual 3 GB with tight headroom -> clamped into the same envelope
-        // the auto path uses (<= 7/8 of the smaller spare), never below the
+        // the auto path uses (<= 3/4 of the smaller spare), never below the
         // 256 MiB useful minimum, still 64 MiB aligned.
         let clamped = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
@@ -672,7 +706,7 @@ final class Qwen4SupportTests: XCTestCase {
             overrideMiB: 3_072
         )
         XCTAssertGreaterThan(clamped, 0)
-        XCTAssertLessThanOrEqual(clamped, (4_500_000_000 - 2_200_000_000) * 7 / 8)
+        XCTAssertLessThanOrEqual(clamped, (4_500_000_000 - 2_200_000_000) * 3 / 4)
         XCTAssertEqual(clamped % (64 * 1_024 * 1_024), 0)
 
         // Manual 3 GB on an 8 GB device -> the per-device 1 GiB cap applies
@@ -1464,5 +1498,208 @@ final class Qwen4SupportTests: XCTestCase {
         for b in recent.suffix(30) {
             print("TTFT_BC: \(b)")
         }
+    }
+
+    /// Env-gated real-app-faithful Pack-of-Pups footprint & decode probe.
+    /// Run with `TEST_RUNNER_TOKAI_PROBE_REAL_LOAD=1` (and optional
+    /// `TEST_RUNNER_TOKAI_PROBE_CACHE_MB=1024`, `TEST_RUNNER_TOKAI_PROBE_WITH_LFM3=1`,
+    /// `TEST_RUNNER_TOKAI_PROBE_CTX=8192`).
+    func test_probePackOfPupsRealAppFootprintOnDevice() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["TOKAI_PROBE_REAL_LOAD"] == "1" else {
+            throw XCTSkip("Set TOKAI_PROBE_REAL_LOAD=1 to run the real-app Pack-of-Pups footprint probe.")
+        }
+        let llmURL = ModelStoragePaths.llmModelDirectory(named: "Pack-of-Pups-GGUF")
+            .appendingPathComponent("Pack-of-Pups-Q2_K-00001-of-00004.gguf")
+        guard FileManager.default.fileExists(atPath: llmURL.path) else {
+            throw XCTSkip("Pack-of-Pups-GGUF not staged on this device.")
+        }
+        let drafterPath = LlamaCppVLM.resolveDFlash2Drafter(for: llmURL.path)
+        let cacheMB = env["TOKAI_PROBE_CACHE_MB"].flatMap { Int($0) } ?? 1024
+        let ctxTokens = UInt32(env["TOKAI_PROBE_CTX"].flatMap { Int($0) } ?? Qwen4Catalog.defaultContextTokens)
+        let withLFM3 = env["TOKAI_PROBE_WITH_LFM3"] == "1"
+        let useGrowth = env["TOKAI_PROBE_USE_AUTO"] == "1"
+
+        func snap(_ label: String) {
+            let fp = MemoryAdvisor.physFootprint
+            let av = MemoryAdvisor.availableMemoryForModel
+            print(String(
+                format: "PROBE[%@] footprint=%.1fMB avail=%.1fMB (limit≈%.1fMB)",
+                label,
+                Double(fp) / 1_048_576.0,
+                Double(av) / 1_048_576.0,
+                Double(fp + av) / 1_048_576.0
+            ))
+        }
+
+        snap("start")
+        if withLFM3 {
+            let lfmDir = ModelStoragePaths.llmModelDirectory(named: "LFM3-1.7B-GGUF")
+            let lfmCandidates = (try? FileManager.default.contentsOfDirectory(at: lfmDir, includingPropertiesForKeys: nil))?
+                .filter { $0.pathExtension.lowercased() == "gguf" && !$0.lastPathComponent.lowercased().contains("dflash2") } ?? []
+            if let lfmURL = lfmCandidates.first {
+                let lfmDraft = LlamaCppVLM.resolveDFlash2Drafter(for: lfmURL.path)
+                do {
+                    let lfm = try LlamaCppVLM(
+                        llmPath: lfmURL.path,
+                        nThreads: GGUFPerformanceTuning.decodeThreads(),
+                        nThreadsBatch: GGUFPerformanceTuning.batchThreads(),
+                        contextSize: 4096,
+                        prefillBatchSize: 512,
+                        gpuLayers: 999,
+                        dflash2DrafterPath: lfmDraft
+                    )
+                    snap("lfm3_loaded_\(lfm.contextSize)")
+                    let lfmSampler = LlamaCppVLM.GGUFSamplerSpec(temperature: 0.0, topP: 1.0, topK: 0, repetitionPenalty: 1.0, seed: 42)
+                    let lfmPrompt = ChatTemplate.lfm3.format(messages: [
+                        ChatMessage(role: .system, content: "You are a concise coding assistant."),
+                        ChatMessage(role: .user, content: "Write a Python function `binary_search(nums, target)`.")
+                    ], enableThinking: false)
+                    var lfmOut = ""
+                    let lfmRes = try lfm.generateText(prompt: lfmPrompt, maxTokens: 96, sampler: lfmSampler, reuseContext: true) { lfmOut += $0 }
+                    print(String(format: "PROBE[lfm3_speed] %.2f tok/s(%d) dflash2=%@", lfmRes.tokensPerSecond, lfmRes.outputTokens, lfm.usesDFlash2 ? "true" : "false"))
+                    for line in Diagnostics.shared.recentEntries().suffix(15).map(\.line) where line.contains("DFlash2 stats") {
+                        print("PROBE[lfm3_bc] \(line)")
+                    }
+                }
+                snap("lfm3_unloaded")
+            } else {
+                print("PROBE[lfm3] not found in \(lfmDir.path)")
+            }
+        }
+
+        let availBefore = MemoryAdvisor.availableMemoryForModel
+        let trunkBytes = GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(
+            isMiniCPM5MoE: false,
+            isQwen4PackOfPups: true
+        )
+        let spareMetal = max(0, GGUFLoadPolicy.metalBudget - trunkBytes)
+        let moeCacheBytes: Int
+        let contextGrowth: LlamaCppVLM.ContextGrowth?
+        if useGrowth {
+            let dflashPolicy = GGUFPerformanceTuning.speculativeDFlash2(
+                isLFM3Target: false,
+                isQwen4Target: true,
+                gpuLayers: 999,
+                hasDrafter: drafterPath != nil,
+                availableMemory: max(0, availBefore - Qwen4Catalog.hybridLoadHeadroom),
+                thermalState: ProcessInfo.processInfo.thermalState,
+                lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled
+            )
+            moeCacheBytes = GGUFPerformanceTuning.moeCacheBytes(
+                isHybridMoE: true,
+                moeExpertsOnCPU: true,
+                availableMemory: availBefore,
+                minimumHeadroom: Qwen4Catalog.hybridLoadHeadroom,
+                spareMetal: spareMetal,
+                dflash2Active: dflashPolicy.enabled
+            )
+            let kvDrafterReserve: Int64 = dflashPolicy.enabled ? GGUFPerformanceTuning.dflash2MemoryReserveBytes : 0
+            let kvRAMFloor = max(Qwen4Catalog.hybridLoadHeadroom, trunkBytes + GGUFPerformanceTuning.hybridKVGrowthRuntimeReserveBytes)
+            contextGrowth = .init(
+                ceiling: UInt32(DeviceTierAdvisor.contextCap),
+                kvBudgetBytes: GGUFGenerationProfile.kvGrowthBudget(
+                    spareMemory: availBefore - kvRAMFloor - kvDrafterReserve - Int64(moeCacheBytes),
+                    spareMetal: spareMetal - kvDrafterReserve - Int64(moeCacheBytes)
+                )
+            )
+        } else {
+            moeCacheBytes = cacheMB * 1_048_576
+            contextGrowth = nil
+        }
+
+        print(String(
+            format: "PROBE[plan] ctx=%u cacheMB=%d availMB=%.1f spareMetalMB=%.1f dflash2=%@ growth=%@",
+            ctxTokens,
+            moeCacheBytes / 1_048_576,
+            Double(availBefore) / 1_048_576.0,
+            Double(spareMetal) / 1_048_576.0,
+            drafterPath != nil ? "on" : "off",
+            contextGrowth != nil ? "auto" : "none"
+        ))
+
+        _ = LlamaCppVLM.drainMoECacheLines()
+        var pupsActualCtx: Int = 0
+        var pupsActualCacheMB: Int = 0
+        var pupsUsesGPU = false
+        var pupsUsesDFlash2 = false
+        var r1: LlamaCppVLM.GGUFTextResult!
+        var r2: LlamaCppVLM.GGUFTextResult!
+        do {
+            let tLoad = Date()
+            let vlm = try LlamaCppVLM(
+                llmPath: llmURL.path,
+                primaryArchitecture: "qwen4exp",
+                nThreads: GGUFPerformanceTuning.decodeThreads(),
+                nThreadsBatch: GGUFPerformanceTuning.batchThreads(),
+                contextSize: ctxTokens,
+                contextGrowth: contextGrowth,
+                prefillBatchSize: 1024,
+                gpuLayers: 999,
+                moeExpertsOnCPU: true,
+                moeCacheBytes: moeCacheBytes,
+                quantizedKV: true,
+                speculativeMTP: false,
+                dflash2DrafterPath: drafterPath
+            )
+            let loadSec = Date().timeIntervalSince(tLoad)
+            snap("pups_loaded")
+            pupsActualCtx = vlm.contextSize
+            pupsActualCacheMB = vlm.configuredMoECacheBytes / 1_048_576
+            pupsUsesGPU = vlm.usesGPU
+            pupsUsesDFlash2 = vlm.usesDFlash2
+            print(String(
+                format: "PROBE[loaded] sec=%.2f actualCtx=%d actualCacheMB=%d usesGPU=%@ dflash2=%@ q8KV=%@",
+                loadSec,
+                pupsActualCtx,
+                pupsActualCacheMB,
+                pupsUsesGPU ? "true" : "false",
+                pupsUsesDFlash2 ? "true" : "false",
+                vlm.usesQuantizedKV ? "true" : "false"
+            ))
+
+            let template = ChatTemplate.qwen4
+            let sys = "You are a concise, expert Swift and Python engineer."
+            if env["TOKAI_PROBE_SKIP_PREWARM"] != "1",
+               let parts = template.systemPromptPrefixParts(systemContent: sys, enableThinking: false) {
+                _ = vlm.prewarmPrefix(systemBody: parts.body, systemSuffix: parts.suffix)
+                snap("after_prewarm")
+            }
+
+            let sampler = LlamaCppVLM.GGUFSamplerSpec(temperature: 0.0, topP: 1.0, topK: 0, repetitionPenalty: 1.0, seed: 42)
+            let p1 = template.format(messages: [
+                ChatMessage(role: .system, content: sys),
+                ChatMessage(role: .user, content: "Write a short Python function `merge_intervals(intervals)` with type hints.")
+            ], enableThinking: false)
+            var t1 = ""
+            r1 = try vlm.generateText(prompt: p1, maxTokens: 96, sampler: sampler, reuseContext: true) { t1 += $0 }
+            snap("after_turn1")
+
+            let p2 = template.format(messages: [
+                ChatMessage(role: .system, content: sys),
+                ChatMessage(role: .user, content: "Write a short Python function `merge_intervals(intervals)` with type hints."),
+                ChatMessage(role: .assistant, content: t1),
+                ChatMessage(role: .user, content: "Add 2 short pytest unit tests.")
+            ], enableThinking: false)
+            var t2 = ""
+            r2 = try vlm.generateText(prompt: p2, maxTokens: 96, sampler: sampler, reuseContext: true) { t2 += $0 }
+            snap("after_turn2")
+        }
+        let endMoELines = LlamaCppVLM.drainMoECacheLines()
+        for line in endMoELines {
+            print("PROBE[moe_end] \(line)")
+        }
+        for line in Diagnostics.shared.recentEntries().suffix(25).map(\.line) where line.contains("DFlash2 stats") {
+            print("PROBE[pups_bc] \(line)")
+        }
+        print(String(format: "PROBE[speed] t1=%.2f tok/s(%d) t2=%.2f tok/s(%d)", r1.tokensPerSecond, r1.outputTokens, r2.tokensPerSecond, r2.outputTokens))
+        XCTAssertTrue(pupsUsesGPU)
+        if useGrowth {
+            XCTAssertEqual(pupsActualCtx, Int(ctxTokens))
+            XCTAssertTrue(pupsUsesDFlash2)
+            XCTAssertLessThanOrEqual(pupsActualCacheMB, 2_048)
+        }
+        XCTAssertGreaterThan(r1.outputTokens, 8)
+        XCTAssertGreaterThan(r2.outputTokens, 8)
     }
 }

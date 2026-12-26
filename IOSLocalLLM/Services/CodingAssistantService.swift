@@ -441,6 +441,16 @@ enum GGUFPerformanceTuning {
     /// useful minimum) so
     /// an aggressive pick can lower the expert hit rate but can never crowd
     /// Jetsam or Metal residency.
+    /// Dirty + Metal headroom reserved for DFlash2 drafter weights (~240 MB
+    /// Q4_K_M), 8K FP16 draft KV cache, 5-layer feature tap, and `n_rs_seq = 8`
+    /// Gated DeltaNet rollback states.
+    static let dflash2MemoryReserveBytes: Int64 = 640 * 1_024 * 1_024
+
+    /// Additional runtime reserve added on top of `estimatedHybridMetalTrunkBytes`
+    /// when computing adaptive `kvGrowthBudget` for hybrid MoE models so 12 GB
+    /// iPhones stay at their baseline 8K context instead of doubling to 16K.
+    static let hybridKVGrowthRuntimeReserveBytes: Int64 = 900_000_000
+
     static func moeCacheBytes(
         isHybridMoE: Bool,
         moeExpertsOnCPU: Bool,
@@ -452,16 +462,14 @@ enum GGUFPerformanceTuning {
         dflash2Active: Bool = false
     ) -> Int {
         guard isHybridMoE, moeExpertsOnCPU else { return 0 }
-        // Reserve 512 MiB for DFlash2 drafter weights (229 MiB), KV cache,
-        // 5-layer feature tap, and `n_rs_seq = 8` Gated DeltaNet rollback states.
-        let drafterReserve: Int64 = dflash2Active ? 512 * 1_024 * 1_024 : 0
+        let drafterReserve: Int64 = dflash2Active ? Self.dflash2MemoryReserveBytes : 0
         let spareRAM = availableMemory - minimumHeadroom - drafterReserve
         let effectiveSpareMetal = spareMetal - drafterReserve
         guard spareRAM > 0, effectiveSpareMetal > 0 else { return 0 }
         let minUseful: Int64 = 256 * 1_024 * 1_024
-        // 7/8 of spare — aggressive cache sizing backed by LlamaCppBridge's
-        // automatic half-size retry if Metal refuses the initial allocation.
-        let envelope = min(spareRAM * 7 / 8, effectiveSpareMetal * 7 / 8)
+        // 3/4 of spare keeps a 25% safety cushion against uncatchable iOS
+        // jetsam kills and Metal working-set spikes.
+        let envelope = min(spareRAM * 3 / 4, effectiveSpareMetal * 3 / 4)
         guard envelope >= minUseful else { return 0 }
         let cap: Int64
         if physicalRAM >= 24_000_000_000 {
@@ -469,10 +477,10 @@ enum GGUFPerformanceTuning {
         } else if physicalRAM >= 16_000_000_000 {
             cap = 4_096 * 1_024 * 1_024
         } else if physicalRAM >= 11_000_000_000 {
-            // 12 GB iPhone cap: 3,840 MiB plain (verified clean on xoxo7 with
-            // 0.96 GiB free), 3,328 MiB with DFlash2 active to stay well below
-            // the measured 2,816–3,072 MiB jetsam cliff on Q8_0-trunk models.
-            cap = (dflash2Active ? 3_328 : 3_840) * 1_024 * 1_024
+            // 12 GB iPhone cap: 2,048 MiB with DFlash2 active (~20.3 tok/s on
+            // xoxo7 at 8K ctx with ~4.0 GB dirty and ~1.5 GB Metal headroom),
+            // 3,072 MiB plain.
+            cap = (dflash2Active ? 2_048 : 3_072) * 1_024 * 1_024
         } else {
             cap = 1_024 * 1_024 * 1_024
         }
@@ -2769,12 +2777,16 @@ final class CodingAssistantService: ObservableObject {
                         lowPowerMode: DeviceSafetyMonitor.shared.lowPowerMode
                     )
                     : GGUFPerformanceTuning.MTPPolicy(enabled: false, reason: "verify-loop")
+                let kvDrafterReserve: Int64 = dflash2Policy.enabled ? GGUFPerformanceTuning.dflash2MemoryReserveBytes : 0
+                let kvRAMFloor: Int64 = moeExpertsOnCPU
+                    ? max(minimumNeeded, estimatedMetalWeightBytes + GGUFPerformanceTuning.hybridKVGrowthRuntimeReserveBytes)
+                    : minimumNeeded
                 let contextGrowth: LlamaCppVLM.ContextGrowth? = (ggufProfile == .standard || ggufProfile == .qwen4 || ggufProfile == .minicpm5)
                     ? .init(
                         ceiling: UInt32(DeviceTierAdvisor.contextCap),
                         kvBudgetBytes: GGUFGenerationProfile.kvGrowthBudget(
-                            spareMemory: available - minimumNeeded - Int64(moeCacheBytes),
-                            spareMetal: gpuLayers > 0 ? spareMetal - Int64(moeCacheBytes) : nil))
+                            spareMemory: available - kvRAMFloor - kvDrafterReserve - Int64(moeCacheBytes),
+                            spareMetal: gpuLayers > 0 ? spareMetal - kvDrafterReserve - Int64(moeCacheBytes) : nil))
                     : nil
                 Diagnostics.shared.breadcrumb(
                     "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · lazy=\(lazyBytes) · available=\(available) · gpuLayers=\(gpuLayers) · hybridMoE=\(moeExpertsOnCPU) · storageBacked=\(loadPolicy.storageBacked) · prefillBatch=\(prefillBatchSize) · threads=\(decodeThreads)/\(batchThreads) · moeCacheMB=\(moeCacheBytes / 1_048_576) · q8KV=\(quantizedKV) · mtp=\(mtpPolicy.enabled ? mtpPolicy.reason : "off") · dflash2=\(dflash2Policy.enabled ? "on" : dflash2Policy.reason) · kvGrowthBudget=\(contextGrowth?.kvBudgetBytes ?? 0)",

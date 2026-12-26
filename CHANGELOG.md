@@ -28,14 +28,20 @@ and intends to use semantic version tags for source releases.
 
 - Qwen4-35B-A3B on iPhone 18 Pro Max: switched default DFlash2 drafter to
   compact Q4_K_M (`draft_n_max = 7`), upgraded Apple UMA zero-blit MoE expert
-  streaming to 16 threads with a 32 MiB host-side PLE cache, added upstream
-  llama.cpp Metal kernels, and tuned 12 GB MoE cache sizing with a 512 MiB
-  DFlash2 reserve (~22–23 tok/s decode).
+  streaming to 16 threads with a 32 MiB host-side PLE cache and prefill MoE
+  cache seeding (`seed_from_prefill`, eliminating cold-start decode stalls),
+  added upstream llama.cpp Metal kernels, and tuned 12 GB MoE cache sizing
+  (`2,048 MiB` cap with `640 MiB` DFlash2 reserve, `3/4` envelope).
 - Faster first-answer latency (TTFT): emit token 0 before final-chunk DFlash2
   injection, run hybrid prewarm in a single sweep, preserve partial prewarm on
   cancel, and skip redundant mid-prefill checkpoints.
 
 ### Fixed
+
+- Pack of Pups / Qwen4 hybrid MoE on 12 GB iPhones: fixed an out-of-memory
+  jetsam crash caused by `kvGrowthBudget` doubling context from 8K to 16K
+  alongside DFlash2 and added a live post-target headroom guard before
+  attaching DFlash2.
 
 - LFM3 and Qwen 4 keep the chat in memory after a tool call or Stop, so the next
   reply no longer re-reads it. LFM3 chats with thinking restore a saved state.

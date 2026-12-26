@@ -1228,6 +1228,16 @@ final class LlamaCppVLM: @unchecked Sendable {
               llama_n_rs_seq(c) >= UInt32(requestedDraftMax) else {
             return
         }
+        let draftFileBytes = (((try? FileManager.default.attributesOfItem(atPath: draftPath))?[.size] as? NSNumber)?.int64Value) ?? 0
+        let requiredLiveHeadroom = draftFileBytes + 450_000_000
+        let liveHeadroom = MemoryAdvisor.availableMemoryForModel
+        if liveHeadroom > 0, liveHeadroom < requiredLiveHeadroom {
+            Diagnostics.shared.breadcrumb(
+                "GGUF DFlash2 skipped · low live headroom=\(liveHeadroom) · required=\(requiredLiveHeadroom)",
+                category: "assistant"
+            )
+            return
+        }
         let specHandle: OpaquePointer? = draftPath.withCString { cPath in
             var params = tokai_spec_params()
             params.model_tgt = m
