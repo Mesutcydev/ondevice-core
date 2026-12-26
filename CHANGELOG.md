@@ -24,6 +24,17 @@ and intends to use semantic version tags for source releases.
   → Parental controls, and on-device Sensitive Content Analysis screening in
   Image Studio.
 
+### Changed
+
+- Qwen4-35B-A3B on iPhone 18 Pro Max: switched default DFlash2 drafter to
+  compact Q4_K_M (`draft_n_max = 7`), upgraded Apple UMA zero-blit MoE expert
+  streaming to 16 threads with a 32 MiB host-side PLE cache, added upstream
+  llama.cpp Metal kernels, and tuned 12 GB MoE cache sizing with a 512 MiB
+  DFlash2 reserve (~22–23 tok/s decode).
+- Faster first-answer latency (TTFT): emit token 0 before final-chunk DFlash2
+  injection, run hybrid prewarm in a single sweep, preserve partial prewarm on
+  cancel, and skip redundant mid-prefill checkpoints.
+
 ### Fixed
 
 - LFM3 and Qwen 4 keep the chat in memory after a tool call or Stop, so the next
