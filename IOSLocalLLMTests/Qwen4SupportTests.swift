@@ -592,16 +592,42 @@ final class Qwen4SupportTests: XCTestCase {
             0
         )
 
-        // 12 GB iPhone with comfortable headroom -> 3/4 of spare, bounded
-        // <= 3.25 GiB, >= 256 MiB, 64 MiB aligned.
+        // 12 GB iPhone with comfortable headroom -> 7/8 of spare, bounded
+        // <= 3.75 GiB (3,840 MiB), >= 256 MiB, 64 MiB aligned.
         let iphoneBudget = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: 6_350_000_000, minimumHeadroom: 2_200_000_000,
             spareMetal: 4_800_000_000, physicalRAM: 12_000_000_000
         )
         XCTAssertGreaterThanOrEqual(iphoneBudget, 1_536 * 1_024 * 1_024)
-        XCTAssertLessThanOrEqual(iphoneBudget, 3_328 * 1_024 * 1_024)
+        XCTAssertLessThanOrEqual(iphoneBudget, 3_840 * 1_024 * 1_024)
         XCTAssertEqual(iphoneBudget % (64 * 1_024 * 1_024), 0)
+
+        // DFlash2 active reserves 512 MiB from spare RAM and Metal and caps
+        // 12 GB iPhone cache at 3,328 MiB (vs 3,840 MiB plain).
+        let withDrafter = GGUFPerformanceTuning.moeCacheBytes(
+            isHybridMoE: true, moeExpertsOnCPU: true,
+            availableMemory: 5_200_000_000, minimumHeadroom: 2_200_000_000,
+            spareMetal: 3_000_000_000, physicalRAM: 12_000_000_000,
+            dflash2Active: true
+        )
+        let withoutDrafter = GGUFPerformanceTuning.moeCacheBytes(
+            isHybridMoE: true, moeExpertsOnCPU: true,
+            availableMemory: 5_200_000_000, minimumHeadroom: 2_200_000_000,
+            spareMetal: 3_000_000_000, physicalRAM: 12_000_000_000,
+            dflash2Active: false
+        )
+        XCTAssertLessThan(withDrafter, withoutDrafter)
+        XCTAssertEqual(withoutDrafter - withDrafter, 448 * 1_024 * 1_024)
+        XCTAssertEqual(withDrafter % (64 * 1_024 * 1_024), 0)
+
+        let cappedWithDrafter = GGUFPerformanceTuning.moeCacheBytes(
+            isHybridMoE: true, moeExpertsOnCPU: true,
+            availableMemory: 9_000_000_000, minimumHeadroom: 2_200_000_000,
+            spareMetal: 6_000_000_000, physicalRAM: 12_000_000_000,
+            dflash2Active: true
+        )
+        XCTAssertEqual(cappedWithDrafter, 3_328 * 1_024 * 1_024)
 
         // Tight headroom (< 256 MiB spare share) -> disabled cleanly.
         XCTAssertEqual(
@@ -613,19 +639,19 @@ final class Qwen4SupportTests: XCTestCase {
             0
         )
 
-        // 500 MB spare -> stays inside 3/4 of spare (no 1 GiB floor above it).
+        // 500 MB spare -> stays inside 7/8 of spare (no 1 GiB floor above it).
         let tight = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: 2_700_000_000, minimumHeadroom: 2_200_000_000,
             spareMetal: 4_800_000_000, physicalRAM: 12_000_000_000
         )
         XCTAssertGreaterThan(tight, 0)
-        XCTAssertLessThanOrEqual(tight, 500_000_000 * 3 / 4)
+        XCTAssertLessThanOrEqual(tight, 500_000_000 * 7 / 8)
     }
 
     func test_ggufPerformanceTuningMoECacheOverrideClampedToSafeEnvelope() {
         // Manual 3 GB with an envelope big enough -> honored up to 64 MiB
-        // alignment (envelope = 3/4 of the smaller spare).
+        // alignment (envelope = 7/8 of the smaller spare).
         let override3GB = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: 8_500_000_000, minimumHeadroom: 2_200_000_000,
@@ -637,7 +663,7 @@ final class Qwen4SupportTests: XCTestCase {
         XCTAssertEqual(override3GB, 3_072 * 1_024 * 1_024)
 
         // Manual 3 GB with tight headroom -> clamped into the same envelope
-        // the auto path uses (<= 3/4 of the smaller spare), never below the
+        // the auto path uses (<= 7/8 of the smaller spare), never below the
         // 256 MiB useful minimum, still 64 MiB aligned.
         let clamped = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
@@ -646,7 +672,7 @@ final class Qwen4SupportTests: XCTestCase {
             overrideMiB: 3_072
         )
         XCTAssertGreaterThan(clamped, 0)
-        XCTAssertLessThanOrEqual(clamped, (4_500_000_000 - 2_200_000_000) * 3 / 4)
+        XCTAssertLessThanOrEqual(clamped, (4_500_000_000 - 2_200_000_000) * 7 / 8)
         XCTAssertEqual(clamped % (64 * 1_024 * 1_024), 0)
 
         // Manual 3 GB on an 8 GB device -> the per-device 1 GiB cap applies
@@ -887,6 +913,12 @@ final class Qwen4SupportTests: XCTestCase {
         )
         XCTAssertEqual(
             GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(
+                isMiniCPM5MoE: false, isQwen4PackOfPups: true
+            ),
+            3_700_000_000
+        )
+        XCTAssertEqual(
+            GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(
                 isMiniCPM5MoE: false, isQwen4Q4KXL: true
             ),
             7_200_000_000
@@ -1075,5 +1107,362 @@ final class Qwen4SupportTests: XCTestCase {
         // Blank sidecar is treated as absent.
         try "  \n".write(to: root.appendingPathComponent(".repoID"), atomically: true, encoding: .utf8)
         XCTAssertTrue(InstalledModelRegistry.directoryBelongsToRepo(root, repoID: "other/model-a"))
+    }
+
+    // MARK: - Qwen4 DFlash2 drafter
+
+    @MainActor
+    func test_qwen4DFlash2DrafterMetadataPolicyAndDownloadWiring() throws {
+        let drafter = Qwen4Catalog.dflash2Drafter
+        XCTAssertEqual(Qwen4Catalog.drafters, [drafter])
+        XCTAssertEqual(drafter.revision.count, 40)
+        XCTAssertTrue(drafter.revision.allSatisfy(\.isHexDigit))
+        XCTAssertEqual(drafter.bytes, 240_358_912)
+        XCTAssertEqual(drafter.fileAllowlist, ["Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf", "README.md"])
+        XCTAssertTrue(Qwen4Catalog.isDrafter(drafter.repoID))
+        XCTAssertTrue(Qwen4Catalog.isDrafter(drafter.filename))
+        XCTAssertFalse(Qwen4Catalog.isDrafter(Qwen4Catalog.udIQ1SRepoID))
+        XCTAssertFalse(Qwen4Catalog.requiresHighMemoryDownload(id: drafter.repoID, repoID: drafter.repoID))
+        XCTAssertFalse(Qwen4Catalog.isIQ1SPresetDownload(id: drafter.repoID, repoID: drafter.repoID))
+        XCTAssertNil(Qwen4Catalog.drafter(forTarget: drafter.repoID))
+
+        // Matches every Qwen4 35B target including Pack of Pups.
+        XCTAssertEqual(Qwen4Catalog.drafter(forTarget: Qwen4Catalog.udIQ1SRepoID), drafter)
+        XCTAssertEqual(Qwen4Catalog.drafter(forTarget: Qwen4Catalog.nvfp4Q8TRepoID), drafter)
+        XCTAssertEqual(Qwen4Catalog.drafter(forTarget: Qwen4Catalog.packOfPupsRepoID), drafter)
+        XCTAssertEqual(Qwen4Catalog.drafter(forTarget: "Pack-of-Pups-Q2_K-00001-of-00004.gguf"), drafter)
+        XCTAssertNil(Qwen4Catalog.drafter(forTarget: LFM3Catalog.text.repoID))
+
+        let policy = GGUFPerformanceTuning.speculativeDFlash2(
+            isLFM3Target: false,
+            isQwen4Target: true,
+            gpuLayers: 999,
+            hasDrafter: true,
+            availableMemory: 2_000_000_000,
+            thermalState: .nominal,
+            lowPowerMode: false
+        )
+        XCTAssertTrue(policy.enabled)
+        XCTAssertEqual(policy.reason, "dflash2")
+
+        #if QWEN4_RUNTIME
+        let row = try XCTUnwrap(ModelDownloadCenter.shared.models.first { $0.id == drafter.repoID })
+        XCTAssertEqual(row.category, .utility)
+        XCTAssertEqual(row.downloader?.branch, drafter.revision)
+        XCTAssertEqual(row.downloader?.fileAllowlist, drafter.fileAllowlist)
+        XCTAssertEqual(row.downloader?.destination.lastPathComponent, drafter.storageDirectoryName)
+        #endif
+    }
+
+    /// Env-gated physical-device benchmark against installed Pack of Pups.
+    /// Run with `TEST_RUNNER_TOKAI_BENCH_QWEN4=1` (and optional
+    /// `TEST_RUNNER_TOKAI_DFLASH2_N_MAX=3|4|5|7`, `TEST_RUNNER_TOKAI_BENCH_MODE=plain|dflash2|both`).
+    func test_benchmarkInstalledQwen4OnDevice() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["TOKAI_BENCH_QWEN4"] == "1" else {
+            throw XCTSkip("Set TOKAI_BENCH_QWEN4=1 to run the physical-device Qwen4 benchmark.")
+        }
+        let llmURL = ModelStoragePaths.llmModelDirectory(named: "Pack-of-Pups-GGUF")
+            .appendingPathComponent("Pack-of-Pups-Q2_K-00001-of-00004.gguf")
+        guard FileManager.default.fileExists(atPath: llmURL.path) else {
+            throw XCTSkip("Pack-of-Pups-GGUF not staged on this device.")
+        }
+        let drafterPath = LlamaCppVLM.resolveDFlash2Drafter(for: llmURL.path)
+        let mode = env["TOKAI_BENCH_MODE"] ?? "both"
+        let nMaxLabel = env["TOKAI_DFLASH2_N_MAX"] ?? "default"
+        let warmPrompt = """
+        <|im_start|>system
+        Reasoning effort is set to off.<|im_end|>
+        <|im_start|>system
+        You are a concise, expert Python software engineer.<|im_end|>
+        <|im_start|>user
+        Write a short Python function `binary_search(nums, target)` returning the index or -1.<|im_end|>
+        <|im_start|>assistant
+        <think></think>
+        """
+        let measurePrompt = """
+        <|im_start|>system
+        Reasoning effort is set to off.<|im_end|>
+        <|im_start|>system
+        You are a concise, expert Python software engineer.<|im_end|>
+        <|im_start|>user
+        Write a clean Python function `merge_intervals(intervals)` that merges overlapping intervals, include type hints, a brief docstring, and 3 pytest unit tests.<|im_end|>
+        <|im_start|>assistant
+        <think></think>
+        """
+        let sampler = LlamaCppVLM.GGUFSamplerSpec(temperature: 0.0, topP: 1.0, topK: 0, repetitionPenalty: 1.0, seed: 42)
+        let decodeThreads = GGUFPerformanceTuning.decodeThreads()
+        let batchThreads = GGUFPerformanceTuning.batchThreads()
+        let available = MemoryAdvisor.availableMemoryForModel
+        let spareMetal = max(0, GGUFLoadPolicy.metalBudget - GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(isMiniCPM5MoE: false, isQwen4PackOfPups: true))
+        let cacheOverrideMB = env["TOKAI_MOE_CACHE_MB"].flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
+
+        func runMode(label: String, useDrafter: Bool) throws {
+            let activeDrafter = useDrafter ? drafterPath : nil
+            let cacheBytes = cacheOverrideMB.map { $0 * 1_048_576 } ?? GGUFPerformanceTuning.moeCacheBytes(
+                isHybridMoE: true,
+                moeExpertsOnCPU: true,
+                availableMemory: available,
+                minimumHeadroom: Qwen4Catalog.hybridLoadHeadroom,
+                spareMetal: spareMetal,
+                dflash2Active: activeDrafter != nil
+            )
+            _ = LlamaCppVLM.drainMoECacheLines()
+
+            var loadSec: TimeInterval = 0
+            var initLogs: [String] = []
+            var configuredCacheMB = 0
+            var usesDFlash2 = false
+            var warmRes: LlamaCppVLM.GGUFTextResult!
+            var res: LlamaCppVLM.GGUFTextResult!
+            var genWallSec: TimeInterval = 0
+            var genText = ""
+
+            do {
+                let tLoad = Date()
+                let vlm = try LlamaCppVLM(
+                    llmPath: llmURL.path,
+                    primaryArchitecture: "qwen4exp",
+                    nThreads: decodeThreads,
+                    nThreadsBatch: batchThreads,
+                    contextSize: 4096,
+                    prefillBatchSize: 1024,
+                    gpuLayers: 999,
+                    moeExpertsOnCPU: true,
+                    moeCacheBytes: cacheBytes,
+                    quantizedKV: true,
+                    speculativeMTP: false,
+                    dflash2DrafterPath: activeDrafter
+                )
+                loadSec = Date().timeIntervalSince(tLoad)
+                initLogs = LlamaCppVLM.drainMoECacheLines()
+                configuredCacheMB = vlm.configuredMoECacheBytes / 1_048_576
+                usesDFlash2 = vlm.usesDFlash2
+
+                // Warm-up run (fills MoE cache from flash and populates shared system prefix).
+                var warmText = ""
+                warmRes = try vlm.generateText(
+                    prompt: warmPrompt,
+                    maxTokens: 64,
+                    sampler: sampler,
+                    reuseContext: true
+                ) { warmText += $0 }
+
+                // Measured run (distinct user prompt with shared prefix; keeps reuseContext true
+                // so DFlash2 stays attached and n_batch stays 1024).
+                let tGen = Date()
+                res = try vlm.generateText(
+                    prompt: measurePrompt,
+                    maxTokens: 160,
+                    sampler: sampler,
+                    reuseContext: true
+                ) { genText += $0 }
+                genWallSec = Date().timeIntervalSince(tGen)
+            }
+            // Drain after vlm deinits so ~llama_moe_cache() teardown hit-rate & direct-I/O lines are captured.
+            let endLogs = LlamaCppVLM.drainMoECacheLines()
+
+            print(String(
+                format: "BENCH[%@ nMax=%@] load=%.2fs cacheMB=%d dflash2=%@ warm=%.2f tok/s(%d) steady=%.2f tok/s(%d, wall=%.2fs) initLogs=%@ endLogs=%@ sample=%@",
+                label,
+                nMaxLabel,
+                loadSec,
+                configuredCacheMB,
+                usesDFlash2 ? "ON" : "OFF",
+                warmRes.tokensPerSecond,
+                warmRes.outputTokens,
+                res.tokensPerSecond,
+                res.outputTokens,
+                genWallSec,
+                initLogs.joined(separator: " || "),
+                endLogs.joined(separator: " || "),
+                String(genText.prefix(120)).replacingOccurrences(of: "\n", with: "\\n")
+            ))
+            // Print recent DFlash2 / MoE breadcrumbs if any.
+            let recent = Diagnostics.shared.recentEntries().suffix(40).map(\.line)
+                .filter { $0.contains("DFlash2") || $0.contains("moe cache") || $0.contains("GGUF") || $0.contains("dflash") }
+            for b in recent.suffix(12) {
+                print("BREADCRUMB: \(b)")
+            }
+            XCTAssertGreaterThan(res.outputTokens, 16)
+        }
+
+        if mode == "plain" || mode == "both" {
+            try runMode(label: "plain", useDrafter: false)
+        }
+        if mode == "dflash2" || mode == "both" {
+            XCTAssertNotNil(drafterPath, "Expected Qwen4 DFlash2 drafter staged on device")
+            try runMode(label: "dflash2", useDrafter: true)
+        }
+    }
+
+    /// Env-gated physical-device First-Answer Speed (TTFT) benchmark against
+    /// installed Pack of Pups + DFlash2. Run with `TEST_RUNNER_TOKAI_BENCH_TTFT=1`.
+    func test_benchmarkFirstAnswerSpeedOnDevice() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["TOKAI_BENCH_TTFT"] == "1" else {
+            throw XCTSkip("Set TOKAI_BENCH_TTFT=1 to run the physical-device Qwen4 TTFT benchmark.")
+        }
+        let llmURL = ModelStoragePaths.llmModelDirectory(named: "Pack-of-Pups-GGUF")
+            .appendingPathComponent("Pack-of-Pups-Q2_K-00001-of-00004.gguf")
+        guard FileManager.default.fileExists(atPath: llmURL.path) else {
+            throw XCTSkip("Pack-of-Pups-GGUF not staged on this device.")
+        }
+        let drafterPath = LlamaCppVLM.resolveDFlash2Drafter(for: llmURL.path)
+        XCTAssertNotNil(drafterPath, "Expected Qwen4 DFlash2 drafter staged on device")
+
+        let sampler = LlamaCppVLM.GGUFSamplerSpec(temperature: 0.0, topP: 1.0, topK: 0, repetitionPenalty: 1.0, seed: 42)
+        let decodeThreads = GGUFPerformanceTuning.decodeThreads()
+        let batchThreads = GGUFPerformanceTuning.batchThreads()
+        let available = MemoryAdvisor.availableMemoryForModel
+        let spareMetal = max(0, GGUFLoadPolicy.metalBudget - GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(isMiniCPM5MoE: false, isQwen4PackOfPups: true))
+        let cacheBytes = GGUFPerformanceTuning.moeCacheBytes(
+            isHybridMoE: true,
+            moeExpertsOnCPU: true,
+            availableMemory: available,
+            minimumHeadroom: Qwen4Catalog.hybridLoadHeadroom,
+            spareMetal: spareMetal,
+            dflash2Active: true
+        )
+
+        func makeVLM() throws -> LlamaCppVLM {
+            try LlamaCppVLM(
+                llmPath: llmURL.path,
+                primaryArchitecture: "qwen4exp",
+                nThreads: decodeThreads,
+                nThreadsBatch: batchThreads,
+                contextSize: 4096,
+                prefillBatchSize: 1024,
+                gpuLayers: 999,
+                moeExpertsOnCPU: true,
+                moeCacheBytes: cacheBytes,
+                quantizedKV: true,
+                speculativeMTP: false,
+                dflash2DrafterPath: drafterPath
+            )
+        }
+
+        func measureTTFT(
+            vlm: LlamaCppVLM,
+            label: String,
+            prompt: String,
+            maxTokens: Int = 96,
+            checkpointBeforeCue: Bool = false
+        ) throws -> (ttftMs: Double, result: LlamaCppVLM.GGUFTextResult, text: String) {
+            var text = ""
+            var ttftMs: Double?
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let res = try vlm.generateText(
+                prompt: prompt,
+                maxTokens: maxTokens,
+                sampler: sampler,
+                reuseContext: true,
+                checkpointBeforeCue: checkpointBeforeCue
+            ) { piece in
+                if ttftMs == nil {
+                    ttftMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+                }
+                text += piece
+            }
+            let wallMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            let first = ttftMs ?? wallMs
+            print(String(
+                format: "TTFT[%@] ttft=%.1fms wall=%.1fms promptTok=%d outTok=%d decode=%.2f tok/s sample=%@",
+                label,
+                first,
+                wallMs,
+                res.promptTokens,
+                res.outputTokens,
+                res.tokensPerSecond,
+                String(text.prefix(100)).replacingOccurrences(of: "\n", with: "\\n")
+            ))
+            return (first, res, text)
+        }
+
+        let longSystem = """
+        You are an expert on-device Swift, C++, and Python systems engineer.
+        Always provide concise, exact, well-structured technical answers with clean type hints, clear edge-case handling, and minimal fluff.
+        When analyzing performance, separate compute-bound latency from memory-bandwidth and flash-I/O latency.
+        When writing code, prefer zero-allocation hot paths, clear invariants, and deterministic error handling without silently swallowing failures.
+        """
+        let template = ChatTemplate.qwen4
+
+        // Scenario A: Cold Turn 1 (~260 tokens, Thinking ON) — must stay 1 prefill chunk (no mid-prefill split)
+        // and emit token 0 before final-chunk DFlash2 injection.
+        do {
+            let vlm = try makeVLM()
+            let coldPrompt = template.format(
+                messages: [
+                    ChatMessage(role: .system, content: longSystem + "\nAdditional context: optimize for Apple Silicon unified memory, iPhone thermal limits, NVMe page alignment, and low jetsam footprint across multi-turn conversations with large hybrid MoE models."),
+                    ChatMessage(role: .user, content: "Write a clean Python function `merge_intervals(intervals)` that merges overlapping intervals, include type hints, a brief docstring, and 3 pytest unit tests.")
+                ],
+                enableThinking: true
+            )
+            let a = try measureTTFT(vlm: vlm, label: "A_cold_thinking_on", prompt: coldPrompt, maxTokens: 96, checkpointBeforeCue: true)
+            XCTAssertGreaterThan(a.result.outputTokens, 16)
+        }
+
+        // Scenario B & D: Prewarmed Turn 1 + Turn-2 warm follow-up.
+        do {
+            let vlm = try makeVLM()
+            let parts = try XCTUnwrap(template.systemPromptPrefixParts(systemContent: longSystem, enableThinking: false))
+            let tPre = CFAbsoluteTimeGetCurrent()
+            let warmed = vlm.prewarmPrefix(systemBody: parts.body, systemSuffix: parts.suffix)
+            let preMs = (CFAbsoluteTimeGetCurrent() - tPre) * 1000.0
+            print(String(format: "TTFT[B_prewarm] warmed=%@ ms=%.1f", warmed ? "true" : "false", preMs))
+            XCTAssertTrue(warmed)
+
+            let turn1Prompt = template.format(
+                messages: [
+                    ChatMessage(role: .system, content: longSystem),
+                    ChatMessage(role: .user, content: "Write a clean Python function `merge_intervals(intervals)` that merges overlapping intervals.")
+                ],
+                enableThinking: false
+            )
+            let b = try measureTTFT(vlm: vlm, label: "B_prewarmed_turn1", prompt: turn1Prompt, maxTokens: 160)
+            XCTAssertGreaterThan(b.result.outputTokens, 16)
+
+            let turn2Prompt = template.format(
+                messages: [
+                    ChatMessage(role: .system, content: longSystem),
+                    ChatMessage(role: .user, content: "Write a clean Python function `merge_intervals(intervals)` that merges overlapping intervals."),
+                    ChatMessage(role: .assistant, content: b.text),
+                    ChatMessage(role: .user, content: "Now add 3 concise pytest unit tests for `merge_intervals`.")
+                ],
+                enableThinking: false
+            )
+            let d = try measureTTFT(vlm: vlm, label: "D_turn2_followup", prompt: turn2Prompt, maxTokens: 120)
+            XCTAssertGreaterThan(d.result.outputTokens, 16)
+        }
+
+        // Scenario C: Cancelled prewarm after decode completes — must preserve decoded prefix instead of clearing.
+        do {
+            let vlm = try makeVLM()
+            let parts = try XCTUnwrap(template.systemPromptPrefixParts(systemContent: longSystem, enableThinking: false))
+            vlm.armPrewarm()
+            let cancelTask = Task.detached(priority: .userInitiated) {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                vlm.cancelPrewarm()
+            }
+            let warmed = vlm.prewarmPrefix(systemBody: parts.body, systemSuffix: parts.suffix)
+            cancelTask.cancel()
+            print(String(format: "TTFT[C_cancel_prewarm] returned=%@", warmed ? "true" : "false"))
+
+            let turn1Prompt = template.format(
+                messages: [
+                    ChatMessage(role: .system, content: longSystem),
+                    ChatMessage(role: .user, content: "Explain why 16 concurrent preads speed up MoE loading on NVMe in 2 sentences.")
+                ],
+                enableThinking: false
+            )
+            let c = try measureTTFT(vlm: vlm, label: "C_after_cancel_turn1", prompt: turn1Prompt, maxTokens: 64)
+            XCTAssertGreaterThan(c.result.outputTokens, 8)
+        }
+
+        let recent = Diagnostics.shared.recentEntries().suffix(80).map(\.line)
+            .filter { $0.contains("GGUF") || $0.contains("DFlash2") || $0.contains("checkpoint") || $0.contains("prewarm") || $0.contains("prefill") || $0.contains("prefix") }
+        for b in recent.suffix(30) {
+            print("TTFT_BC: \(b)")
+        }
     }
 }

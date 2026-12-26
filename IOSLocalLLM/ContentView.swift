@@ -808,6 +808,8 @@ struct ContentView: View {
                             modelSettingsTarget = AssistantModelSettingsTarget(model: targetModel)
                         } else if LFM3Catalog.isDrafter(downloadable.sourceRepoID) {
                             ToastCenter.shared.info("Companion drafter", detail: "Activates automatically when its matching LFM3 model runs on GPU.")
+                        } else if Qwen4Catalog.isDrafter(downloadable.sourceRepoID) {
+                            ToastCenter.shared.info("Companion drafter", detail: "Activates automatically when a Qwen4 35B model runs on GPU.")
                         } else {
                             showCoreAIPacks = true
                         }

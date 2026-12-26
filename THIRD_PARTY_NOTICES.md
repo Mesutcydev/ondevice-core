@@ -363,10 +363,18 @@ use restrictions remain release checks described in the App Store audit.
   `Patches/llama.cpp-b13032-ptq1_0.patch`,
   `Patches/llama.cpp-b13145-apple-moe-prefill.patch`,
   `Patches/llama.cpp-b13145-metal-event-timeout.patch`,
-  `Patches/llama.cpp-b13145-tokai-spec-shim.patch`, and
+  `Patches/llama.cpp-b13145-tokai-spec-shim.patch`,
   `Patches/llama.cpp-b13145-les-inplace.patch` (LES in-place expert layout
-  grafted from MIT-licensed `tc-mb/llama.cpp-omni` @ `76819dd`;
+  grafted from MIT-licensed `tc-mb/llama.cpp-omni` @ `76819dd`), and
+  `Patches/llama.cpp-b13145-qwen4-perf.patch` (upstream PRs `#33695`, `#35642`,
+  `#34973`, `#34961`, `#35118`, `#34822`, `#34164`, Apple UMA zero-blit direct
+  I/O reader, and LES single-`pread` MoE cache integration;
   `scripts/build_qwen4_runtime.sh`); no publisher Python code is shipped.
+- Qwen4-35B-A3B DFlash2 speculative drafter (optional download, GGUF):
+  `maternion/Qwen4-35B-A3B-DFlash2-GGUF` (audited revision
+  `7be07e1b0043b6de7365249638ff8444041f6c9c`,
+  `Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf` + `README.md`, Apache-2.0), quantized from
+  `incoai/Qwen4-35B-A3B-DFlash2` / `RadixArk/Qwen4-35B-A3B-Dflash2` (Apache-2.0).
 - NVFP4 Q8-trunk & LES streamed-experts variants (optional download): the
   project maintainer's GGUF conversion,
   https://huggingface.co/Hugme06/Qwen4-35B-A3B-NVFP4-GGUF, of

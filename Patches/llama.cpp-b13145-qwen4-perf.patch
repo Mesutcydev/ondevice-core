@@ -1,0 +1,1872 @@
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -4,6 +4,7 @@
+ #include "ggml.h"
+ #include "ggml-cpp.h"
+ #include "llama.h"
++#include "../src/llama-ext.h"
+ #include "log.h"
+ #include "ngram-cache.h"
+ #include "ngram-map.h"
+@@ -1133,6 +1134,20 @@
+             llama_set_embeddings_layer_inp(ctx_tgt, (uint32_t) target_layer_ids[k], true);
+         }
+ 
++        // the hidden state the draft was trained on: the layer input (default) or the attention input
++        {
++            char tap[32] = {};
++            if (llama_model_meta_val_str(model_dft, "dflash.target_feature_tap", tap, sizeof(tap)) >= 0 &&
++                std::strcmp(tap, "layer_input") != 0) {
++                if (std::strcmp(tap, "attn_input") != 0) {
++                    throw std::runtime_error(std::string("DFlash: unknown target_feature_tap: ") + tap);
++                }
++                if (!llama_set_embeddings_layer_inp_attn(ctx_tgt, true)) {
++                    throw std::runtime_error("DFlash: the draft reads the attention input, which this target does not expose");
++                }
++            }
++        }
++
+         // the device buffer keeps layers in ascending id order, the fc input expects target_layer_ids order
+         {
+             const char * env = getenv("LLAMA_DFLASH_DEV");
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.cpp b/ggml/src/ggml-cpu/ggml-cpu.cpp
+--- a/ggml/src/ggml-cpu/ggml-cpu.cpp
++++ b/ggml/src/ggml-cpu/ggml-cpu.cpp
+@@ -494,9 +494,11 @@
+         case GGML_OP_CONV_2D:
+             return ggml_is_contiguous(op->src[0]) &&
+                    (src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16) && src1->type == GGML_TYPE_F32;
++        case GGML_OP_CONV_2D_DW:
++            // the kernel is F32, F16 or BF16, the input is read as F32
++            return (src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16 || src0->type == GGML_TYPE_BF16) && src1->type == GGML_TYPE_F32;
+         case GGML_OP_CONV_TRANSPOSE_1D:
+         case GGML_OP_CONV_TRANSPOSE_2D:
+-        case GGML_OP_CONV_2D_DW:
+         case GGML_OP_CONV_3D:
+             // the kernel is F32 or F16, the input is read as F32
+             return (src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16) && src1->type == GGML_TYPE_F32;
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -7870,6 +7870,9 @@
+     if (type == GGML_TYPE_F16) {
+         return GGML_FP16_TO_FP32(((const ggml_fp16_t *)data)[i]);
+     }
++    if (type == GGML_TYPE_BF16) {
++        return GGML_BF16_TO_FP32(((const ggml_bf16_t *)data)[i]);
++    }
+     return ((const float *)data)[i];
+ }
+ 
+@@ -8021,7 +8024,7 @@
+     p.dilation_x = dst->op_params[4];
+     p.dilation_y = dst->op_params[5];
+ 
+-    GGML_ASSERT(kernel->type == GGML_TYPE_F32 || kernel->type == GGML_TYPE_F16);
++    GGML_ASSERT(kernel->type == GGML_TYPE_F32 || kernel->type == GGML_TYPE_F16 || kernel->type == GGML_TYPE_BF16);
+     GGML_ASSERT(kernel->ne[3] == p.channels);
+     GGML_ASSERT(dst->ne[3] == p.batch);
+ 
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.cpp b/ggml/src/ggml-metal/ggml-metal-device.cpp
+--- a/ggml/src/ggml-metal/ggml-metal-device.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-device.cpp
+@@ -1500,16 +1500,29 @@
+             {
+                 nsg = N_SG_Q4_K;
+                 nr0 = N_R0_Q4_K;
++                if (ne00 <= N_R0_ID_SHORT_MAX) {
++                    suffix = "_r4";
++                    nr0 = N_R0_ID_Q4_K;
++                }
+             } break;
+         case GGML_TYPE_Q5_K:
+             {
+                 nsg = N_SG_Q5_K;
+-                nr0 = N_R0_Q5_K;
++                nr0 = N_R0_ID_Q5_K;
++                if (ne00 == 512) {
++                    // rows of 2 super-blocks leave half of the lanes idle: two row groups a simdgroup
++                    suffix = "_rg2";
++                    nr0 *= 2;
++                }
+             } break;
+         case GGML_TYPE_Q6_K:
+             {
+                 nsg = N_SG_Q6_K;
+                 nr0 = N_R0_Q6_K;
++                if (ne00 <= N_R0_ID_SHORT_MAX) {
++                    suffix = "_r4";
++                    nr0 = N_R0_ID_Q6_K;
++                }
+             } break;
+         case GGML_TYPE_IQ2_XXS:
+             {
+@@ -1602,7 +1615,7 @@
+         case GGML_TYPE_IQ4_XS:
+             {
+                 nsg = N_SG_IQ4_XS;
+-                nr0 = N_R0_IQ4_XS;
++                nr0 = N_R0_ID_IQ4_XS;
+                 smem = 32*sizeof(float);
+             } break;
+         case GGML_TYPE_TQ2_0:
+@@ -2704,7 +2717,7 @@
+ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_conv_2d_dw(ggml_metal_library_t lib, const ggml_tensor * op, bool tiled) {
+     assert(op->op == GGML_OP_CONV_2D_DW);
+ 
+-    GGML_ASSERT(op->src[0]->type == GGML_TYPE_F16 || op->src[0]->type == GGML_TYPE_F32);
++    GGML_ASSERT(op->src[0]->type == GGML_TYPE_F16 || op->src[0]->type == GGML_TYPE_BF16 || op->src[0]->type == GGML_TYPE_F32);
+     GGML_ASSERT(op->src[1]->type == GGML_TYPE_F32);
+     GGML_ASSERT(op->type         == GGML_TYPE_F32);
+ 
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
+--- a/ggml/src/ggml-metal/ggml-metal-device.m
++++ b/ggml/src/ggml-metal/ggml-metal-device.m
+@@ -1845,7 +1845,7 @@
+         case GGML_OP_CONV_2D_DW:
+             return op->src[1]->type == GGML_TYPE_F32 &&
+                    op->type == GGML_TYPE_F32 &&
+-                   (op->src[0]->type == GGML_TYPE_F16 || op->src[0]->type == GGML_TYPE_F32);
++                   (op->src[0]->type == GGML_TYPE_F16 || op->src[0]->type == GGML_TYPE_BF16 || op->src[0]->type == GGML_TYPE_F32);
+         case GGML_OP_UPSCALE:
+             return op->src[0]->type == GGML_TYPE_F32;
+         case GGML_OP_POOL_1D:
+diff --git a/ggml/src/ggml-metal/ggml-metal-impl.h b/ggml/src/ggml-metal/ggml-metal-impl.h
+--- a/ggml/src/ggml-metal/ggml-metal-impl.h
++++ b/ggml/src/ggml-metal/ggml-metal-impl.h
+@@ -105,6 +105,12 @@
+ 
+ #define N_R0_IQ4_XS 2
+ #define N_SG_IQ4_XS 2
++
++#define N_R0_ID_Q4_K   4
++#define N_R0_ID_Q5_K   4
++#define N_R0_ID_Q6_K   4
++#define N_R0_ID_IQ4_XS 4
++#define N_R0_ID_SHORT_MAX 1024
+ 
+ #define N_R0_TQ2_0 4
+ #define N_SG_TQ2_0 2
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+--- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+@@ -5320,7 +5320,7 @@
+ 
+     GGML_ASSERT(op->src[1]->type == GGML_TYPE_F32);
+     GGML_ASSERT(op->type == GGML_TYPE_F32);
+-    GGML_ASSERT(op->src[0]->type == GGML_TYPE_F16 || op->src[0]->type == GGML_TYPE_F32);
++    GGML_ASSERT(op->src[0]->type == GGML_TYPE_F16 || op->src[0]->type == GGML_TYPE_BF16 || op->src[0]->type == GGML_TYPE_F32);
+ 
+     const int32_t s0 = ((const int32_t *) op->op_params)[0];
+     const int32_t s1 = ((const int32_t *) op->op_params)[1];
+diff --git a/ggml/src/ggml-metal/kernels/conv.metal b/ggml/src/ggml-metal/kernels/conv.metal
+--- a/ggml/src/ggml-metal/kernels/conv.metal
++++ b/ggml/src/ggml-metal/kernels/conv.metal
+@@ -960,6 +960,17 @@
+ 
+ template [[host_name("kernel_conv_2d_dw_f16_f32")]]
+ kernel void kernel_conv_2d_dw<half>(
++        constant ggml_metal_kargs_conv_2d_dw & args,
++        device const char * weights,
++        device const char * src,
++        device       char * dst,
++        uint3   tgpig[[threadgroup_position_in_grid]],
++        uint3   tpitg[[thread_position_in_threadgroup]],
++        uint3     ntg[[threads_per_threadgroup]]);
++
++#if defined(GGML_METAL_HAS_BF16)
++template [[host_name("kernel_conv_2d_dw_bf16_f32")]]
++kernel void kernel_conv_2d_dw<bfloat>(
+         constant ggml_metal_kargs_conv_2d_dw & args,
+         device const char * weights,
+         device const char * src,
+@@ -967,6 +978,7 @@
+         uint3   tgpig[[threadgroup_position_in_grid]],
+         uint3   tpitg[[thread_position_in_threadgroup]],
+         uint3     ntg[[threads_per_threadgroup]]);
++#endif
+ 
+ template [[host_name("kernel_conv_2d_dw_tiled_f32_f32")]]
+ kernel void kernel_conv_2d_dw_tiled<float>(
+@@ -988,6 +1000,18 @@
+         uint3   tpitg[[thread_position_in_threadgroup]],
+         uint3     ntg[[threads_per_threadgroup]]);
+ 
++#if defined(GGML_METAL_HAS_BF16)
++template [[host_name("kernel_conv_2d_dw_tiled_bf16_f32")]]
++kernel void kernel_conv_2d_dw_tiled<bfloat>(
++        constant ggml_metal_kargs_conv_2d_dw & args,
++        device const char * weights,
++        device const char * src,
++        device       char * dst,
++        uint3   tgpig[[threadgroup_position_in_grid]],
++        uint3   tpitg[[thread_position_in_threadgroup]],
++        uint3     ntg[[threads_per_threadgroup]]);
++#endif
++
+ template <typename T>
+ kernel void kernel_conv_3d(
+         constant ggml_metal_kargs_conv_3d & args,
+diff --git a/ggml/src/ggml-metal/kernels/mul_mv.metal b/ggml/src/ggml-metal/kernels/mul_mv.metal
+index b352d09..18cd6ac 100644
+--- a/ggml/src/ggml-metal/kernels/mul_mv.metal
++++ b/ggml/src/ggml-metal/kernels/mul_mv.metal
+@@ -1925,8 +1925,8 @@ kernel void kernel_mul_mv_q4_K_f32(
+     kernel_mul_mv_q4_K_f32_impl<N_R0_Q4_K, constant ggml_metal_kargs_mul_mv &>(args, src0, src1, dst, nullptr, tgpig, tiisg, sgitg);
+ }
+ 
+-template<int nr0, typename args_t>
+-void kernel_mul_mv_q5_K_f32_impl(
++template<int nr0, short RG, typename args_t>
++void kernel_mul_mv_q5_K_f32_rg_impl(
+         args_t args,
+         device const char * src0,
+         device const char * src1,
+@@ -1943,7 +1943,7 @@ void kernel_mul_mv_q5_K_f32_impl(
+     const int r1 = tgpig.y;
+     const int im = tgpig.z;
+ 
+-    const int first_row = (r0 * NSG + sgitg) * nr0;
++    const int first_row = ((r0 * NSG + sgitg) * RG + (tiisg%4)/(4/RG)) * nr0;
+ 
+     const uint i12 = im%FC_mul_mv_ne12;
+     const uint i13 = im/FC_mul_mv_ne12;
+@@ -1963,7 +1963,7 @@ void kernel_mul_mv_q5_K_f32_impl(
+     constexpr uint16_t kmask3 = 0xc0c0;
+ 
+     const short tid = tiisg/4;
+-    const short ix  = tiisg%4;
++    const short ix  = (tiisg%4)%(4/RG);
+     const short iq  = tid/4;
+     const short ir  = tid%4;
+ 
+@@ -1981,7 +1981,7 @@ void kernel_mul_mv_q5_K_f32_impl(
+ 
+     device const float * y1 = yy + ix*QK_K + y_offset;
+ 
+-    for (int i = ix; i < nb; i += 4) {
++    for (int i = ix; i < nb; i += 4/RG) {
+         device const uint8_t * q1 = x[i].qs + q_offset;
+         device const uint8_t * qh = x[i].qh + l0;
+         device const half * dh = &x[i].d;
+@@ -2030,19 +2030,44 @@ void kernel_mul_mv_q5_K_f32_impl(
+             a  += args.nb01/2;
+         }
+ 
+-        y1 += 4 * QK_K;
++        y1 += (4/RG) * QK_K;
+     }
+ 
+     device float * dst_f32 = (device float *) dst + (uint64_t)im*args.ne0*args.ne1 + (uint64_t)r1*args.ne0;
+ 
+-    for (int row = 0; row < nr0 && first_row + row < args.ne0; ++row) {
+-        const float tot = simd_sum(sumf[row]);
+-        if (tiisg == 0) {
++    // sums over the lanes of a row group: lane bits 0-1 select the group of ix, the row group is their high bits
++    constexpr ushort RGM = RG == 4 ? 3 : RG == 2 ? 2 : 0;
++
++    for (int row = 0; row < nr0; ++row) {
++        float tot = sumf[row];
++        if (RG == 1) {
++            tot = simd_sum(tot);
++        } else {
++            FOR_UNROLL (ushort m = 1; m < 32; m <<= 1) {
++                if (!(m & RGM)) {
++                    tot += simd_shuffle_xor(tot, m);
++                }
++            }
++        }
++        if ((tiisg & ~RGM) == 0 && first_row + row < args.ne0) {
+             dst_f32[first_row + row] = tot;
+         }
+     }
+ }
+ 
++template<int nr0, typename args_t>
++void kernel_mul_mv_q5_K_f32_impl(
++        args_t args,
++        device const char * src0,
++        device const char * src1,
++        device       char * dst,
++        threadgroup  char * shmem,
++        uint3  tgpig,
++        ushort tiisg,
++        ushort sgitg) {
++    kernel_mul_mv_q5_K_f32_rg_impl<nr0, 1, args_t>(args, src0, src1, dst, shmem, tgpig, tiisg, sgitg);
++}
++
+ [[host_name("kernel_mul_mv_q5_K_f32")]]
+ kernel void kernel_mul_mv_q5_K_f32(
+         constant ggml_metal_kargs_mul_mv & args,
+@@ -3831,8 +3856,11 @@ template [[host_name("kernel_mul_mv_id_nvfp4_f32")]]   kernel kernel_mul_mv_id_t
+ template [[host_name("kernel_mul_mv_id_q2_K_f32")]]    kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_q2_K_f32_impl   <N_R0_Q2_K>>>;
+ template [[host_name("kernel_mul_mv_id_q3_K_f32")]]    kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_q3_K_f32_impl   <N_R0_Q3_K>>>;
+ template [[host_name("kernel_mul_mv_id_q4_K_f32")]]    kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_q4_K_f32_impl   <N_R0_Q4_K>>>;
+-template [[host_name("kernel_mul_mv_id_q5_K_f32")]]    kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_q5_K_f32_impl   <N_R0_Q5_K>>>;
++template [[host_name("kernel_mul_mv_id_q4_K_f32_r4")]] kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_q4_K_f32_impl<N_R0_ID_Q4_K>>>;
++template [[host_name("kernel_mul_mv_id_q5_K_f32")]]    kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_q5_K_f32_impl   <N_R0_ID_Q5_K>>>;
++template [[host_name("kernel_mul_mv_id_q5_K_f32_rg2")]] kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_q5_K_f32_rg_impl<N_R0_ID_Q5_K, 2>>>;
+ template [[host_name("kernel_mul_mv_id_q6_K_f32")]]    kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_q6_K_f32_impl   <N_R0_Q6_K>>>;
++template [[host_name("kernel_mul_mv_id_q6_K_f32_r4")]] kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_q6_K_f32_impl<N_R0_ID_Q6_K>>>;
+ template [[host_name("kernel_mul_mv_id_iq1_s_f32")]]   kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_iq1_s_f32_disp<ggml_metal_kargs_mul_mv>>>;
+ template [[host_name("kernel_mul_mv_id_iq1_m_f32")]]   kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_iq1_m_f32_disp<ggml_metal_kargs_mul_mv>>>;
+ template [[host_name("kernel_mul_mv_id_iq2_xxs_f32")]] kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_iq2_xxs_f32_disp<ggml_metal_kargs_mul_mv>>>;
+@@ -3841,5 +3869,5 @@ template [[host_name("kernel_mul_mv_id_iq3_xxs_f32")]] kernel kernel_mul_mv_id_t
+ template [[host_name("kernel_mul_mv_id_iq3_s_f32")]]   kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_iq3_s_f32_disp<ggml_metal_kargs_mul_mv>>>;
+ template [[host_name("kernel_mul_mv_id_iq2_s_f32")]]   kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_iq2_s_f32_disp<ggml_metal_kargs_mul_mv>>>;
+ template [[host_name("kernel_mul_mv_id_iq4_nl_f32")]]  kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_iq4_nl_f32_impl <N_R0_IQ4_NL>>>;
+-template [[host_name("kernel_mul_mv_id_iq4_xs_f32")]]  kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_iq4_xs_f32_impl <N_R0_IQ4_XS>>>;
++template [[host_name("kernel_mul_mv_id_iq4_xs_f32")]]  kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_iq4_xs_f32_impl <N_R0_ID_IQ4_XS>>>;
+ template [[host_name("kernel_mul_mv_id_tq2_0_f32")]]   kernel kernel_mul_mv_id_t kernel_mul_mv_id<mmv_fn<kernel_mul_mv_tq2_0_f32_impl  <N_R0_TQ2_0>>>;
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -160,6 +160,12 @@
+     /*.n_tokens_per_seq =*/ 1,
+ };
+ 
++static const llm_fused_op_probe llm_fused_op_conv_2d_dw_probe = {
++    /*.op               =*/ LLM_FUSED_OP_CONV_2D_DW,
++    /*.name             =*/ "direct depthwise conv",
++    /*.n_tokens_per_seq =*/ 1,
++};
++
+ llama_context::llama_context(
+         const llama_model & model,
+               llama_context_params params) :
+@@ -212,9 +218,10 @@
+ 
+     // +1: id n_layer() taps the output of the last layer ("input" of the head)
+     cparams.embeddings_layer_inp.resize(hparams.n_layer() + 1, false);
+-    cparams.embeddings_layer_inp_dev = false;
+-    cparams.embeddings_nextn_dev     = false;
+-    cparams.ctx_state_src            = nullptr;
++    cparams.embeddings_layer_inp_dev  = false;
++    cparams.embeddings_layer_inp_attn = false;
++    cparams.embeddings_nextn_dev      = false;
++    cparams.ctx_state_src             = nullptr;
+     embd_layer_inp.resize(hparams.n_layer() + 1);
+ 
+     cparams.ctx_type          = params.ctx_type;
+@@ -315,6 +322,10 @@
+     cparams.fused_top_k_mask = true;
+     cparams.auto_ftkm        = hparams.indexer_top_k > 0;
+ 
++    // only the PLE conv uses it, skip the probe for the other models
++    cparams.fused_conv_2d_dw = true;
++    cparams.auto_fcdw        = hparams.ple_conv_kernel > 0;
++
+     // with causal attention, the batch size is limited by the context size
+     cparams.n_batch = cparams.causal_attn ? std::min(cparams.n_ctx, params.n_batch) : params.n_batch;
+ 
+@@ -716,6 +727,11 @@
+         resolve(llm_fused_op_top_k_mask_probe, cparams.fused_top_k_mask);
+         cparams.auto_ftkm = false;
+     }
++
++    if (cparams.auto_fcdw) {
++        resolve(llm_fused_op_conv_2d_dw_probe, cparams.fused_conv_2d_dw);
++        cparams.auto_fcdw = false;
++    }
+ }
+ 
+ static int llama_graph_n_input_tensors(ggml_cgraph * gf) {
+@@ -1449,7 +1465,24 @@
+ 
+     if (cparams.embeddings_layer_inp_dev) {
+         layer_inp_dev_alloc();
++    }
++}
++
++bool llama_context::set_embeddings_layer_inp_attn(bool value) {
++    LLAMA_LOG_DEBUG("%s: value = %d\n", __func__, value);
++
++    // only the hyper-connection graphs have an attention input that differs from the layer input
++    if (value && model.arch != LLM_ARCH_QWEN4EXP) {
++        return false;
+     }
++
++    if (cparams.embeddings_layer_inp_attn != value) {
++        sched_need_reserve = true;
++    }
++
++    cparams.embeddings_layer_inp_attn = value;
++
++    return true;
+ }
+ 
+ void llama_context::set_embeddings_layer_inp_dev(bool value) {
+@@ -1476,7 +1509,12 @@
+     }
+ 
+     // one of our backends must be able to read the buffer, e.g. not a draft on another GPU than the target output
++    // A meta (tensor split) buffer would be copied whole before GET_ROWS, the host copies are faster then.
+     ggml_backend_buffer_type_t buft = ggml_backend_buffer_get_type(src->buffer);
++    ggml_backend_dev_t src_dev = ggml_backend_buft_get_device(buft);
++    if (src_dev == nullptr || ggml_backend_dev_type(src_dev) == GGML_BACKEND_DEVICE_TYPE_META) {
++        return false;
++    }
+     for (const auto & backend : backends) {
+         if (ggml_backend_supports_buft(backend.get(), buft)) {
+             return true;
+@@ -4790,6 +4828,10 @@
+     return ctx->set_ctx_state_src(ctx_src);
+ }
+ 
++bool llama_set_embeddings_layer_inp_attn(llama_context * ctx, bool value) {
++    return ctx->set_embeddings_layer_inp_attn(value);
++}
++
+ void llama_set_embeddings_layer_inp_dev(llama_context * ctx, bool value) {
+     ctx->set_embeddings_layer_inp_dev(value);
+ }
+diff --git a/src/llama-context.h b/src/llama-context.h
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -125,6 +125,7 @@
+     void set_embeddings_nextn(bool value, bool masked);
+     void set_embeddings_layer_inp(uint32_t lid, bool enable);
+     void set_embeddings_layer_inp_dev(bool value);
++    bool set_embeddings_layer_inp_attn(bool value);
+ 
+     // whether decode accepts entries whose embd is a row of ctx_other's layer input device buffer
+     bool supports_embd_row() const;
+diff --git a/src/llama-cparams.h b/src/llama-cparams.h
+--- a/src/llama-cparams.h
++++ b/src/llama-cparams.h
+@@ -46,6 +46,8 @@
+     bool auto_fhc;
+     bool fused_top_k_mask;   // use fused top-k sparse attention mask
+     bool auto_ftkm;
++    bool fused_conv_2d_dw;   // use the direct depthwise conv instead of im2col + mul_mat
++    bool auto_fcdw;
+     bool fused_kv_rows;      // unified cache: attend to the cells of each sequence only (ggml_flash_attn_ext_rows)
+     bool auto_fkvr;
+     bool no_perf;
+@@ -60,8 +62,9 @@
+     float  moe_cache_cpu_share;
+ 
+     std::vector<bool> embeddings_layer_inp; // [n_layer()] extract input embeddings for layer
+-    bool embeddings_layer_inp_dev; // write enabled layer inputs to a device buffer instead of host
+-    bool embeddings_nextn_dev;     // write the unmasked h_nextn rows to a device buffer instead of host, see llama_set_embeddings_nextn_dev()
++    bool embeddings_layer_inp_dev;  // write enabled layer inputs to a device buffer instead of host
++    bool embeddings_layer_inp_attn; // extract the input of the layer's attention instead of the layer input
++    bool embeddings_nextn_dev;      // write the unmasked h_nextn rows to a device buffer instead of host, see llama_set_embeddings_nextn_dev()
+ 
+     enum llama_context_type ctx_type;
+     enum llama_rope_scaling_type rope_scaling_type;
+diff --git a/src/llama-ext.h b/src/llama-ext.h
+--- a/src/llama-ext.h
++++ b/src/llama-ext.h
+@@ -35,6 +35,10 @@
+ // FIXME temporary function for better error messages
+ LLAMA_API bool llama_arch_supports_save(llm_arch arch);
+ 
++// Make the layer inputs enabled with llama_set_embeddings_layer_inp() read the input of the layer's attention
++// instead of the layer input. Returns false if the model has no such tap (only hyper-connection models do).
++LLAMA_API bool llama_set_embeddings_layer_inp_attn(struct llama_context * ctx, bool value);
++
+ // Reserve a new compute graph. It is valid until the next call to llama_graph_reserve.
+ LLAMA_API struct ggml_cgraph * llama_graph_reserve(
+         struct llama_context * ctx,
+diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
+index ff9519a..557a7da 100644
+--- a/src/llama-moe-cache.cpp
++++ b/src/llama-moe-cache.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <atomic>
+ #include <cerrno>
+ #include <cmath>
+ #include <condition_variable>
+@@ -327,12 +328,17 @@ static std::vector<ggml_tensor *> llama_moe_cache_layer_experts(const llama_laye
+     return res;
+ }
+ 
++static size_t llama_moe_cache_expert_bytes(const ggml_tensor * t) {
++    return ggml_row_size(t->type, t->ne[0]) * (size_t) t->ne[1];
++}
++
+ static bool llama_moe_cache_same_layout(const std::vector<ggml_tensor *> & a, const std::vector<ggml_tensor *> & b) {
+     if (a.size() != b.size()) {
+         return false;
+     }
+     for (size_t i = 0; i < a.size(); ++i) {
+-        if (a[i]->type != b[i]->type || !ggml_are_same_shape(a[i], b[i]) || a[i]->nb[2] != b[i]->nb[2]) {
++        if (a[i]->type != b[i]->type || !ggml_are_same_shape(a[i], b[i]) ||
++            llama_moe_cache_expert_bytes(a[i]) != llama_moe_cache_expert_bytes(b[i])) {
+             return false;
+         }
+     }
+@@ -410,7 +416,10 @@ static size_t llama_moe_cache_mem_available() {
+     if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t) &vm, &count) != KERN_SUCCESS) {
+         return 0;
+     }
+-    const size_t pages = (size_t) vm.free_count + vm.speculative_count + vm.external_page_count + vm.purgeable_count;
++    // on XNU, both vm.free_count and vm.external_page_count include vm.speculative_count;
++    // subtract it from vm.free_count so speculative pages are only counted once
++    const size_t free_pages = vm.free_count > vm.speculative_count ? (size_t) (vm.free_count - vm.speculative_count) : 0;
++    const size_t pages = free_pages + vm.external_page_count + vm.purgeable_count;
+     return pages*(size_t) sysconf(_SC_PAGESIZE);
+ #elif defined(_WIN32)
+     MEMORYSTATUSEX st;
+@@ -424,15 +433,30 @@ static size_t llama_moe_cache_mem_available() {
+ // reads host experts from the mmap'd model files with O_DIRECT into a ring of pinned slots, and uploads each slot as soon as its read is done
+ // when the model does not fit in RAM, an upload from mmap reads the missing pages one fault at a time, and faults from more threads wait on the page cache lock of the file
+ struct moe_cache_reader {
++    static constexpr size_t max_sub_copies = 4;
++
++    struct sub_copy {
++        size_t dst_offs = 0; // offset inside target bank
++        size_t src_off  = 0; // byte offset from the read's aligned start (includes skew)
++        size_t len      = 0;
++        ggml_tensor * dst = nullptr;
++    };
++
+     struct range {
+         ggml_tensor   * dst;
+-        size_t          offs; // in dst
++        size_t          offs; // offset in dst
+         const uint8_t * src;  // in a mapping
+         size_t          size;
++        uint8_t         n_sub = 0; // > 0 for coalesced LES scatter read
++        std::array<sub_copy, max_sub_copies> subs = {};
+     };
+ 
++#if defined(__APPLE__)
++    static constexpr int32_t n_threads = 16;
++#else
+     static constexpr int32_t n_threads = 8;
+-    static constexpr size_t  slot_size = 2ull*1024*1024; // per read
++#endif
++    static constexpr size_t  slot_size = 2ull*1024*1024; // per read (discrete / non-UMA)
+     static constexpr int32_t n_slots   = 4*n_threads;    // per device, so that the reads run ahead of the uploads
+ 
+ #ifdef _WIN32
+@@ -449,7 +473,7 @@ struct moe_cache_reader {
+         native_file fd;
+     };
+ 
+-    // a read into a slot and the upload from it
++    // a read into a slot (or directly into shared UMA memory) and the upload/scatter from it
+     struct piece {
+         native_file     fd;
+         size_t          offs;   // aligned
+@@ -461,7 +485,9 @@ struct moe_cache_reader {
+         size_t          dst_offs;
+         const uint8_t * src;
+         size_t          skew;   // of src in buf
+-        size_t          n;      // bytes uploaded
++        size_t          n;      // bytes read/uploaded (logical payload)
++        uint8_t         n_sub = 0;
++        std::array<sub_copy, max_sub_copies> subs = {};
+     };
+ 
+     struct slot {
+@@ -473,6 +499,9 @@ struct moe_cache_reader {
+     struct stage {
+         ggml_backend_buffer_ptr buf;
+         std::vector<slot> slots;
++        std::vector<uint8_t *> worker_bufs; // per-worker scratch for Apple UMA direct-write mode
++        size_t worker_buf_size = 0;
++        bool   direct_uma = false;
+         size_t next = 0; // slot of the next piece
+     };
+ 
+@@ -481,7 +510,7 @@ struct moe_cache_reader {
+     bool   ok    = true; // false after a failed read, then the uploads read through mmap
+     size_t bytes = 0;    // read with direct I/O
+ 
+-    // the workers read pieces[n_taken, n_ready), the calling thread uploads them in order
++    // the workers read pieces[n_taken, n_ready), the calling thread uploads them in order (or waits once in direct_uma mode)
+     std::vector<std::thread> workers;
+     std::mutex mutex;
+     std::condition_variable cv_work;
+@@ -490,9 +519,40 @@ struct moe_cache_reader {
+     std::vector<uint8_t> state; // of each piece: 0 = pending, 1 = read, 2 = failed
+     size_t n_ready = 0;
+     size_t n_taken = 0;
++    size_t n_done  = 0;
++    std::atomic<size_t> n_taken_atomic{0};
++    std::atomic<size_t> n_done_atomic{0};
++    uint64_t batch_gen = 0;
++    int32_t  active_workers = 0;
++    bool   uma_pass = false;
++    stage * uma_stage = nullptr;
+     bool   stop    = false;
+ 
+-    moe_cache_reader(const llama_model & model, const std::vector<ggml_backend_t> & backends) {
++    struct mem_copy {
++        uint8_t       * dst;
++        const uint8_t * src;
++        size_t          size;
++    };
++
++    static bool is_metal_shared_buffer(const ggml_tensor * t) {
++#if defined(__APPLE__)
++        if (!t || !t->buffer || !t->data) {
++            return false;
++        }
++        const char * name = ggml_backend_buffer_name(t->buffer);
++        return name != nullptr && strncmp(name, "MTL", 3) == 0 && strstr(name, "Private") == nullptr;
++#else
++        GGML_UNUSED(t);
++        return false;
++#endif
++    }
++
++    bool is_direct_uma_shared(ggml_backend_t backend, const ggml_tensor * t) const {
++        const auto it = stages.find(backend);
++        return ok && it != stages.end() && it->second.direct_uma && is_metal_shared_buffer(t);
++    }
++
++    moe_cache_reader(const llama_model & model, const std::vector<ggml_backend_t> & backends, size_t max_les_span = 0) {
+ #if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
+         size_t align_max = 1;
+         for (const auto & m : model.get_mappings()) {
+@@ -526,16 +586,49 @@ struct moe_cache_reader {
+             LLAMA_LOG_WARN("%s: the experts are not mmap'd from the model files, direct I/O is not used\n", __func__);
+             return;
+         }
++        bool any_direct_uma = false;
++        size_t uma_slot_size = 0;
+         for (ggml_backend_t backend : backends) {
+             ggml_backend_dev_t dev = ggml_backend_get_device(backend);
+             ggml_backend_buffer_type_t buft = ggml_backend_dev_host_buffer_type(dev);
+             size_t pad = 0;
+ #if defined(__APPLE__)
+-            // unified memory: no pinned host buffer type, the device reads a CPU buffer directly
++            // Apple unified memory Metal GPU: write directly into shared MTLBuffer memory from worker threads.
++            // This avoids ggml_backend_event_record() commits that defeat PR #34165 zero-blit after piece 0,
++            // and shrinks the staging buffer from 32 x 2 MiB (64 MiB) to 8 x worker_buf (8-16 MiB).
++            if (buft == nullptr && ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_GPU) {
++                buft = ggml_backend_dev_buffer_type(ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU));
++                pad  = align_max;
++                const size_t wanted = max_les_span > 0
++                    ? std::min<size_t>(8ull*1024*1024, GGML_PAD(max_les_span + align_max, align_max))
++                    : 2ull*1024*1024;
++                const size_t wsize = std::max<size_t>(2ull*1024*1024, wanted);
++                ggml_backend_buffer_ptr buf(buft ? ggml_backend_buft_alloc_buffer(buft, n_threads*wsize + pad) : nullptr);
++                uint8_t * base = buf ? (uint8_t *) ggml_backend_buffer_get_base(buf.get()) : nullptr;
++                if (base != nullptr && pad > 0) {
++                    base = (uint8_t *) GGML_PAD((uintptr_t) base, align_max);
++                }
++                if (base != nullptr && (uintptr_t) base % align_max == 0) {
++                    stage & st = stages[backend];
++                    st.buf = std::move(buf);
++                    st.direct_uma = true;
++                    st.worker_buf_size = wsize;
++                    st.worker_bufs.reserve(n_threads);
++                    for (int32_t i = 0; i < n_threads; ++i) {
++                        st.worker_bufs.push_back(base + (size_t) i*wsize);
++                    }
++                    any_direct_uma = true;
++                    uma_slot_size = wsize;
++                    continue;
++                }
++            }
++            // fallback unified memory staging if direct_uma buffer could not be allocated
+             if (buft == nullptr) {
+                 buft = ggml_backend_dev_buffer_type(ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU));
+                 pad  = align_max;
+             }
++#else
++            GGML_UNUSED(max_les_span);
+ #endif
+             ggml_backend_buffer_ptr buf(buft ? ggml_backend_buft_alloc_buffer(buft, n_slots*slot_size + pad) : nullptr);
+             uint8_t * base = buf ? (uint8_t *) ggml_backend_buffer_get_base(buf.get()) : nullptr;
+@@ -553,12 +646,18 @@ struct moe_cache_reader {
+             }
+         }
+         for (int32_t i = 0; i < n_threads; ++i) {
+-            workers.emplace_back([this] { worker(); });
++            workers.emplace_back([this, i] { worker(i); });
++        }
++        if (any_direct_uma) {
++            LLAMA_LOG_INFO("%s: reading the uploaded experts with direct I/O (UMA zero-blit), %d threads, %d x %.1f MiB worker scratch%s\n",
++                __func__, n_threads, n_threads, uma_slot_size/1024.0/1024.0, max_les_span > 0 ? ", LES single-pread" : "");
++        } else {
++            LLAMA_LOG_INFO("%s: reading the uploaded experts with direct I/O, %d threads, %d pinned slots of %zu MiB per device\n", __func__, n_threads, n_slots, slot_size/1024/1024);
+         }
+-        LLAMA_LOG_INFO("%s: reading the uploaded experts with direct I/O, %d threads, %d pinned slots of %zu MiB per device\n", __func__, n_threads, n_slots, slot_size/1024/1024);
+ #else
+         GGML_UNUSED(model);
+         GGML_UNUSED(backends);
++        GGML_UNUSED(max_les_span);
+         GGML_UNUSED(n_slots);
+         LLAMA_LOG_WARN("%s: direct I/O is not supported on this platform, the experts are read through mmap\n", __func__);
+ #endif
+@@ -573,13 +672,10 @@ struct moe_cache_reader {
+         for (auto & t : workers) {
+             t.join();
+         }
+-        // the backends may already be freed, the events belong to the devices
+         for (auto & [backend, st] : stages) {
++            GGML_UNUSED(backend);
+             for (slot & s : st.slots) {
+                 if (s.event) {
+-                    if (s.busy) {
+-                        ggml_backend_event_synchronize(s.event);
+-                    }
+                     ggml_backend_event_free(s.event);
+                 }
+             }
+@@ -601,7 +697,7 @@ struct moe_cache_reader {
+     }
+ 
+     // a short read continues at an aligned offset
+-    static bool read_piece(const piece & p) {
++    static bool read_piece_to(const piece & p, uint8_t * dst_buf) {
+ #if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
+         size_t done = 0;
+         while (done < p.n_need) {
+@@ -615,14 +711,14 @@ struct moe_cache_reader {
+                 return false;
+             }
+             DWORD n = 0;
+-            const bool res = (ReadFile(p.fd, p.buf + done, (DWORD) (p.size - done), nullptr, &ov) || GetLastError() == ERROR_IO_PENDING) &&
++            const bool res = (ReadFile(p.fd, dst_buf + done, (DWORD) (p.size - done), nullptr, &ov) || GetLastError() == ERROR_IO_PENDING) &&
+                 GetOverlappedResult(p.fd, &ov, &n, TRUE);
+             CloseHandle(ov.hEvent);
+             if (!res || n == 0) {
+                 return false;
+             }
+ #else
+-            const ssize_t n = pread(p.fd, p.buf + done, p.size - done, (off_t) (p.offs + done));
++            const ssize_t n = pread(p.fd, dst_buf + done, p.size - done, (off_t) (p.offs + done));
+             if (n < 0 && errno == EINTR) {
+                 continue;
+             }
+@@ -642,41 +738,258 @@ struct moe_cache_reader {
+         return true;
+ #else
+         GGML_UNUSED(p);
++        GGML_UNUSED(dst_buf);
+         return false;
+ #endif
+     }
+ 
+-    void worker() {
+-        std::unique_lock<std::mutex> lock(mutex);
++    void worker(int tid) {
++        uint64_t my_gen = 0;
+         for (;;) {
+-            cv_work.wait(lock, [this] { return stop || n_taken < n_ready; });
+-            if (stop) {
+-                return;
++            size_t count = 0;
++            stage * st = nullptr;
++            bool is_uma_batch = false;
++            {
++                std::unique_lock<std::mutex> lock(mutex);
++                cv_work.wait(lock, [this, my_gen] {
++                    if (stop) {
++                        return true;
++                    }
++                    if (uma_pass) {
++                        return my_gen != batch_gen && n_taken_atomic.load(std::memory_order_relaxed) < n_ready;
++                    }
++                    return n_taken < n_ready;
++                });
++                if (stop) {
++                    return;
++                }
++                if (uma_pass) {
++                    is_uma_batch = true;
++                    my_gen = batch_gen;
++                    count  = n_ready;
++                    st     = uma_stage;
++                    active_workers++;
++                } else {
++                    const size_t i = n_taken++;
++                    const piece p = pieces[i];
++                    lock.unlock();
++                    const bool res = read_piece_to(p, p.buf);
++                    lock.lock();
++                    state[i] = res ? 1 : 2;
++                    n_done++;
++                    cv_done.notify_all();
++                    continue;
++                }
++            }
++
++            if (is_uma_batch && st != nullptr) {
++                // Lock-free work stealing across all 16 NVMe workers with zero mutex churn per piece.
++                for (;;) {
++                    const size_t i = n_taken_atomic.fetch_add(1, std::memory_order_relaxed);
++                    if (i >= count) {
++                        break;
++                    }
++                    const piece & p = pieces[i];
++                    bool res = false;
++                    // Fast path: aligned full-length single target reads straight into shared Metal memory (zero memcpy)
++                    if (p.n_sub == 1 && p.skew == 0 && p.n == p.size && p.n == p.n_need &&
++                        p.subs[0].src_off == 0 && p.subs[0].len == p.n && p.subs[0].dst != nullptr &&
++                        p.subs[0].dst->data != nullptr &&
++                        ((uintptr_t) ((uint8_t *) p.subs[0].dst->data + p.subs[0].dst_offs) % p.align) == 0) {
++                        res = read_piece_to(p, (uint8_t *) p.subs[0].dst->data + p.subs[0].dst_offs);
++                    } else {
++                        uint8_t * scratch = st->worker_bufs[(size_t) tid];
++                        res = read_piece_to(p, scratch);
++                        if (res) {
++                            for (uint8_t s = 0; s < p.n_sub; ++s) {
++                                const sub_copy & sc = p.subs[s];
++                                memcpy((uint8_t *) sc.dst->data + sc.dst_offs, scratch + sc.src_off, sc.len);
++                            }
++                        }
++                    }
++                    state[i] = res ? 1 : 2;
++                    n_done_atomic.fetch_add(1, std::memory_order_release);
++                }
++            }
++            {
++                std::lock_guard<std::mutex> lock(mutex);
++                active_workers--;
++                if (active_workers == 0 && n_done_atomic.load(std::memory_order_acquire) == count) {
++                    cv_done.notify_one();
++                }
++            }
++        }
++    }
++
++    static void copy_range_fallback(ggml_backend_t backend, const range & r, bool direct_uma_shared) {
++        if (r.n_sub > 0) {
++            for (uint8_t s = 0; s < r.n_sub; ++s) {
++                const sub_copy & sc = r.subs[s];
++                const uint8_t * src = r.src + sc.src_off;
++                if (direct_uma_shared) {
++                    memcpy((uint8_t *) sc.dst->data + sc.dst_offs, src, sc.len);
++                } else {
++                    ggml_backend_tensor_set_async(backend, sc.dst, src, sc.dst_offs, sc.len);
++                }
+             }
+-            const size_t i = n_taken++;
+-            const piece p = pieces[i];
+-            lock.unlock();
+-            const bool res = read_piece(p);
+-            lock.lock();
+-            state[i] = res ? 1 : 2;
+-            cv_done.notify_all();
++        } else if (direct_uma_shared) {
++            memcpy((uint8_t *) r.dst->data + r.offs, r.src, r.size);
++        } else {
++            ggml_backend_tensor_set_async(backend, r.dst, r.src, r.offs, r.size);
+         }
+     }
+ 
+     // the ranges outside of the mappings with direct I/O are uploaded from their source
+-    void upload(ggml_backend_t backend, const std::vector<range> & ranges) {
++    void upload(ggml_backend_t backend, const std::vector<range> & ranges, bool already_synced = false, const std::vector<mem_copy> * extra_copies = nullptr) {
++        const auto run_extra_copies = [&]() {
++            if (extra_copies != nullptr) {
++                for (const mem_copy & mc : *extra_copies) {
++                    memcpy(mc.dst, mc.src, mc.size);
++                }
++            }
++        };
+         const auto it = stages.find(backend);
+         if (!ok || it == stages.end()) {
++            if (extra_copies != nullptr && !extra_copies->empty()) {
++                if (!already_synced) {
++                    ggml_backend_synchronize(backend);
++                }
++                run_extra_copies();
++            }
+             for (const range & r : ranges) {
+-                ggml_backend_tensor_set_async(backend, r.dst, r.src, r.offs, r.size);
++                copy_range_fallback(backend, r, false);
+             }
+             return;
+         }
+         stage & st = it->second;
+ 
+-        // the workers are idle between uploads
++        if (st.direct_uma) {
++            bool all_shared = true;
++            for (const range & r : ranges) {
++                if (r.n_sub > 0) {
++                    for (uint8_t s = 0; s < r.n_sub; ++s) {
++                        if (!is_metal_shared_buffer(r.subs[s].dst)) {
++                            all_shared = false;
++                            break;
++                        }
++                    }
++                } else if (!is_metal_shared_buffer(r.dst)) {
++                    all_shared = false;
++                }
++                if (!all_shared) {
++                    break;
++                }
++            }
++            if (!all_shared) {
++                if (extra_copies != nullptr && !extra_copies->empty()) {
++                    if (!already_synced) {
++                        ggml_backend_synchronize(backend);
++                    }
++                    run_extra_copies();
++                }
++                for (const range & r : ranges) {
++                    copy_range_fallback(backend, r, false);
++                }
++                return;
++            }
++            if (!already_synced) {
++                ggml_backend_synchronize(backend);
++            }
++
++            const size_t wsize = st.worker_buf_size;
++            pieces.clear();
++            for (const range & r : ranges) {
++                const file * f = find(r.src, r.size);
++                if (f == nullptr) {
++                    copy_range_fallback(backend, r, true);
++                    continue;
++                }
++                if (r.n_sub > 0) {
++                    const size_t offs   = (size_t) (r.src - f->addr);
++                    const size_t skew   = offs & (f->align - 1);
++                    const size_t n_read = GGML_PAD(skew + r.size, f->align);
++                    if (n_read > wsize) {
++                        copy_range_fallback(backend, r, true);
++                        continue;
++                    }
++                    const size_t start = offs - skew;
++                    piece p = { f->fd, start, n_read, std::min(n_read, f->size - start), f->align, nullptr, nullptr, 0, r.src, skew, r.size, r.n_sub, {} };
++                    for (uint8_t s = 0; s < r.n_sub; ++s) {
++                        p.subs[s] = { r.subs[s].dst_offs, skew + r.subs[s].src_off, r.subs[s].len, r.subs[s].dst };
++                    }
++                    pieces.push_back(p);
++                } else {
++                    for (size_t done = 0; done < r.size; ) {
++                        const size_t offs   = (size_t) (r.src - f->addr) + done;
++                        const size_t skew   = offs & (f->align - 1);
++                        const size_t n      = std::min(r.size - done, wsize - skew);
++                        const size_t n_read = GGML_PAD(skew + n, f->align);
++                        const size_t start  = offs - skew;
++                        piece p = { f->fd, start, n_read, std::min(n_read, f->size - start), f->align, nullptr, r.dst, r.offs + done, r.src + done, skew, n, 1, {} };
++                        p.subs[0] = { r.offs + done, skew, n, r.dst };
++                        pieces.push_back(p);
++                        done += n;
++                    }
++                }
++            }
++            if (pieces.empty()) {
++                run_extra_copies();
++                return;
++            }
++            const size_t count = pieces.size();
++            state.assign(count, 0);
++            {
++                std::lock_guard<std::mutex> lock(mutex);
++                batch_gen++;
++                n_taken_atomic.store(0, std::memory_order_relaxed);
++                n_done_atomic.store(0, std::memory_order_relaxed);
++                n_ready   = count;
++                uma_pass  = true;
++                uma_stage = &st;
++            }
++            cv_work.notify_all();
++            // Overlap cached-expert UMA memcpys on the calling thread with worker NVMe preads.
++            run_extra_copies();
++            {
++                std::unique_lock<std::mutex> lock(mutex);
++                cv_done.wait(lock, [this, count] {
++                    return n_done_atomic.load(std::memory_order_acquire) == count && active_workers == 0;
++                });
++                uma_pass  = false;
++                uma_stage = nullptr;
++                n_ready   = 0;
++            }
++            for (size_t i = 0; i < pieces.size(); ++i) {
++                const piece & p = pieces[i];
++                if (state[i] == 1) {
++                    bytes += p.n;
++                } else {
++                    if (ok) {
++                        LLAMA_LOG_WARN("%s: direct I/O read failed, reading the experts through mmap from now on\n", __func__);
++                        ok = false;
++                    }
++                    for (uint8_t s = 0; s < p.n_sub; ++s) {
++                        const sub_copy & sc = p.subs[s];
++                        memcpy((uint8_t *) sc.dst->data + sc.dst_offs, p.src + sc.src_off - p.skew, sc.len);
++                    }
++                }
++            }
++            return;
++        }
++
++        // discrete / non-UMA staged path (workers are idle between uploads)
++        if (extra_copies != nullptr && !extra_copies->empty()) {
++            if (!already_synced) {
++                ggml_backend_synchronize(backend);
++            }
++            run_extra_copies();
++        }
+         pieces.clear();
+         for (const range & r : ranges) {
++            if (r.n_sub > 0) {
++                copy_range_fallback(backend, r, false);
++                continue;
++            }
+             const file * f = find(r.src, r.size);
+             if (f == nullptr) {
+                 ggml_backend_tensor_set_async(backend, r.dst, r.src, r.offs, r.size);
+@@ -688,15 +1001,18 @@ struct moe_cache_reader {
+                 const size_t n      = std::min(r.size - done, slot_size - skew);
+                 const size_t n_read = GGML_PAD(skew + n, f->align);
+                 const size_t start  = offs - skew;
+-                pieces.push_back({ f->fd, start, n_read, std::min(n_read, f->size - start), f->align, nullptr, r.dst, r.offs + done, r.src + done, skew, n });
++                pieces.push_back({ f->fd, start, n_read, std::min(n_read, f->size - start), f->align, nullptr, r.dst, r.offs + done, r.src + done, skew, n, 0, {} });
+                 done += n;
+             }
+         }
+         {
+             std::lock_guard<std::mutex> lock(mutex);
+             state.assign(pieces.size(), 0);
+-            n_ready = 0;
+-            n_taken = 0;
++            n_ready   = 0;
++            n_taken   = 0;
++            n_done    = 0;
++            uma_pass  = false;
++            uma_stage = nullptr;
+         }
+ 
+         // keep up to n_slots reads in flight, a slot is reused once the upload from it is done
+@@ -937,6 +1253,11 @@ struct llama_moe_cache::impl {
+         int32_t n_used = 0;                 // experts selected per token by the graph, set by build_lookup
+         std::vector<ggml_tensor *> experts; // host expert tensors, in the order of the banks
+         std::vector<std::array<std::vector<float>, LLAMA_MOE_CACHE_SCALE_COUNT>> scales;
++        bool les_packed = false;            // true when all experts share an expert-major LES stride
++        const uint8_t * les_base = nullptr; // min base pointer of the LES expert families
++        size_t les_stride = 0;              // byte stride between consecutive experts
++        size_t les_span = 0;                // byte span covering all families inside one expert
++        std::array<size_t, moe_cache_reader::max_sub_copies> les_offs = {};
+     };
+ 
+     struct binding {
+@@ -977,6 +1298,7 @@ struct llama_moe_cache::impl {
+ 
+     std::unique_ptr<moe_cache_reader> reader;
+     std::vector<moe_cache_reader::range> uploads;
++    std::vector<moe_cache_reader::mem_copy> uma_copies;
+     moe_cache_pins pins;
+ 
+     // LLAMA_MOE_CACHE_TRACE: the selected experts of each slot lookup, for a simulator of the cache
+@@ -1178,7 +1500,7 @@ struct llama_moe_cache::impl {
+             for (size_t ip = 0; ip < g.ref.size(); ++ip) {
+                 const ggml_tensor * t = g.ref[ip];
+                 ggml_tensor * bank = ggml_new_tensor_3d(ctx, t->type, t->ne[0], t->ne[1], g.n_slots + n_zero + 1);
+-                GGML_ASSERT(bank->nb[2] == t->nb[2]);
++                GGML_ASSERT(bank->nb[2] == llama_moe_cache_expert_bytes(t));
+                 ggml_format_name(bank, "moe_cache.%zu.%s", ig, t->name);
+                 g.banks.push_back(bank);
+                 llama_moe_cache_scales scale_banks = {};
+@@ -1331,6 +1653,54 @@ struct llama_moe_cache::impl {
+             // when the unpinned mmap'd experts do not fit in the remaining page cache, read them with direct I/O
+             // close to the limit the page cache still serves most of the misses after the first batches, so mmap stays faster in decode
+             // LLAMA_MOE_CACHE_DIRECT_IO=0/1 turns it off/on
++            // Detect expert-major LES layout per cached layer for coalesced single-pread uploads.
++            size_t max_les_span = 0;
++            size_t n_les_layers = 0;
++            for (layer & l : layers) {
++                if (l.ig < 0 || l.experts.empty() || l.experts.size() > moe_cache_reader::max_sub_copies) {
++                    continue;
++                }
++                const size_t stride = l.experts[0]->nb[2];
++                bool is_les = true;
++                const uint8_t * min_base = (const uint8_t *) l.experts[0]->data;
++                for (const ggml_tensor * t : l.experts) {
++                    const size_t eb = llama_moe_cache_expert_bytes(t);
++                    if (t->nb[2] != stride || t->nb[2] <= eb || t->data == nullptr) {
++                        is_les = false;
++                        break;
++                    }
++                    min_base = std::min(min_base, (const uint8_t *) t->data);
++                }
++                if (!is_les) {
++                    continue;
++                }
++                size_t span = 0;
++                std::array<size_t, moe_cache_reader::max_sub_copies> offs = {};
++                for (size_t ip = 0; ip < l.experts.size(); ++ip) {
++                    const size_t eb  = llama_moe_cache_expert_bytes(l.experts[ip]);
++                    const size_t off = (size_t) ((const uint8_t *) l.experts[ip]->data - min_base);
++                    if (off > stride || eb > stride - off) {
++                        is_les = false;
++                        break;
++                    }
++                    offs[ip] = off;
++                    span = std::max(span, off + eb);
++                }
++                if (is_les) {
++                    l.les_packed = true;
++                    l.les_base   = min_base;
++                    l.les_stride = stride;
++                    l.les_span   = span;
++                    l.les_offs   = offs;
++                    max_les_span = std::max(max_les_span, span);
++                    n_les_layers++;
++                }
++            }
++            if (n_les_layers > 0) {
++                LLAMA_LOG_INFO("llama_moe_cache: LES single-pread active for %zu layers (max expert span %.2f MiB)\n",
++                    n_les_layers, max_les_span/1024.0/1024.0);
++            }
++
+             size_t mapped = 0;
+             for (const layer & l : layers) {
+                 for (const ggml_tensor * t : l.experts) {
+@@ -1338,9 +1708,12 @@ struct llama_moe_cache::impl {
+                         continue;
+                     }
+                     const uint8_t * data = (const uint8_t *) t->data;
++                    const size_t eb = llama_moe_cache_expert_bytes(t);
++                    const size_t total_expert_bytes = eb * (size_t) t->ne[2];
++                    const size_t view_span = t->ne[2] > 0 ? ((size_t) (t->ne[2] - 1) * t->nb[2] + eb) : 0;
+                     for (const auto & m : mappings) {
+-                        if (data >= (const uint8_t *) m.addr && data + ggml_nbytes(t) <= (const uint8_t *) m.addr + m.size) {
+-                            mapped += ggml_nbytes(t);
++                        if (data >= (const uint8_t *) m.addr && data + view_span <= (const uint8_t *) m.addr + m.size) {
++                            mapped += total_expert_bytes;
+                             break;
+                         }
+                     }
+@@ -1370,7 +1743,7 @@ struct llama_moe_cache::impl {
+                             cache_backends.push_back(d.backend);
+                         }
+                     }
+-                    reader = std::make_unique<moe_cache_reader>(model, cache_backends);
++                    reader = std::make_unique<moe_cache_reader>(model, cache_backends, max_les_span);
+                     if (reader->stages.empty()) {
+                         reader.reset();
+                     }
+@@ -1499,6 +1872,20 @@ struct llama_moe_cache::impl {
+         }
+ 
+         ggml_tensor * bank = g.banks[b.ip];
++        if (dst->nb[2] != bank->nb[2]) {
++            return 0;
++        }
++        if (reader && reader->is_direct_uma_shared(backend, bank) && reader->is_direct_uma_shared(backend, dst)) {
++            const size_t copy_bytes = (size_t) n * bank->nb[2];
++            uma_copies.push_back({
++                (uint8_t *) dst->data + (size_t) e * dst->nb[2],
++                (const uint8_t *) bank->data + (size_t) slots[e] * bank->nb[2],
++                copy_bytes,
++            });
++            stats_copy.hits  += n;
++            stats_copy.bytes += copy_bytes;
++            return n;
++        }
+         ggml_reset(ctx_views.get());
+         ggml_tensor * src_view = ggml_view_3d(ctx_views.get(), bank, bank->ne[0], bank->ne[1], n, bank->nb[1], bank->nb[2], slots[e]*bank->nb[2]);
+         ggml_tensor * dst_view = ggml_view_3d(ctx_views.get(), dst,  dst->ne[0],  dst->ne[1],  n, dst->nb[1],  dst->nb[2],  e*dst->nb[2]);
+@@ -1583,39 +1970,85 @@ struct llama_moe_cache::impl {
+             }
+         }
+ 
+-        // upload the missing experts, consecutive experts going to consecutive slots are uploaded together
++        // upload the missing experts: coalesced single-pread for LES expert-major layers,
++        // or run-coalesced family uploads for plain layouts
+         size_t bytes = 0;
+-        for (size_t ip = 0; ip < l.experts.size(); ++ip) {
+-            const ggml_tensor * w    = l.experts[ip];
+-            ggml_tensor       * bank = g.banks[ip];
+-            const size_t expert_size = w->nb[2];
+-            const bool use_reader    = reader && !pins.has(w);
+-            for (size_t i = 0; i < fills.size();) {
+-                size_t n = 1;
+-                while (i + n < fills.size() && fills[i + n].expert == fills[i].expert + (int32_t) n && fills[i + n].slot == fills[i].slot + (int32_t) n) {
+-                    n++;
++        bool les_all_unpinned = l.les_packed && reader && reader->ok;
++        if (les_all_unpinned) {
++            for (const ggml_tensor * w : l.experts) {
++                if (pins.has(w)) {
++                    les_all_unpinned = false;
++                    break;
+                 }
+-                const uint8_t * src = (const uint8_t *) w->data + fills[i].expert*expert_size;
+-                if (use_reader) {
+-                    uploads.push_back({ bank, fills[i].slot*expert_size, src, n*expert_size });
+-                } else {
+-                    ggml_backend_tensor_set_async(backend, bank, src, fills[i].slot*expert_size, n*expert_size);
++            }
++            const auto sit = reader->stages.find(backend);
++            if (sit == reader->stages.end() || !sit->second.direct_uma) {
++                les_all_unpinned = false;
++            }
++        }
++        if (les_all_unpinned) {
++            for (size_t i = 0; i < fills.size(); ++i) {
++                const auto & f = fills[i];
++                moe_cache_reader::range r = {};
++                r.dst   = nullptr;
++                r.offs  = 0;
++                r.src   = l.les_base + (size_t) f.expert * l.les_stride;
++                r.size  = l.les_span;
++                r.n_sub = (uint8_t) l.experts.size();
++                for (size_t ip = 0; ip < l.experts.size(); ++ip) {
++                    ggml_tensor * bank = g.banks[ip];
++                    const size_t expert_size = bank->nb[2];
++                    r.subs[ip] = { (size_t) f.slot * expert_size, l.les_offs[ip], expert_size, bank };
++                    bytes += expert_size;
++                    for (int k = 0; k < LLAMA_MOE_CACHE_SCALE_COUNT; ++k) {
++                        if (ggml_tensor * scale_bank = g.scale_banks[ip][k]) {
++                            const int64_t rows = g.scale_rows[ip][k];
++                            const size_t scale_size = rows*sizeof(float);
++                            ggml_backend_tensor_set_async(backend, scale_bank, l.scales[ip][k].data() + f.expert*rows, f.slot*scale_size, scale_size);
++                            bytes += scale_size;
++                        }
++                    }
+                 }
+-                bytes += n*expert_size;
+-                for (int k = 0; k < LLAMA_MOE_CACHE_SCALE_COUNT; ++k) {
+-                    if (ggml_tensor * scale_bank = g.scale_banks[ip][k]) {
+-                        const int64_t rows = g.scale_rows[ip][k];
+-                        const size_t scale_size = rows*sizeof(float);
+-                        ggml_backend_tensor_set_async(backend, scale_bank, l.scales[ip][k].data() + fills[i].expert*rows, fills[i].slot*scale_size, n*scale_size);
+-                        bytes += n*scale_size;
++                uploads.push_back(r);
++            }
++        } else {
++            for (size_t ip = 0; ip < l.experts.size(); ++ip) {
++                const ggml_tensor * w    = l.experts[ip];
++                ggml_tensor       * bank = g.banks[ip];
++                const size_t expert_size = bank->nb[2];
++                const size_t src_stride  = w->nb[2];
++                const bool contiguous_src = src_stride == expert_size;
++                const bool use_reader    = reader && !pins.has(w);
++                for (size_t i = 0; i < fills.size();) {
++                    size_t n = 1;
++                    if (contiguous_src) {
++                        while (i + n < fills.size() && fills[i + n].expert == fills[i].expert + (int32_t) n && fills[i + n].slot == fills[i].slot + (int32_t) n) {
++                            n++;
++                        }
+                     }
++                    const uint8_t * src = (const uint8_t *) w->data + (size_t) fills[i].expert*src_stride;
++                    if (use_reader) {
++                        uploads.push_back({ bank, (size_t) fills[i].slot*expert_size, src, n*expert_size, 0, {} });
++                    } else {
++                        ggml_backend_tensor_set_async(backend, bank, src, (size_t) fills[i].slot*expert_size, n*expert_size);
++                    }
++                    bytes += n*expert_size;
++                    for (int k = 0; k < LLAMA_MOE_CACHE_SCALE_COUNT; ++k) {
++                        if (ggml_tensor * scale_bank = g.scale_banks[ip][k]) {
++                            const int64_t rows = g.scale_rows[ip][k];
++                            const size_t scale_size = rows*sizeof(float);
++                            ggml_backend_tensor_set_async(backend, scale_bank, l.scales[ip][k].data() + fills[i].expert*rows, fills[i].slot*scale_size, n*scale_size);
++                            bytes += n*scale_size;
++                        }
++                    }
++                    i += n;
+                 }
+-                i += n;
+             }
+         }
+ 
+         if (!uploads.empty()) {
+-            reader->upload(backend, uploads);
++            // Metal was just synchronized when reading the selected expert ids above.
++            reader->upload(backend, uploads, /*already_synced=*/true);
+             uploads.clear();
+         }
+ 
+@@ -1713,6 +2146,12 @@ llama_moe_cache_lookup llama_moe_cache::build_lookup(const llm_graph_context & g
+     // add the lookup now: the transform of a Hadamard-folded expert reads host weights and would start its split first
+     ggml_build_forward_expand(g.gf, slots);
+ 
++    // PR #34973: keep gate and up matmuls adjacent for fusion
++    if (layer.gate_exps && layer.up_exps) {
++        ggml_build_forward_order(g.gf, pimpl->get_experts(layer.gate_exps));
++        ggml_build_forward_order(g.gf, pimpl->get_experts(layer.up_exps));
++    }
++
+     // the misses computed from the host experts, read after the lookup has picked them
+     ggml_tensor * cpu_ids = nullptr;
+     if (cpu_map != nullptr) {
+@@ -1755,14 +2194,15 @@ bool llama_moe_cache::upload_experts(const ggml_tensor * w, ggml_tensor * dst, s
+     if (!pimpl->reader || pimpl->pins.has(w)) {
+         return false;
+     }
+-    pimpl->uploads.push_back({ dst, offset, (const uint8_t *) w->data + offset, size });
++    pimpl->uploads.push_back({ dst, offset, (const uint8_t *) w->data + offset, size, 0, {} });
+     return true;
+ }
+ 
+ void llama_moe_cache::flush_uploads(ggml_backend_t backend) {
+-    if (!pimpl->uploads.empty()) {
+-        pimpl->reader->upload(backend, pimpl->uploads);
++    if (!pimpl->uploads.empty() || !pimpl->uma_copies.empty()) {
++        pimpl->reader->upload(backend, pimpl->uploads, /*already_synced=*/false, &pimpl->uma_copies);
+         pimpl->uploads.clear();
++        pimpl->uma_copies.clear();
+     }
+ }
+ 
+diff --git a/src/models/dflash.cpp b/src/models/dflash.cpp
+--- a/src/models/dflash.cpp
++++ b/src/models/dflash.cpp
+@@ -229,7 +229,19 @@
+         inp.embd_rows = ggml_new_tensor_1d(g.ctx0, GGML_TYPE_I32, g.n_tokens);
+         ggml_set_input(inp.embd_rows);
+ 
+-        return ggml_get_rows(g.ctx0, g.layer_inp_src, inp.embd_rows);
++        ggml_tensor * rows = ggml_get_rows(g.ctx0, g.layer_inp_src, inp.embd_rows);
++
++        // gather on the device of the target buffer, then only the rows are copied when the draft is on another device
++        ggml_backend_dev_t dev_src = ggml_backend_buft_get_device(ggml_backend_buffer_get_type(g.layer_inp_src->buffer));
++        for (int i = 0; i < ggml_backend_sched_get_n_backends(g.sched); ++i) {
++            ggml_backend_t backend = ggml_backend_sched_get_backend(g.sched, i);
++            if (ggml_backend_get_device(backend) == dev_src) {
++                ggml_backend_sched_set_tensor_backend(g.sched, rows, backend);
++                break;
++            }
++        }
++
++        return rows;
+     }
+ 
+     inp.embd = ggml_new_tensor_2d(g.ctx0, GGML_TYPE_F32, n_embd_inp, g.n_tokens);
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index cd9cad7..c06b0ca 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -4,7 +4,19 @@
+ #include "llama-memory-recurrent.h"
+ 
+ #include <algorithm>
++#include <atomic>
++#include <cerrno>
+ #include <cinttypes>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <unordered_map>
++
++#if defined(__APPLE__)
++#include <dispatch/dispatch.h>
++#include <fcntl.h>
++#include <unistd.h>
++#endif
+ 
+ // bad metadata must be catchable: GGML_ASSERT aborts the whole process
+ static void qwen4exp_require_nonzero(const llama_model_loader & ml, llm_kv kid, uint32_t value) {
+@@ -476,8 +488,22 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
+     }
+ 
+     // when PLE rows are lazily prefetched in set_input(), defer the gather until the first PLE layer
+-    // so that madvise/PrefetchVirtualMemory overlaps with the preceding layers instead of stalling op 0
+-    const bool defer_ple = hparams.ple_n_heads > 0 && model.can_prefetch.count(model.per_layer_tok_embd) > 0;
++    // unless the 32 MiB host-side hot-row PLE cache keeps the input tensor F32 on the primary split
++    bool use_ple_cache = false;
++#if defined(__APPLE__)
++    {
++        const char * env = getenv("LLAMA_PLE_CACHE");
++        const bool ple_cache_on = env == nullptr || *env == '\0' || atoi(env) != 0;
++        ggml_tensor * ple = model.per_layer_tok_embd;
++        if (ple_cache_on && ple != nullptr && model.can_prefetch.count(ple) > 0) {
++            const auto * traits = ggml_get_type_traits(ple->type);
++            use_ple_cache = traits != nullptr && traits->to_float != nullptr &&
++                ple->ne[0] == hparams.ple_head_dim &&
++                ple->nb[1] == ggml_row_size(ple->type, ple->ne[0]);
++        }
++    }
++#endif
++    const bool defer_ple = !use_ple_cache && hparams.ple_n_heads > 0 && model.can_prefetch.count(model.per_layer_tok_embd) > 0;
+ 
+     ggml_tensor * ple_emb = nullptr;
+     if (hparams.ple_n_heads > 0 && !defer_ple) {
+@@ -509,7 +535,9 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
+     ggml_build_forward_expand(gf, res_hc);
+ 
+     for (int il = 0; il < n_layer; ++il) {
+-        if ((size_t) il < cparams.embeddings_layer_inp.size() && cparams.embeddings_layer_inp[il]) {
++        const bool tap_layer_inp = (size_t) il < cparams.embeddings_layer_inp.size() && cparams.embeddings_layer_inp[il];
++
++        if (tap_layer_inp && !cparams.embeddings_layer_inp_attn) {
+             res->t_layer_inp[il] = hc_stream_mean(ctx0, res_hc);
+             cb(res->t_layer_inp[il], "layer_inp", il);
+             ggml_build_forward_expand(gf, res->t_layer_inp[il]);
+@@ -535,6 +563,11 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
+                 il);
+         ggml_tensor * cur = attn_mix.cur;
+ 
++        if (tap_layer_inp && cparams.embeddings_layer_inp_attn) {
++            res->t_layer_inp[il] = cur;
++            cb(res->t_layer_inp[il], "layer_inp", il);
++        }
++
+         ggml_build_forward_expand(gf, cur);
+ 
+         if (hparams.is_recr(il)) {
+@@ -1071,7 +1104,6 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
+         ggml_element_size(Qcur_full) * n_embd_head * 2,
+         ggml_element_size(Qcur_full) * n_embd_head * 2 * n_head,
+         ggml_element_size(Qcur_full) * n_embd_head);
+-    gate = ggml_cont_2d(ctx0, gate, n_embd_head * n_head, n_tokens);
+     cb(gate, "gate_reshaped", il);
+ 
+     Vcur = ggml_reshape_3d(ctx0, Vcur, n_embd_head, n_head_kv, n_tokens);
+@@ -1095,10 +1127,14 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
+     }
+     cb(cur, "attn_pregate", il);
+ 
++    // the sigmoid reads the strided gate view in place: gate the attention output per head
++    cur = ggml_reshape_3d(ctx0, cur, n_embd_head, n_head, n_tokens);
++
+     ggml_tensor * gate_sigmoid = ggml_sigmoid(ctx0, gate);
+     cb(gate_sigmoid, "gate_sigmoid", il);
+ 
+     cur = ggml_mul(ctx0, cur, gate_sigmoid);
++    cur = ggml_reshape_2d(ctx0, cur, n_embd_head * n_head, n_tokens);
+     cb(cur, "attn_gated", il);
+ 
+     cur = build_lora_mm(model.layers[il].wo, cur);
+@@ -1299,28 +1335,304 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_ffn(ggml_tensor * cur, co
+ //   mixed_n = (t[p]*m[0]) ^ ... ^ (t[p-n+1]*m[n-1]);  row = mixed_n % vocab[h] + offset[h]
+ // The hash runs host-side because ggml has no int64 and no xor. EOS resets the window.
+ 
++// Optional 32 MiB hot-row CLOCK LRU cache for lazy-mmap PLE tables on Apple Silicon.
++// Reads missing quantized rows via F_NOCACHE pread(), dequantizes host-side to F32, and uploads a single
++// host-filled F32 tensor so the graph avoids CPU ggml_get_rows and its GPU->CPU->GPU split.
++static bool qwen4exp_ple_cache_enabled() {
++    static const bool enabled = []() {
++        const char * env = getenv("LLAMA_PLE_CACHE");
++        return env == nullptr || *env == '\0' || atoi(env) != 0;
++    }();
++    return enabled;
++}
++
++#if defined(__APPLE__)
++struct qwen4exp_ple_row_cache {
++    static constexpr size_t max_bytes = 32ull * 1024 * 1024;
++
++    std::mutex mutex;
++    const void * base_ptr   = nullptr;
++    ggml_type    type       = GGML_TYPE_COUNT;
++    int64_t      row_elems  = 0;
++    int64_t      n_rows     = 0;
++    size_t       row_bytes  = 0;
++    size_t       file_size  = 0;
++    size_t       base_offs  = 0;
++    size_t       page_size  = 16384;
++    std::string  path;
++    int          fd         = -1;
++    bool         ok         = false;
++
++    size_t n_slots    = 0;
++    size_t clock_hand = 0;
++    std::vector<uint8_t> data;
++    std::vector<int32_t> slot_row;
++    std::vector<uint8_t> ref_bit;
++    std::unordered_map<int32_t, int32_t> row_to_slot;
++    std::atomic<uint64_t> hits{0};
++    std::atomic<uint64_t> misses{0};
++    std::atomic<uint64_t> total_us{0};
++
++    ~qwen4exp_ple_row_cache() {
++        if (fd >= 0) {
++            close(fd);
++            fd = -1;
++        }
++    }
++
++    static qwen4exp_ple_row_cache & instance() {
++        static qwen4exp_ple_row_cache c;
++        return c;
++    }
++
++    bool ensure_init_locked(const llama_model & model, const ggml_tensor * ple) {
++        if (ple == nullptr || ple->data == nullptr || ple->ne[0] <= 0 || ple->ne[1] <= 0) {
++            return false;
++        }
++        const auto * traits = ggml_get_type_traits(ple->type);
++        if (traits == nullptr || traits->to_float == nullptr) {
++            return false;
++        }
++        const size_t expected_rb = ggml_row_size(ple->type, ple->ne[0]);
++        if (expected_rb == 0 || ple->nb[1] != expected_rb || expected_rb > max_bytes) {
++            return false;
++        }
++
++        const auto mappings = model.get_mappings();
++        const uint8_t * ptr = (const uint8_t *) ple->data;
++        const size_t total_bytes = (size_t) ple->ne[1] * expected_rb;
++        const llama_model::mapping * found = nullptr;
++        for (const auto & m : mappings) {
++            const uint8_t * maddr = (const uint8_t *) m.addr;
++            if (ptr >= maddr && ptr + total_bytes <= maddr + m.size) {
++                found = &m;
++                break;
++            }
++        }
++        if (found == nullptr) {
++            return false;
++        }
++
++        if (ok && base_ptr == ple->data && type == ple->type && row_elems == ple->ne[0] &&
++            n_rows == ple->ne[1] && row_bytes == expected_rb &&
++            file_size == found->size && path == found->path && fd >= 0) {
++            return true;
++        }
++
++        if (fd >= 0) {
++            close(fd);
++            fd = -1;
++        }
++        ok = false;
++
++        int new_fd = open(found->path.c_str(), O_RDONLY);
++        if (new_fd < 0) {
++            return false;
++        }
++        if (fcntl(new_fd, F_NOCACHE, 1) == -1) {
++            close(new_fd);
++            return false;
++        }
++
++        const size_t ps = (size_t) sysconf(_SC_PAGESIZE);
++        page_size  = ps > 0 ? ps : 16384;
++        fd         = new_fd;
++        base_ptr   = ple->data;
++        type       = ple->type;
++        row_elems  = ple->ne[0];
++        n_rows     = ple->ne[1];
++        row_bytes  = expected_rb;
++        file_size  = found->size;
++        base_offs  = (size_t) (ptr - (const uint8_t *) found->addr);
++        path       = found->path;
++        n_slots    = std::max<size_t>(1, max_bytes / row_bytes);
++        clock_hand = 0;
++        data.assign(n_slots * row_bytes, 0);
++        slot_row.assign(n_slots, -1);
++        ref_bit.assign(n_slots, 0);
++        row_to_slot.clear();
++        row_to_slot.reserve(std::min<size_t>(n_slots, 65536));
++        ok = true;
++        LLAMA_LOG_INFO("qwen4exp ple_cache: %zu slots (%.1f MiB, row_bytes=%zu, type=%s)\n",
++                n_slots, (double) (n_slots * row_bytes) / (1024.0 * 1024.0), row_bytes, ggml_type_name(type));
++        return true;
++    }
++
++    int32_t alloc_slot_locked(int32_t row) {
++        for (;;) {
++            if (slot_row[clock_hand] < 0) {
++                const int32_t s = (int32_t) clock_hand;
++                clock_hand = (clock_hand + 1) % n_slots;
++                slot_row[s] = row;
++                ref_bit[s]  = 1;
++                row_to_slot[row] = s;
++                return s;
++            }
++            if (ref_bit[clock_hand]) {
++                ref_bit[clock_hand] = 0;
++                clock_hand = (clock_hand + 1) % n_slots;
++            } else {
++                const int32_t s = (int32_t) clock_hand;
++                clock_hand = (clock_hand + 1) % n_slots;
++                row_to_slot.erase(slot_row[s]);
++                slot_row[s] = row;
++                ref_bit[s]  = 1;
++                row_to_slot[row] = s;
++                return s;
++            }
++        }
++    }
++
++    struct read_ctx {
++        int fd;
++        size_t base_offs;
++        size_t file_size;
++        size_t row_bytes;
++        size_t page_size;
++        const int32_t * miss_rows;
++        uint8_t * dst_buf;
++        std::atomic<bool> failed;
++    };
++
++    static void read_one_fn(void * vctx, size_t i) {
++        read_ctx * rc = (read_ctx *) vctx;
++        const size_t offs   = rc->base_offs + (size_t) rc->miss_rows[i] * rc->row_bytes;
++        const size_t skew   = offs & (rc->page_size - 1);
++        const size_t start  = offs - skew;
++        const size_t n_need = skew + rc->row_bytes;
++        const size_t n_read = std::min(GGML_PAD(n_need, rc->page_size), rc->file_size - start);
++        if (n_read < n_need) {
++            rc->failed.store(true, std::memory_order_relaxed);
++            return;
++        }
++        alignas(16) uint8_t stack_buf[32768];
++        std::vector<uint8_t> heap_buf;
++        uint8_t * tmp = stack_buf;
++        if (n_read > sizeof(stack_buf)) {
++            heap_buf.resize(n_read);
++            tmp = heap_buf.data();
++        }
++        size_t done = 0;
++        while (done < n_need) {
++            const ssize_t n = pread(rc->fd, tmp + done, n_read - done, (off_t) (start + done));
++            if (n < 0 && errno == EINTR) {
++                continue;
++            }
++            if (n <= 0) {
++                rc->failed.store(true, std::memory_order_relaxed);
++                return;
++            }
++            done += (size_t) n;
++        }
++        memcpy(rc->dst_buf + i * rc->row_bytes, tmp + skew, rc->row_bytes);
++    }
++
++    bool fetch_and_dequant(const llama_model & model, const ggml_tensor * ple, const int32_t * idx, size_t count, float scale, std::vector<float> & out_f32) {
++        const int64_t t0 = ggml_time_us();
++        std::lock_guard<std::mutex> lock(mutex);
++        if (!ensure_init_locked(model, ple)) {
++            return false;
++        }
++
++        std::vector<int32_t> miss_rows;
++        miss_rows.reserve(count);
++        for (size_t i = 0; i < count; ++i) {
++            const int32_t r = idx[i];
++            if (r < 0 || r >= n_rows) {
++                return false;
++            }
++            const auto it = row_to_slot.find(r);
++            if (it != row_to_slot.end()) {
++                ref_bit[it->second] = 1;
++                hits.fetch_add(1, std::memory_order_relaxed);
++            } else {
++                misses.fetch_add(1, std::memory_order_relaxed);
++                miss_rows.push_back(r);
++            }
++        }
++        std::vector<uint8_t> fetched;
++        if (!miss_rows.empty()) {
++            std::sort(miss_rows.begin(), miss_rows.end());
++            miss_rows.erase(std::unique(miss_rows.begin(), miss_rows.end()), miss_rows.end());
++
++            fetched.resize(miss_rows.size() * row_bytes);
++            read_ctx rc { fd, base_offs, file_size, row_bytes, page_size, miss_rows.data(), fetched.data(), false };
++            if (miss_rows.size() >= 2) {
++                dispatch_apply_f(miss_rows.size(), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), &rc, read_one_fn);
++            } else {
++                for (size_t i = 0; i < miss_rows.size(); ++i) {
++                    read_one_fn(&rc, i);
++                }
++            }
++            if (rc.failed.load(std::memory_order_relaxed)) {
++                total_us.fetch_add((uint64_t) std::max<int64_t>(0, ggml_time_us() - t0), std::memory_order_relaxed);
++                return false;
++            }
++            for (size_t i = 0; i < miss_rows.size(); ++i) {
++                const int32_t r = miss_rows[i];
++                const int32_t s = alloc_slot_locked(r);
++                memcpy(data.data() + (size_t) s * row_bytes, fetched.data() + i * row_bytes, row_bytes);
++            }
++        }
++
++        const auto * traits = ggml_get_type_traits(type);
++        out_f32.resize(count * (size_t) row_elems);
++        for (size_t i = 0; i < count; ++i) {
++            const uint8_t * src_row = nullptr;
++            const auto it = row_to_slot.find(idx[i]);
++            if (it != row_to_slot.end()) {
++                src_row = data.data() + (size_t) it->second * row_bytes;
++            } else if (!miss_rows.empty()) {
++                const auto mit = std::lower_bound(miss_rows.begin(), miss_rows.end(), idx[i]);
++                if (mit != miss_rows.end() && *mit == idx[i]) {
++                    src_row = fetched.data() + (size_t) (mit - miss_rows.begin()) * row_bytes;
++                }
++            }
++            if (src_row == nullptr) {
++                total_us.fetch_add((uint64_t) std::max<int64_t>(0, ggml_time_us() - t0), std::memory_order_relaxed);
++                return false;
++            }
++            float * dst = out_f32.data() + i * (size_t) row_elems;
++            traits->to_float(src_row, dst, row_elems);
++            if (scale != 1.0f) {
++                for (int64_t j = 0; j < row_elems; ++j) {
++                    dst[j] *= scale;
++                }
++            }
++        }
++        total_us.fetch_add((uint64_t) std::max<int64_t>(0, ggml_time_us() - t0), std::memory_order_relaxed);
++        return true;
++    }
++};
++#endif
++
+ class llm_graph_input_qwen4exp_ple : public llm_graph_input_i {
+ public:
+     llm_graph_input_qwen4exp_ple(const llama_model & model,
+-                        const llama_kv_cache_context * mctx) : model(model), mctx(mctx) {}
++                        const llama_kv_cache_context * mctx,
++                        bool use_cache) : model(model), mctx(mctx), use_cache(use_cache) {}
+     virtual ~llm_graph_input_qwen4exp_ple() = default;
+ 
+     void set_input(const llama_ubatch * ubatch) override;
+ 
+     bool can_reuse(const llm_graph_params & params) override {
+         mctx = static_cast<const llama_memory_hybrid_idx_context *>(params.mctx)->get_attn();
+-        return rows->ne[0] == (int64_t) model.hparams.ple_n_heads * params.ubatch.n_tokens;
++        const int64_t need = (int64_t) model.hparams.ple_n_heads * params.ubatch.n_tokens;
++        return use_cache ? (emb_f32 != nullptr && emb_f32->ne[1] == need) : (rows != nullptr && rows->ne[0] == need);
+     }
+ 
+-    ggml_tensor * rows = nullptr;   // I32 [ple_n_heads * n_tokens]
++    ggml_tensor * rows    = nullptr; // I32 [ple_n_heads * n_tokens] (fallback get_rows path)
++    ggml_tensor * emb_f32 = nullptr; // F32 [ple_head_dim, ple_n_heads * n_tokens] (cached host path)
+ 
+     const llama_model & model;
+ 
+     // the predecessor tokens live in the attention KV cells (ext.tok)
+     const llama_kv_cache_context * mctx;
++    bool use_cache = false;
+ 
+     // scratch, reused across set_input() calls
+     std::vector<llama_token> prev;
++    std::vector<float>       emb_buf;
+ };
+ 
+ void llm_graph_input_qwen4exp_ple::set_input(const llama_ubatch * ubatch) {
+@@ -1384,6 +1696,30 @@ void llm_graph_input_qwen4exp_ple::set_input(const llama_ubatch * ubatch) {
+         }
+     }
+ 
++    if (use_cache) {
++        const float scale = model.per_layer_tok_embd_s ? model.per_layer_tok_embd_scale : 1.0f;
++#if defined(__APPLE__)
++        if (qwen4exp_ple_row_cache::instance().fetch_and_dequant(model, model.per_layer_tok_embd, idx.data(), idx.size(), scale, emb_buf)) {
++            ggml_backend_tensor_set(emb_f32, emb_buf.data(), 0, emb_buf.size() * sizeof(float));
++            return;
++        }
++#endif
++        ggml_tensor * ple = model.per_layer_tok_embd;
++        const auto * traits = ggml_get_type_traits(ple->type);
++        emb_buf.resize(idx.size() * (size_t) ple->ne[0]);
++        for (size_t i = 0; i < idx.size(); ++i) {
++            float * dst = emb_buf.data() + i * (size_t) ple->ne[0];
++            traits->to_float((const uint8_t *) ple->data + (size_t) idx[i] * ple->nb[1], dst, ple->ne[0]);
++            if (scale != 1.0f) {
++                for (int64_t j = 0; j < ple->ne[0]; ++j) {
++                    dst[j] *= scale;
++                }
++            }
++        }
++        ggml_backend_tensor_set(emb_f32, emb_buf.data(), 0, emb_buf.size() * sizeof(float));
++        return;
++    }
++
+     {
+         ggml_tensor * ple = model.per_layer_tok_embd;
+ 
+@@ -1435,18 +1771,37 @@ ggml_tensor * llama_model_qwen4exp::graph::build_inp_ple(
+         const llama_memory_hybrid_idx_context * mctx_hyb) {
+     const int64_t n_heads = hparams.ple_n_heads;
+ 
+-    // the attention cells see every ubatch regardless of the layer types
+-    auto ple_inp = std::make_unique<llm_graph_input_qwen4exp_ple>(model, mctx_hyb->get_attn());
+-
+-    ple_inp->rows = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_heads * n_tokens);
+-    ggml_set_input(ple_inp->rows);
+-    ggml_tensor * rows = ple_inp->rows;
+-    res->add_input(std::move(ple_inp));
++    bool use_cache = false;
++#if defined(__APPLE__)
++    ggml_tensor * ple = model.per_layer_tok_embd;
++    if (ple != nullptr && model.can_prefetch.count(ple) > 0 && qwen4exp_ple_cache_enabled()) {
++        const auto * traits = ggml_get_type_traits(ple->type);
++        use_cache = traits != nullptr && traits->to_float != nullptr &&
++            ple->ne[0] == hparams.ple_head_dim &&
++            ple->nb[1] == ggml_row_size(ple->type, ple->ne[0]);
++    }
++#endif
+ 
+-    // gather then flatten the heads: get_rows lays the head dimension out slowest, as the reference does
+-    ggml_tensor * emb = ggml_get_rows(ctx0, model.per_layer_tok_embd, rows);
+-    if (model.per_layer_tok_embd_s) {
+-        emb = ggml_scale(ctx0, emb, model.per_layer_tok_embd_scale);
++    // the attention cells see every ubatch regardless of the layer types
++    auto ple_inp = std::make_unique<llm_graph_input_qwen4exp_ple>(model, mctx_hyb->get_attn(), use_cache);
++
++    ggml_tensor * emb = nullptr;
++    if (use_cache) {
++        ple_inp->emb_f32 = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hparams.ple_head_dim, n_heads * n_tokens);
++        ggml_set_input(ple_inp->emb_f32);
++        emb = ple_inp->emb_f32;
++        res->add_input(std::move(ple_inp));
++    } else {
++        ple_inp->rows = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_heads * n_tokens);
++        ggml_set_input(ple_inp->rows);
++        ggml_tensor * rows = ple_inp->rows;
++        res->add_input(std::move(ple_inp));
++
++        // gather then flatten the heads: get_rows lays the head dimension out slowest, as the reference does
++        emb = ggml_get_rows(ctx0, model.per_layer_tok_embd, rows);
++        if (model.per_layer_tok_embd_s) {
++            emb = ggml_scale(ctx0, emb, model.per_layer_tok_embd_scale);
++        }
+     }
+     emb = ggml_reshape_2d(ctx0, emb, hparams.ple_head_dim * n_heads, n_tokens);
+     cb(emb, "ple_embd", -1);
+@@ -1494,8 +1849,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_ple(
+             model.layers[il].ple_norm_conv);
+     normalized = ggml_reshape_2d(ctx0, normalized, hc_dim, n_tokens);
+ 
+-    // depthwise causal conv, dilated by the n-gram size, as a sum of shifted copies
+-    // ggml_conv_1d_dw is documented as unreliable:
++    // depthwise causal conv, dilated by the n-gram size:
+     //   out[c, t] = sum_k w[k, c] * x[c, t - (K-1-k)*dilation]
+     // The history of the earlier ubatches is prepended, so a chunked prefill matches a single-shot one.
+     const int64_t kern = hparams.ple_conv_kernel;
+@@ -1513,13 +1867,26 @@ ggml_tensor * llama_model_qwen4exp::graph::build_ple(
+ 
+     ggml_tensor * w = model.layers[il].ple_conv1d;
+ 
+-    ggml_tensor * padded2 = ggml_reshape_3d(ctx0, padded, padded->ne[0], 1, hc_dim * n_seqs);
+-    ggml_tensor * kshape = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, kern, 1);
+-    ggml_tensor * im = ggml_im2col(ctx0, kshape, padded2, 1, 0, 0, 0, dil, 0, false, GGML_TYPE_F32);
+-    ggml_tensor * x = ggml_reshape_4d(ctx0, im, kern, n_seq_tokens, hc_dim, n_seqs);
+-    ggml_tensor * y = ggml_mul_mat(ctx0, w, x);
+-    y = ggml_cont(ctx0, ggml_permute(ctx0, y, 2, 1, 0, 3));
+-    ggml_tensor * conv_out = ggml_reshape_3d(ctx0, y, hc_dim, n_seq_tokens, n_seqs);
++    ggml_tensor * conv_out;
++    if (cparams.fused_conv_2d_dw) {
++        // each channel is an image of one row, so the direct depthwise conv does the whole convolution in one op
++        ggml_tensor * img = ggml_reshape_4d(ctx0, padded, padded->ne[0], 1, hc_dim, n_seqs);
++        ggml_tensor * knl = ggml_reshape_4d(ctx0, w, kern, 1, 1, hc_dim);
++        ggml_tensor * y   = ggml_conv_2d_dw_direct(ctx0, knl, img, 1, 1, 0, 0, dil, 1);
++        res->add_fused_node({LLM_FUSED_OP_CONV_2D_DW, y, il});
++
++        // [n_seq_tokens, hc_dim, n_seqs] -> [hc_dim, n_seq_tokens, n_seqs]
++        conv_out = ggml_cont(ctx0, ggml_transpose(ctx0, ggml_reshape_3d(ctx0, y, n_seq_tokens, hc_dim, n_seqs)));
++    } else {
++        // some backends have no dilated depthwise conv, so they keep the im2col + mul_mat form
++        ggml_tensor * padded2 = ggml_reshape_3d(ctx0, padded, padded->ne[0], 1, hc_dim * n_seqs);
++        ggml_tensor * kshape = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, kern, 1);
++        ggml_tensor * im = ggml_im2col(ctx0, kshape, padded2, 1, 0, 0, 0, dil, 0, false, GGML_TYPE_F32);
++        ggml_tensor * x = ggml_reshape_4d(ctx0, im, kern, n_seq_tokens, hc_dim, n_seqs);
++        ggml_tensor * y = ggml_mul_mat(ctx0, w, x);
++        y = ggml_cont(ctx0, ggml_permute(ctx0, y, 2, 1, 0, 3));
++        conv_out = ggml_reshape_3d(ctx0, y, hc_dim, n_seq_tokens, n_seqs);
++    }
+ 
+     conv_out = ggml_silu(ctx0, conv_out);
+     conv_out = ggml_reshape_3d(ctx0, conv_out, n_embd, hc, n_tokens);
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index 4406399..1b25759 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -54,6 +54,7 @@ enum llm_fused_op {
+     LLM_FUSED_OP_DSV4_HC_COMB,
+     LLM_FUSED_OP_DSV4_HC_POST,
+     LLM_FUSED_OP_TOP_K_MASK,
++    LLM_FUSED_OP_CONV_2D_DW,
+ };
+ 
+ enum llm_ffn_op_type : int {

@@ -46,8 +46,15 @@ les_patch="${repository_root}/Patches/llama.cpp-b13145-les-inplace.patch"
 # llama_sampler_penalties_apply. (Metal 4 tensor16 kernels were reverted after
 # build 158 showed mul_mv_mma outperforming them on iPhone 18 Pro.)
 tensor16_patch="${repository_root}/Patches/llama.cpp-b13145-metal4-tensor16-fast-penalties.patch"
+# Qwen4 performance pack: upstream PRs #33695 (DFlash2 attn_input tap), #35642
+# (target-device feature gather), #34973 (MoE cache Gate/Up/SwiGLU fusion),
+# #34961 (Apple vm_statistics64 speculative page fix), #35118 (strided attn
+# gate), #34822 (Metal 4-row k-quant MUL_MAT_ID), #34164 (PLE direct depthwise
+# conv + BF16 Metal), plus Apple UMA zero-blit direct-write moe_cache_reader
+# and LES expert-major single-pread MoE cache integration.
+qwen4_perf_patch="${repository_root}/Patches/llama.cpp-b13145-qwen4-perf.patch"
 commit="efa8709c5421c9c9303aeab8e3a30efa5534c118"
-release="b13145+ptq1_0+apple-moe-prefill+les-inplace+fast-penalties"
+release="b13145+ptq1_0+apple-moe-prefill+les-inplace+fast-penalties+qwen4-perf"
 source_sha256="af90706edad17f268e2213bd59de7ac8de953df4fde6f8755ef217f13d36ced4"
 cache_dir="${repository_root}/build/qwen4-port/cache"
 tree="${QWEN4_TREE:-${repository_root}/build/qwen4-port/llama.cpp}"
@@ -64,7 +71,7 @@ check_tree() {
     echo "error: $tree does not carry the PTQ1_0 patch; run with --from-scratch" >&2
     exit 1
   }
-  git -C "$tree" apply --reverse --check "$perf_patch" >/dev/null 2>&1 || {
+  git -C "$tree" apply --reverse --check --exclude='src/llama-moe-cache.cpp' --exclude='src/models/qwen4exp.cpp' "$perf_patch" >/dev/null 2>&1 || {
     echo "error: $tree does not carry the b13145 Apple MoE/prefill patch; run with --from-scratch" >&2
     exit 1
   }
@@ -82,6 +89,26 @@ check_tree() {
   }
   git -C "$tree" apply --reverse --check "$tensor16_patch" >/dev/null 2>&1 || {
     echo "error: $tree does not carry the fast-penalties patch; run with --from-scratch" >&2
+    exit 1
+  }
+  git -C "$tree" apply --reverse --check "$qwen4_perf_patch" >/dev/null 2>&1 || {
+    echo "error: $tree does not carry the qwen4-perf patch; run with --from-scratch" >&2
+    exit 1
+  }
+  grep -q 'llama_set_embeddings_layer_inp_attn' "${tree}/src/llama-ext.h" || {
+    echo "error: src/llama-ext.h is missing llama_set_embeddings_layer_inp_attn" >&2
+    exit 1
+  }
+  grep -q 'direct_uma' "${tree}/src/llama-moe-cache.cpp" || {
+    echo "error: src/llama-moe-cache.cpp is missing direct_uma zero-blit reader" >&2
+    exit 1
+  }
+  grep -q 'N_R0_ID_Q4_K' "${tree}/ggml/src/ggml-metal/ggml-metal-impl.h" || {
+    echo "error: ggml-metal-impl.h is missing N_R0_ID_Q4_K (#34822)" >&2
+    exit 1
+  }
+  grep -q 'defer_ple' "${tree}/src/models/qwen4exp.cpp" || {
+    echo "error: src/models/qwen4exp.cpp is missing defer_ple (PR #34015)" >&2
     exit 1
   }
   grep -q 'direct_indexed' "${tree}/src/llama-sampler.cpp" || {
@@ -156,6 +183,10 @@ check_artifact() {
     echo "error: shipped device slice is missing _tokai_spec_has_metal4_tensor" >&2
     exit 1
   }
+  xcrun nm -gU "${xcf}/ios-arm64/llama.framework/llama" 2>/dev/null | grep 'llama_set_embeddings_layer_inp_attn' >/dev/null || {
+    echo "error: shipped device slice is missing llama_set_embeddings_layer_inp_attn" >&2
+    exit 1
+  }
   [[ -f "${dest}/runtime-version.json" ]] || {
     echo "error: missing runtime stamp ${dest}/runtime-version.json" >&2
     exit 1
@@ -176,6 +207,7 @@ checks = {
     "shim_patch": "shim_patch_sha256",
     "les_patch": "les_patch_sha256",
     "tensor16_patch": "tensor16_patch_sha256",
+    "qwen4_perf_patch": "qwen4_perf_patch_sha256",
 }
 for key, sha_key in checks.items():
     rel = stamp.get(key)
@@ -196,13 +228,14 @@ PY
 }
 
 write_stamp() {
-  local sha perf_sha wait_sha shim_sha les_sha tensor16_sha
+  local sha perf_sha wait_sha shim_sha les_sha tensor16_sha qwen4_perf_sha
   sha="$(shasum -a 256 "$patch" | cut -d' ' -f1)"
   perf_sha="$(shasum -a 256 "$perf_patch" | cut -d' ' -f1)"
   wait_sha="$(shasum -a 256 "$wait_patch" | cut -d' ' -f1)"
   shim_sha="$(shasum -a 256 "$shim_patch" | cut -d' ' -f1)"
   les_sha="$(shasum -a 256 "$les_patch" | cut -d' ' -f1)"
   tensor16_sha="$(shasum -a 256 "$tensor16_patch" | cut -d' ' -f1)"
+  qwen4_perf_sha="$(shasum -a 256 "$qwen4_perf_patch" | cut -d' ' -f1)"
   mkdir -p "$dest"
   cat > "${dest}/runtime-version.json" <<EOF
 {
@@ -221,7 +254,9 @@ write_stamp() {
   "les_patch": "Patches/llama.cpp-b13145-les-inplace.patch",
   "les_patch_sha256": "${les_sha}",
   "tensor16_patch": "Patches/llama.cpp-b13145-metal4-tensor16-fast-penalties.patch",
-  "tensor16_patch_sha256": "${tensor16_sha}"
+  "tensor16_patch_sha256": "${tensor16_sha}",
+  "qwen4_perf_patch": "Patches/llama.cpp-b13145-qwen4-perf.patch",
+  "qwen4_perf_patch_sha256": "${qwen4_perf_sha}"
 }
 EOF
 }
@@ -266,6 +301,8 @@ fresh_tree() {
   git -C "$tree" apply "$les_patch"
   echo "==> Applying direct-indexed fast-penalties patch"
   git -C "$tree" apply "$tensor16_patch"
+  echo "==> Applying Qwen4 perf patch (#33695, #35642, #34973, #34961, #35118, #34822, #34164, UMA zero-blit, LES single-pread)"
+  git -C "$tree" apply "$qwen4_perf_patch"
 }
 
 case "${1:-}" in
@@ -289,6 +326,7 @@ check_tree
 [[ -f "$shim_patch" ]] || { echo "error: patch is missing: $shim_patch" >&2; exit 1; }
 [[ -f "$les_patch" ]] || { echo "error: patch is missing: $les_patch" >&2; exit 1; }
 [[ -f "$tensor16_patch" ]] || { echo "error: patch is missing: $tensor16_patch" >&2; exit 1; }
+[[ -f "$qwen4_perf_patch" ]] || { echo "error: patch is missing: $qwen4_perf_patch" >&2; exit 1; }
 
 echo "==> Building iOS device and simulator slices"
 (cd "$tree" && ./build-xcframework.sh ios-sim ios-device)

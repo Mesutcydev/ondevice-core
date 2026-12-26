@@ -448,19 +448,20 @@ enum GGUFPerformanceTuning {
         minimumHeadroom: Int64,
         spareMetal: Int64,
         physicalRAM: Int64 = MemoryAdvisor.deviceTotalRAM,
-        overrideMiB: Int64 = 0
+        overrideMiB: Int64 = 0,
+        dflash2Active: Bool = false
     ) -> Int {
         guard isHybridMoE, moeExpertsOnCPU else { return 0 }
-        let spareRAM = availableMemory - minimumHeadroom
-        guard spareRAM > 0, spareMetal > 0 else { return 0 }
+        // Reserve 512 MiB for DFlash2 drafter weights (229 MiB), KV cache,
+        // 5-layer feature tap, and `n_rs_seq = 8` Gated DeltaNet rollback states.
+        let drafterReserve: Int64 = dflash2Active ? 512 * 1_024 * 1_024 : 0
+        let spareRAM = availableMemory - minimumHeadroom - drafterReserve
+        let effectiveSpareMetal = spareMetal - drafterReserve
+        guard spareRAM > 0, effectiveSpareMetal > 0 else { return 0 }
         let minUseful: Int64 = 256 * 1_024 * 1_024
-        // 3/4 of spare — the sibling app's measured sweet spot on this same
-        // model (2.88 GiB cache → 10.29 tok/s on a 12 GB iPhone). Auto and
-        // manual budgets both stay inside this envelope and the per-device
-        // cap below (the old 1 GiB auto floor could exceed the envelope when
-        // spare RAM was tight). The bridge still drops to 0 automatically if
-        // context init or the warm-up decode refuses the budget.
-        let envelope = min(spareRAM * 3 / 4, spareMetal * 3 / 4)
+        // 7/8 of spare — aggressive cache sizing backed by LlamaCppBridge's
+        // automatic half-size retry if Metal refuses the initial allocation.
+        let envelope = min(spareRAM * 7 / 8, effectiveSpareMetal * 7 / 8)
         guard envelope >= minUseful else { return 0 }
         let cap: Int64
         if physicalRAM >= 24_000_000_000 {
@@ -468,10 +469,10 @@ enum GGUFPerformanceTuning {
         } else if physicalRAM >= 16_000_000_000 {
             cap = 4_096 * 1_024 * 1_024
         } else if physicalRAM >= 11_000_000_000 {
-            // 12 GB iPhone measured 2.9 GB peak footprint with a 2 GiB
-            // cache (~3.5 GB free of the 6.44 GB limit); 3.25 GiB keeps
-            // ~2.2+ GB jetsam headroom while pushing expert hit rate up.
-            cap = 3_328 * 1_024 * 1_024
+            // 12 GB iPhone cap: 3,840 MiB plain (verified clean on xoxo7 with
+            // 0.96 GiB free), 3,328 MiB with DFlash2 active to stay well below
+            // the measured 2,816–3,072 MiB jetsam cliff on Q8_0-trunk models.
+            cap = (dflash2Active ? 3_328 : 3_840) * 1_024 * 1_024
         } else {
             cap = 1_024 * 1_024 * 1_024
         }
@@ -492,11 +493,12 @@ enum GGUFPerformanceTuning {
     static func estimatedHybridMetalTrunkBytes(
         isMiniCPM5MoE: Bool,
         isQwen4NVFP4Q8T: Bool = false,
+        isQwen4PackOfPups: Bool = false,
         isQwen4Q4KXL: Bool = false
     ) -> Int64 {
         if isMiniCPM5MoE { return 1_500_000_000 }
         if isQwen4Q4KXL { return 7_200_000_000 }
-        if isQwen4NVFP4Q8T { return 3_700_000_000 }
+        if isQwen4NVFP4Q8T || isQwen4PackOfPups { return 3_700_000_000 }
         return 2_500_000_000
     }
 
@@ -561,17 +563,19 @@ enum GGUFPerformanceTuning {
         let reason: String
     }
 
-    /// DFlash2 speculative decoding policy for LFM3 1.7B / LFM3 VL 2B targets
-    /// running on Metal with an installed companion drafter GGUF.
+    /// DFlash2 speculative decoding policy for LFM3 1.7B / LFM3 VL 2B and
+    /// Qwen4-35B-A3B / Pack of Pups targets running on Metal with an installed
+    /// companion drafter GGUF.
     static func speculativeDFlash2(
         isLFM3Target: Bool,
+        isQwen4Target: Bool = false,
         gpuLayers: Int32,
         hasDrafter: Bool,
         availableMemory: Int64,
         thermalState: ProcessInfo.ThermalState,
         lowPowerMode: Bool
     ) -> DFlash2Policy {
-        guard isLFM3Target else {
+        guard isLFM3Target || isQwen4Target else {
             return .init(enabled: false, reason: "unsupported-model")
         }
         guard gpuLayers > 0 else {
@@ -2699,8 +2703,8 @@ final class CodingAssistantService: ObservableObject {
                 let isQwen4NVFP4Q8T = Qwen4Catalog.isNVFP4Q8T(loadingModel.id)
                     || Qwen4Catalog.isNVFP4Q8T(loadingModel.repoID)
                     || Qwen4Catalog.isNVFP4Q8T(modelURL.lastPathComponent)
-                    // Pack of Pups ships the same Q8_0 non-expert trunk (~3.7 GB on Metal).
-                    || Qwen4Catalog.isPackOfPups(loadingModel.id)
+                // Pack of Pups ships the same Q8_0 non-expert trunk (~3.7 GB on Metal).
+                let isQwen4PackOfPups = Qwen4Catalog.isPackOfPups(loadingModel.id)
                     || Qwen4Catalog.isPackOfPups(loadingModel.repoID)
                     || Qwen4Catalog.isPackOfPups(modelURL.lastPathComponent)
                 let isQwen4Q4KXL = loadingModel.id == Qwen4Catalog.udQ4KXLPresetID
@@ -2709,6 +2713,7 @@ final class CodingAssistantService: ObservableObject {
                     ? GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(
                         isMiniCPM5MoE: isMiniCPM5MoE,
                         isQwen4NVFP4Q8T: isQwen4NVFP4Q8T,
+                        isQwen4PackOfPups: isQwen4PackOfPups,
                         isQwen4Q4KXL: isQwen4Q4KXL
                     )
                     : fileBytes
@@ -2718,22 +2723,35 @@ final class CodingAssistantService: ObservableObject {
                 let prefillBatchSize = GGUFPerformanceTuning.prefillBatchSize(profile: ggufProfile)
                 let decodeThreads = GGUFPerformanceTuning.decodeThreads()
                 let batchThreads = GGUFPerformanceTuning.batchThreads()
-                var moeCacheBytes = GGUFPerformanceTuning.moeCacheBytes(
+                let candidateDFlash2Path = LlamaCppVLM.resolveDFlash2Drafter(for: modelURL.path)
+                let isLFM3Target = LFM3Catalog.isFamily(loadingModel.repoID)
+                    && !LFM3Catalog.isOmni(loadingModel.repoID)
+                    && !LFM3Catalog.isDrafter(loadingModel.repoID)
+                let isQwen4Target = isQwen4MoE && !Qwen4Catalog.isDrafter(loadingModel.repoID)
+                let dflash2Policy = GGUFPerformanceTuning.speculativeDFlash2(
+                    isLFM3Target: isLFM3Target,
+                    isQwen4Target: isQwen4Target,
+                    gpuLayers: gpuLayers,
+                    hasDrafter: candidateDFlash2Path != nil,
+                    availableMemory: max(0, available - minimumNeeded),
+                    thermalState: DeviceSafetyMonitor.shared.effectiveThermalState,
+                    lowPowerMode: DeviceSafetyMonitor.shared.lowPowerMode
+                )
+                let activeDFlash2Path = dflash2Policy.enabled ? candidateDFlash2Path : nil
+                let moeCacheBytes = GGUFPerformanceTuning.moeCacheBytes(
                     isHybridMoE: isQwen4MoE || isMiniCPM5MoE,
                     moeExpertsOnCPU: moeExpertsOnCPU,
                     availableMemory: available,
                     minimumHeadroom: minimumNeeded,
                     spareMetal: spareMetal,
-                    overrideMiB: Int64(AppSettings.shared.assistantExpertCacheOverrideMiB)
+                    overrideMiB: Int64(AppSettings.shared.assistantExpertCacheOverrideMiB),
+                    dflash2Active: dflash2Policy.enabled
                 )
-                if lesLayout {
-                    if moeCacheBytes > 0 {
-                        Diagnostics.shared.breadcrumb(
-                            "LES layout detected · expert cache disabled (experts page in on demand)",
-                            category: "assistant"
-                        )
-                    }
-                    moeCacheBytes = 0
+                if lesLayout && moeCacheBytes > 0 {
+                    Diagnostics.shared.breadcrumb(
+                        "LES expert-major layout · single-pread MoE cache active · moeCacheMB=\(moeCacheBytes / 1_048_576)",
+                        category: "assistant"
+                    )
                 }
                 let quantizedKV = GGUFPerformanceTuning.usesQuantizedKV(
                     profile: ggufProfile,
@@ -2751,19 +2769,6 @@ final class CodingAssistantService: ObservableObject {
                         lowPowerMode: DeviceSafetyMonitor.shared.lowPowerMode
                     )
                     : GGUFPerformanceTuning.MTPPolicy(enabled: false, reason: "verify-loop")
-                let candidateDFlash2Path = LlamaCppVLM.resolveDFlash2Drafter(for: modelURL.path)
-                let isLFM3Target = LFM3Catalog.isFamily(loadingModel.repoID)
-                    && !LFM3Catalog.isOmni(loadingModel.repoID)
-                    && !LFM3Catalog.isDrafter(loadingModel.repoID)
-                let dflash2Policy = GGUFPerformanceTuning.speculativeDFlash2(
-                    isLFM3Target: isLFM3Target,
-                    gpuLayers: gpuLayers,
-                    hasDrafter: candidateDFlash2Path != nil,
-                    availableMemory: max(0, available - minimumNeeded),
-                    thermalState: DeviceSafetyMonitor.shared.effectiveThermalState,
-                    lowPowerMode: DeviceSafetyMonitor.shared.lowPowerMode
-                )
-                let activeDFlash2Path = dflash2Policy.enabled ? candidateDFlash2Path : nil
                 let contextGrowth: LlamaCppVLM.ContextGrowth? = (ggufProfile == .standard || ggufProfile == .qwen4 || ggufProfile == .minicpm5)
                     ? .init(
                         ceiling: UInt32(DeviceTierAdvisor.contextCap),

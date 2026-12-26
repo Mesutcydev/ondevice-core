@@ -144,19 +144,64 @@ enum Qwen4Catalog {
     static let packOfPupsBytes: Int64 = 18_641_671_064
     static let packOfPupsFileAllowlist = packOfPupsFilenames + ["LICENSE"]
 
+    // MARK: - Qwen4-35B-A3B DFlash2 speculative drafter (optional download)
+    //
+    // Block-diffusion parallel drafter (~395M params, Q4_K_M ~240 MB) trained
+    // by RadixArk / Inco AI (Apache-2.0) and quantized to GGUF by maternion.
+    // Taps target layers [20, 24, 28, 32, 36] with `dflash.target_feature_tap
+    // = attn_input` (wired via PR #33695). Activates automatically on Metal
+    // when installed alongside any Qwen4-35B-A3B / Pack of Pups target.
+    struct Drafter: Equatable, Sendable {
+        let repoID: String
+        let revision: String
+        let filename: String
+        let bytes: Int64
+        let targetRepoID: String
+        let storageDirectoryName: String
+
+        var fileAllowlist: [String] { [filename, "README.md"] }
+    }
+
+    static let dflash2Drafter = Drafter(
+        repoID: "maternion/Qwen4-35B-A3B-DFlash2-GGUF",
+        revision: "7be07e1b0043b6de7365249638ff8444041f6c9c",
+        filename: "Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf",
+        bytes: 240_358_912,
+        targetRepoID: udIQ1SRepoID,
+        storageDirectoryName: "Qwen4-35B-A3B-DFlash2-GGUF"
+    )
+
+    static let drafters: [Drafter] = [dflash2Drafter]
+
+    private static func squashed(_ identity: String) -> String {
+        identity.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    }
+
+    static func isDrafter(_ identity: String) -> Bool {
+        let id = squashed(identity)
+        return id.contains("qwen4") && id.contains("dflash2")
+    }
+
+    static func drafter(forTarget identity: String) -> Drafter? {
+        guard isFamily(identity), !isDrafter(identity) else { return nil }
+        return dflash2Drafter
+    }
+
     /// The 12 GB minimum RAM gate applies to the UD-IQ1_S preset row and to
     /// bare custom downloads of the shared repo — but never to the 4-bit
-    /// sibling preset, which is gated by `.macOnly` instead.
+    /// sibling preset, which is gated by `.macOnly` instead, nor to the small
+    /// DFlash2 companion drafter.
     static func isIQ1SPresetDownload(id: String, repoID: String) -> Bool {
-        id == udIQ1SPresetID || (isUDIQ1S(repoID) && id != udQ4KXLPresetID)
+        guard !isDrafter(id), !isDrafter(repoID) else { return false }
+        return id == udIQ1SPresetID || (isUDIQ1S(repoID) && id != udQ4KXLPresetID)
     }
 
     /// True for any Qwen4-family mobile/high-RAM preset or bare custom download
     /// (UD-IQ1_S, NVFP4 Q8T / LES, Pack of Pups) that requires a 12 GB+ device.
-    /// Excludes the `.macOnly` UD-Q4_K_XL sibling, which is gated by
-    /// `platformCompatibility` instead.
+    /// Excludes the `.macOnly` UD-Q4_K_XL sibling and the 240 MB DFlash2 drafter.
     static func requiresHighMemoryDownload(id: String, repoID: String) -> Bool {
-        isIQ1SPresetDownload(id: id, repoID: repoID)
+        guard !isDrafter(id), !isDrafter(repoID) else { return false }
+        return isIQ1SPresetDownload(id: id, repoID: repoID)
             || id == nvfp4Q8TPresetID
             || id == nvfp4Q8TLESPresetID
             || id == packOfPupsPresetID

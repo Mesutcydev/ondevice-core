@@ -1259,7 +1259,7 @@ final class ModelDownloadCenter: ObservableObject {
             ))
         }
 
-        // ── 2b. Optional LFM3 DFlash2 speculative drafters ──────────────────
+        // ── 2b. Optional DFlash2 speculative drafters (LFM3 & Qwen4) ─────────
         if LFM3Catalog.isEnabled {
             for drafter in LFM3Catalog.drafters {
                 let isVisionDrafter = drafter.targetRepoID == LFM3Catalog.vision.repoID
@@ -1284,6 +1284,31 @@ final class ModelDownloadCenter: ObservableObject {
                     repoID: drafter.repoID,
                     capabilities: caps,
                     longDescription: "Optional companion DFlash2 speculative-decoding drafter for \(targetName) (Q4_0 weights with Q8_0 selector tables). Not a standalone model; activates automatically on Metal when installed alongside \(targetName). LFM Open License v1.0 applies, including a commercial revenue threshold.",
+                    runtime: .llamaCpp,
+                    approxRAMBytes: 420_000_000
+                ))
+            }
+        }
+        if Qwen4Catalog.isEnabled {
+            for drafter in Qwen4Catalog.drafters {
+                let dest = ModelStoragePaths.drafterDirectory(named: drafter.storageDirectoryName)
+                models.append(DownloadableModel(
+                    id: drafter.repoID,
+                    displayName: "Qwen4 35B · DFlash2 Drafter",
+                    subtitle: "Speed add-on for Qwen4 35B & Pack of Pups · Q4_K_M · ~240 MB",
+                    sizeLabel: "~\(drafter.bytes.formattedBytes)",
+                    category: .utility,
+                    isRequired: false,
+                    docURL: "https://huggingface.co/\(drafter.repoID)",
+                    downloader: HFModelDownloadManager(
+                        repoID: drafter.repoID,
+                        destination: dest,
+                        branch: drafter.revision,
+                        fileAllowlist: drafter.fileAllowlist
+                    ),
+                    repoID: drafter.repoID,
+                    capabilities: [.newRelease, .fast],
+                    longDescription: "Optional companion DFlash2 block-diffusion speculative-decoding drafter for Qwen4-35B-A3B and Pack of Pups (Q4_K_M, ~240 MB, Apache-2.0). Not a standalone model; activates automatically on Metal when installed alongside a Qwen4 35B target.",
                     runtime: .llamaCpp,
                     approxRAMBytes: 420_000_000
                 ))
@@ -1583,6 +1608,9 @@ final class ModelDownloadCenter: ObservableObject {
                !LFM3Catalog.isOmni(activeVLM), LFM3Catalog.isVision(activeVLM) {
                 LlamaCppVLMService.shared.unload()
             }
+        }
+        if Qwen4Catalog.isDrafter(model.sourceRepoID), Qwen4Catalog.isFamily(assistant.activeModel.repoID) {
+            assistant.unload()
         }
     }
 

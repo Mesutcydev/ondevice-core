@@ -750,7 +750,10 @@ final class LlamaCppVLM: @unchecked Sendable {
                 return sibling.path
             }
         }
-        guard let drafter = LFM3Catalog.drafter(forTarget: llmPath) else { return nil }
+        let drafter: (storageDirectoryName: String, filename: String)? =
+            LFM3Catalog.drafter(forTarget: llmPath).map { ($0.storageDirectoryName, $0.filename) }
+            ?? Qwen4Catalog.drafter(forTarget: llmPath).map { ($0.storageDirectoryName, $0.filename) }
+        guard let drafter else { return nil }
         let url = ModelStoragePaths.drafterDirectory(named: drafter.storageDirectoryName)
             .appendingPathComponent(drafter.filename)
         guard FileManager.default.fileExists(atPath: url.path),
@@ -942,8 +945,10 @@ final class LlamaCppVLM: @unchecked Sendable {
         var activeContextBatch = max(512, UInt32(max(64, prefillBatchSize)))
         var activeLoadMTP = speculativeMTP && speculativeSidecarPath == nil
         let isLFM3Target = LFM3Catalog.isFamily(llmPath) && !LFM3Catalog.isOmni(llmPath) && !LFM3Catalog.isDrafter(llmPath)
-        let targetDFlash2DraftMax = Self.defaultDFlash2DraftMax
-        var activeNRsSeq: UInt32 = (dflash2DrafterPath != nil && isLFM3Target && layers > 0) ? UInt32(targetDFlash2DraftMax + 1) : 0
+        let isQwen4Target = isQwen4Model && !Qwen4Catalog.isDrafter(llmPath)
+        let isDFlash2Target = isLFM3Target || isQwen4Target
+        let targetDFlash2DraftMax = Self.defaultDFlash2DraftMax(isQwen4HybridMoE: isQwen4Target && hybridMoE)
+        var activeNRsSeq: UInt32 = (dflash2DrafterPath != nil && isDFlash2Target && layers > 0) ? UInt32(targetDFlash2DraftMax + 1) : 0
         // Parse KV geometry at most once (only when adaptive context growth is
         // requested) instead of re-opening the primary GGUF on fallback retries.
         let cachedKVBytesPerToken: Int64 = growth != nil ? Self.kvBytesPerToken(path: llmPath) : 0
@@ -1099,7 +1104,8 @@ final class LlamaCppVLM: @unchecked Sendable {
             self.sampler = chain
             attachDFlash2IfEligible(
                 draftPath: dflash2DrafterPath,
-                isLFM3Target: isLFM3Target,
+                isDFlash2Target: isDFlash2Target,
+                requestedDraftMax: targetDFlash2DraftMax,
                 usesGPU: usesGPU,
                 activeNRsSeq: activeNRsSeq,
                 model: m,
@@ -1170,7 +1176,8 @@ final class LlamaCppVLM: @unchecked Sendable {
         self.sampler = chain
         attachDFlash2IfEligible(
             draftPath: dflash2DrafterPath,
-            isLFM3Target: isLFM3Target,
+            isDFlash2Target: isDFlash2Target,
+            requestedDraftMax: targetDFlash2DraftMax,
             usesGPU: usesGPU,
             activeNRsSeq: activeNRsSeq,
             model: m,
@@ -1184,19 +1191,27 @@ final class LlamaCppVLM: @unchecked Sendable {
 
     /// Single 8-row Metal MMA tile on iOS (`GGML_METAL_MMA_TILE_ROWS = 8` in
     /// ggml-metal-common.cpp): `draft_n_max = 7` keeps both the 8-token verify
-    /// batch and 8-token draft block on `rt = 1` (`mul_mv_mma`), outperforming
-    /// `rt = 2` and `tensor16` (build 158 regression) on iPhone GPUs.
-    private static var defaultDFlash2DraftMax: Int32 {
+    /// batch and 8-token draft block on `rt = 1` (`mul_mv_mma`). Measured fastest
+    /// on iPhone 18 Pro Max (`xoxo7`) for Qwen4-35B-A3B Pack of Pups:
+    /// `21.71 tok/s` warm / `23.34 tok/s` steady (`avg = 5.52` tokens/step) with
+    /// 16-thread UMA zero-blit MoE reader. Override via `TOKAI_DFLASH2_N_MAX`
+    /// (clamped 1...15) for on-device A/B sweeps.
+    private static func defaultDFlash2DraftMax(isQwen4HybridMoE: Bool) -> Int32 {
+        if let raw = ProcessInfo.processInfo.environment["TOKAI_DFLASH2_N_MAX"],
+           let parsed = Int32(raw.trimmingCharacters(in: .whitespaces)) {
+            return min(max(parsed, 1), 15)
+        }
         #if targetEnvironment(macCatalyst)
-        15
+        return isQwen4HybridMoE ? 7 : 15
         #else
-        7
+        return 7
         #endif
     }
 
     private func attachDFlash2IfEligible(
         draftPath: String?,
-        isLFM3Target: Bool,
+        isDFlash2Target: Bool,
+        requestedDraftMax: Int32,
         usesGPU: Bool,
         activeNRsSeq: UInt32,
         model m: OpaquePointer,
@@ -1206,10 +1221,9 @@ final class LlamaCppVLM: @unchecked Sendable {
         context: UInt32,
         activeContextBatch: UInt32
     ) {
-        let requestedDraftMax = Self.defaultDFlash2DraftMax
-        // Attach companion DFlash2 drafter for LFM3 targets on Metal when
+        // Attach companion DFlash2 drafter for LFM3/Qwen4 targets on Metal when
         // recurrent-state rollback covers the full verify batch.
-        guard let draftPath, isLFM3Target, usesGPU,
+        guard let draftPath, isDFlash2Target, usesGPU,
               activeNRsSeq >= UInt32(requestedDraftMax),
               llama_n_rs_seq(c) >= UInt32(requestedDraftMax) else {
             return
@@ -1333,8 +1347,10 @@ final class LlamaCppVLM: @unchecked Sendable {
         // can diverge. Saving a `.baseSystem` checkpoint here ensures even
         // turns that append per-turn instructions reuse the entire base system
         // prompt instead of falling back to offset 0 on hybrid DeltaNet models.
+        // On hybrid MoE models, skip the extra split so idle prewarm completes
+        // in one flash expert sweep instead of two.
         let openSplit: Int? = {
-            guard usesStateCheckpoints, !systemSuffix.isEmpty,
+            guard usesStateCheckpoints, !usesHybridMoEOffload, !systemSuffix.isEmpty,
                   let extended = Self.tokenize(systemBody + "\n\nA", vocab: vocab) else {
                 return nil
             }
@@ -1360,6 +1376,8 @@ final class LlamaCppVLM: @unchecked Sendable {
         var promptBatch = llama_batch_init(Int32(batchSize), 0, 1)
         defer { llama_batch_free(promptBatch) }
 
+        var decodedCount = 0
+        var decodeFailed = false
         func decodeRange(from start: Int, to end: Int) -> Bool {
             var offset = start
             while offset < end {
@@ -1378,6 +1396,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                 }
                 let status = llama_decode(c, promptBatch)
                 guard status == 0 else {
+                    decodeFailed = true
                     Self.prewarmSkipped("decode failed · status=\(status)")
                     return false
                 }
@@ -1394,30 +1413,56 @@ final class LlamaCppVLM: @unchecked Sendable {
                         Diagnostics.shared.breadcrumb("GGUF DFlash2 disabled · prewarm process failed", category: "assistant")
                     }
                 }
+                decodedCount = offset + count
                 offset += count
             }
             return true
         }
 
-        var cursor = 0
-        if let split = openSplit {
-            guard decodeRange(from: 0, to: split) else {
-                llama_memory_clear(mem, false)
-                if let dflash2Spec { tokai_spec_clear(dflash2Spec) }
-                invalidateTokenCache()
+        func handleInterruptedPrewarm() -> Bool {
+            let hardCancelled = cancelFlag.withLock({ $0 })
+            if !decodeFailed, !hardCancelled, decodedCount > 0 {
+                tokenCache.withLock { state in
+                    state.sequence = Array(tokens[0..<decodedCount])
+                    state.usableForContinue = false
+                }
+                Diagnostics.shared.breadcrumb(
+                    "GGUF prewarm preserved partial · decoded=\(decodedCount)/\(tokens.count)",
+                    category: "assistant"
+                )
                 return false
             }
-            saveCheckpoint(ctx: c, tokens: Array(tokens[0..<split]), slot: .baseSystem)
-            cursor = split
-        }
-        guard decodeRange(from: cursor, to: tokens.count) else {
             llama_memory_clear(mem, false)
             if let dflash2Spec { tokai_spec_clear(dflash2Spec) }
             invalidateTokenCache()
             return false
         }
 
+        var cursor = 0
+        if let split = openSplit {
+            guard decodeRange(from: 0, to: split) else {
+                return handleInterruptedPrewarm()
+            }
+            saveCheckpoint(ctx: c, tokens: Array(tokens[0..<split]), slot: .baseSystem)
+            cursor = split
+        }
+        guard decodeRange(from: cursor, to: tokens.count) else {
+            return handleInterruptedPrewarm()
+        }
+
         if Task.isCancelled || prewarmCancelFlag.withLock({ $0 }) || cancelFlag.withLock({ $0 }) {
+            let hardCancelled = cancelFlag.withLock({ $0 })
+            if !hardCancelled, decodedCount > 0 {
+                tokenCache.withLock { state in
+                    state.sequence = Array(tokens[0..<decodedCount])
+                    state.usableForContinue = false
+                }
+                Diagnostics.shared.breadcrumb(
+                    "GGUF prewarm preserved partial · decoded=\(decodedCount)/\(tokens.count)",
+                    category: "assistant"
+                )
+                return false
+            }
             llama_memory_clear(mem, false)
             if let dflash2Spec { tokai_spec_clear(dflash2Spec) }
             invalidateTokenCache()
@@ -1766,6 +1811,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         }
 
         var generatedIDs: [llama_token] = []
+        var deferredDFlash2Slice: (tokens: [llama_token], startPos: Int)? = nil
         if decodeFrom < tokens.count {
             var promptBatch = llama_batch_init(Int32(physicalBatchSize), 0, 1)
             defer { llama_batch_free(promptBatch) }
@@ -1783,10 +1829,11 @@ final class LlamaCppVLM: @unchecked Sendable {
                     return bytes == [0x0A]
                 }
                 let remainingTokens = tokens.count - decodeFrom
-                // Only insert a mid-prefill system-turn checkpoint split on cold
-                // starts or multi-chunk prefills — never split a single-batch
-                // incremental prefill into two flash MoE sweeps.
-                if (decodeFrom == 0 || remainingTokens > physicalBatchSize),
+                // On hybrid MoE models, never split a single-batch prefill into
+                // multiple 10 GiB NVMe expert sweeps just to save checkpoints.
+                let allowMidPrefillSplits = !usesHybridMoEOffload || remainingTokens > physicalBatchSize
+                if allowMidPrefillSplits,
+                   (decodeFrom == 0 || remainingTokens > physicalBatchSize),
                    tokens.count >= 256,
                    let sysEnd = GGUFPrefixCache.systemTurnBoundary(
                     in: tokens,
@@ -1802,7 +1849,8 @@ final class LlamaCppVLM: @unchecked Sendable {
                         checkpointSplits.append((offset: sysEnd, slot: .system))
                     }
                 }
-                if checkpointBeforeCue,
+                if allowMidPrefillSplits,
+                   checkpointBeforeCue,
                    let turnEnd = GGUFPrefixCache.turnEndBoundaryBeforeCue(
                     in: tokens,
                     isEndOfTurn: { llama_vocab_is_eog(vocab, $0) },
@@ -1854,16 +1902,22 @@ final class LlamaCppVLM: @unchecked Sendable {
                         throw LlamaCppError.decodeFailed(promptStatus)
                     }
                     if let spec = dflash2Spec {
-                        let sliceTokens = Array(tokens[promptOffset..<(promptOffset + count)])
-                        let slicePos = (promptOffset..<(promptOffset + count)).map { llama_pos($0) }
-                        let rc = sliceTokens.withUnsafeBufferPointer { tBuf in
-                            slicePos.withUnsafeBufferPointer { pBuf in
-                                tokai_spec_process(spec, tBuf.baseAddress, pBuf.baseAddress, Int32(count))
+                        let isFinalChunk = computeFinalLogit && (promptOffset + count == tokens.count)
+                        if isFinalChunk {
+                            // Defer final-chunk drafter injection until after token 0 is emitted to the UI.
+                            deferredDFlash2Slice = (Array(tokens[promptOffset..<(promptOffset + count)]), promptOffset)
+                        } else {
+                            let sliceTokens = Array(tokens[promptOffset..<(promptOffset + count)])
+                            let slicePos = (promptOffset..<(promptOffset + count)).map { llama_pos($0) }
+                            let rc = sliceTokens.withUnsafeBufferPointer { tBuf in
+                                slicePos.withUnsafeBufferPointer { pBuf in
+                                    tokai_spec_process(spec, tBuf.baseAddress, pBuf.baseAddress, Int32(count))
+                                }
                             }
-                        }
-                        if rc != 0 {
-                            releaseDFlash2()
-                            Diagnostics.shared.breadcrumb("GGUF DFlash2 disabled · prefill process failed", category: "assistant")
+                            if rc != 0 {
+                                releaseDFlash2()
+                                Diagnostics.shared.breadcrumb("GGUF DFlash2 disabled · prefill process failed", category: "assistant")
+                            }
                         }
                     }
                     promptOffset += count
@@ -1893,29 +1947,35 @@ final class LlamaCppVLM: @unchecked Sendable {
         var batch = llama_batch_init(1, 0, 1)
         defer { llama_batch_free(batch) }
 
-        if let dflashSpec = dflash2Spec, dflash2DraftMax > 0,
-           tokai_spec_pos_max(dflashSpec) == llama_pos(tokens.count - 1) {
-            let outcome = try decodeWithDFlash2(
-                spec: dflashSpec,
-                model: m,
-                ctx: c,
-                samplerSpec: spec,
-                promptTokensForBegin: tokens,
-                startPast: tokens.count,
-                generationLimit: generationLimit,
-                reuseContext: reuseContext,
-                onToken: onToken
-            )
-            tokenCache.withLock { state in
-                state.sequence = tokens + outcome.kvDecodedIDs
-                state.usableForContinue = outcome.canContinue
+        if let dflashSpec = dflash2Spec, dflash2DraftMax > 0 {
+            let expectedSpecPosMax = llama_pos((deferredDFlash2Slice?.startPos ?? tokens.count) - 1)
+            let specAligned = deferredDFlash2Slice?.startPos == 0
+                ? true
+                : (tokai_spec_pos_max(dflashSpec) == expectedSpecPosMax)
+            if specAligned {
+                let outcome = try decodeWithDFlash2(
+                    spec: dflashSpec,
+                    model: m,
+                    ctx: c,
+                    samplerSpec: spec,
+                    promptTokensForBegin: tokens,
+                    deferredPrefillSlice: deferredDFlash2Slice,
+                    startPast: tokens.count,
+                    generationLimit: generationLimit,
+                    reuseContext: reuseContext,
+                    onToken: onToken
+                )
+                tokenCache.withLock { state in
+                    state.sequence = tokens + outcome.kvDecodedIDs
+                    state.usableForContinue = outcome.canContinue
+                }
+                return GGUFTextResult(
+                    tokensPerSecond: Self.tokensPerSec(tokens: outcome.tokensGenerated, start: startTime),
+                    hitTokenLimit: outcome.hitTokenLimit,
+                    promptTokens: tokens.count,
+                    outputTokens: outcome.tokensGenerated
+                )
             }
-            return GGUFTextResult(
-                tokensPerSecond: Self.tokensPerSec(tokens: outcome.tokensGenerated, start: startTime),
-                hitTokenLimit: outcome.hitTokenLimit,
-                promptTokens: tokens.count,
-                outputTokens: outcome.tokensGenerated
-            )
         }
 
         // --- Speculative MTP decoding (lossless, greedy drafting) ---
@@ -3400,6 +3460,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         ctx c: OpaquePointer,
         samplerSpec: GGUFSamplerSpec,
         promptTokensForBegin: [llama_token]?,
+        deferredPrefillSlice: (tokens: [llama_token], startPos: Int)? = nil,
         startPast: Int,
         generationLimit: Int,
         reuseContext: Bool,
@@ -3440,12 +3501,6 @@ final class LlamaCppVLM: @unchecked Sendable {
             tokai_spec_sampler_accept(smpl, token)
         }
 
-        if let prompt = promptTokensForBegin, !prompt.isEmpty {
-            prompt.withUnsafeBufferPointer { pBuf in
-                tokai_spec_begin(spec, pBuf.baseAddress, Int32(prompt.count))
-            }
-        }
-
         var pendingUTF8: [UInt8] = []
         func emit(_ token: llama_token) {
             if let bytes = Self.tokenPieceBytes(vocab: vocab, token: token, special: true) {
@@ -3477,11 +3532,32 @@ final class LlamaCppVLM: @unchecked Sendable {
         if llama_vocab_is_eog(vocab, firstToken) {
             return DFlash2DecodeOutcome(tokensGenerated: 0, hitTokenLimit: false, kvDecodedIDs: [], canContinue: false)
         }
+        // Emit token 0 to the UI immediately before injecting the final prefill chunk into DFlash2.
         emit(firstToken)
         tokensGenerated += 1
         var sampled = firstToken
         var lastEmittedWasPending = true
         var bonusWasUnemitted = false
+
+        if let deferred = deferredPrefillSlice, !deferred.tokens.isEmpty {
+            let tInject = CFAbsoluteTimeGetCurrent()
+            let slicePos = (deferred.startPos..<(deferred.startPos + deferred.tokens.count)).map { llama_pos($0) }
+            let rc = deferred.tokens.withUnsafeBufferPointer { tBuf in
+                slicePos.withUnsafeBufferPointer { pBuf in
+                    tokai_spec_process(spec, tBuf.baseAddress, pBuf.baseAddress, Int32(deferred.tokens.count))
+                }
+            }
+            injectSec += CFAbsoluteTimeGetCurrent() - tInject
+            if rc != 0 {
+                specAlive = false
+                Diagnostics.shared.breadcrumb("GGUF DFlash2 disabled · deferred prefill process failed", category: "assistant")
+            }
+        }
+        if specAlive, let prompt = promptTokensForBegin, !prompt.isEmpty {
+            prompt.withUnsafeBufferPointer { pBuf in
+                tokai_spec_begin(spec, pBuf.baseAddress, Int32(prompt.count))
+            }
+        }
 
         let maxDraft = max(1, dflash2DraftMax)
         var draftBuf = [llama_token](repeating: 0, count: maxDraft)
@@ -3540,10 +3616,6 @@ final class LlamaCppVLM: @unchecked Sendable {
 
             let tVerify = CFAbsoluteTimeGetCurrent()
             let status = llama_decode(c, verifyBatch)
-            if status == 0 {
-                // Separate GPU verify latency from CPU sampling/rejection latency.
-                llama_synchronize(c)
-            }
             verifySec += CFAbsoluteTimeGetCurrent() - tVerify
             guard status == 0 else {
                 invalidateTokenCache()

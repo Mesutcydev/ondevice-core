@@ -975,6 +975,8 @@ final class ODBridge: ObservableObject {
         case .utility:
             if LFM3Catalog.isDrafter(model.sourceRepoID) {
                 ToastCenter.shared.info("Companion drafter", detail: "Activates automatically when its matching LFM3 model runs on GPU.")
+            } else if Qwen4Catalog.isDrafter(model.sourceRepoID) {
+                ToastCenter.shared.info("Companion drafter", detail: "Activates automatically when a Qwen4 35B model runs on GPU.")
             } else {
                 routes.openCoreAIPacks()
             }
@@ -1079,13 +1081,16 @@ final class ODBridge: ObservableObject {
     }
 
     static func modelBadges(for model: DownloadableModel) -> [String] {
-        if LFM3Catalog.isDrafter(model.sourceRepoID) {
+        if LFM3Catalog.isDrafter(model.sourceRepoID) || Qwen4Catalog.isDrafter(model.sourceRepoID) {
             return model.capabilities.contains(.vision) ? ["DFlash2 Drafter", "Vision"] : ["DFlash2 Drafter"]
         }
         let priority: [ModelCapability] = [.recommended, .best, .vision, .thinking, .fast, .coder, .multilingual, .newRelease]
         let prioritized = priority.filter { model.capabilities.contains($0) }.map(\.label)
-        if LFM3Catalog.drafter(forTarget: model.sourceRepoID) != nil {
-            return ["DFlash2"] + Array(prioritized.prefix(1))
+        if LFM3Catalog.drafter(forTarget: model.sourceRepoID) != nil
+            || Qwen4Catalog.drafter(forTarget: model.sourceRepoID) != nil {
+            let dflashTargetPriority: [ModelCapability] = [.vision, .recommended, .best, .thinking, .fast, .coder, .multilingual, .newRelease]
+            let targetPrioritized = dflashTargetPriority.filter { model.capabilities.contains($0) }.map(\.label)
+            return ["DFlash2"] + Array(targetPrioritized.prefix(1))
         }
         return Array(prioritized.prefix(2))
     }
