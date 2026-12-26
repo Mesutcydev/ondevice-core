@@ -1842,6 +1842,24 @@ final class Qwen4SupportTests: XCTestCase {
             ChatMessage(role: .assistant, content: out1),
             ChatMessage(role: .user, content: user2)
         ], enableThinking: false)
+
+        if env["TOKAI_LFM3_SWEEP"] == "1" {
+            let configs: [(String, LlamaCppVLM.GGUFSamplerSpec)] = [
+                ("t0.10_k50_p0.95_r1.10", .init(temperature: 0.1, topP: 0.95, topK: 50, repetitionPenalty: 1.10, seed: 42)),
+                ("t0.10_k50_p0.95_r1.05", .init(temperature: 0.1, topP: 0.95, topK: 50, repetitionPenalty: 1.05, seed: 42)),
+                ("t0.10_k50_p0.95_r1.00", .init(temperature: 0.1, topP: 0.95, topK: 50, repetitionPenalty: 1.00, seed: 42)),
+                ("t0.20_k50_p0.95_r1.05", .init(temperature: 0.2, topP: 0.95, topK: 50, repetitionPenalty: 1.05, seed: 42)),
+                ("t0.00_k00_p1.00_r1.00", .init(temperature: 0.0, topP: 1.00, topK: 0,  repetitionPenalty: 1.00, seed: 42))
+            ]
+            for (label, cfg) in configs {
+                var text = ""
+                let res = try vlm.generateText(prompt: p2, maxTokens: 288, sampler: cfg, reuseContext: true) { text += $0 }
+                let bc = Diagnostics.shared.recentEntries().suffix(10).map(\.line).last { $0.contains("DFlash2 stats") } ?? ""
+                print(String(format: "LFM3_SWEEP[%@] rate=%.2f tok/s out=%d prompt=%d :: %@", label, res.tokensPerSecond, res.outputTokens, res.promptTokens, bc))
+            }
+            return
+        }
+
         var out2 = ""
         let r2 = try vlm.generateText(prompt: p2, maxTokens: 288, sampler: sampler, reuseContext: true) { out2 += $0 }
         let bc2 = Diagnostics.shared.recentEntries().suffix(10).map(\.line).last { $0.contains("DFlash2 stats") } ?? ""

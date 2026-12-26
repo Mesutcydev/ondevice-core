@@ -1950,6 +1950,10 @@ final class LlamaCppVLM: @unchecked Sendable {
                 saveCheckpoint(ctx: c, tokens: Array(tokens[0..<split.offset]), slot: split.slot)
             }
             try prefillRange(upTo: tokens.count, computeFinalLogit: true)
+            if deferredDFlash2Slice != nil {
+                // Keep GPU prefill wait out of decode tok/s timing.
+                llama_synchronize(c)
+            }
 
             Diagnostics.shared.breadcrumb(
                 "GGUF prefill complete · tokens=\(tokens.count) · reused=\(decodeFrom) · chunks=\(chunkIndex)",
@@ -3948,7 +3952,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         let sampleStepMs = String(format: "%.1f", (sampleSec * 1000.0) / denom)
         let injectStepMs = String(format: "%.1f", (injectSec * 1000.0) / denom)
         Diagnostics.shared.breadcrumb(
-            "GGUF DFlash2 stats · steps=\(specSteps) · forkSteps=\(specForkSteps) · accepted=\(specAcceptedTotal) · tokens=\(tokensGenerated) · avg=\(String(format: "%.2f", avg)) · nMax=\(maxDraft) · ms/step draft=\(draftStepMs) verify=\(verifyStepMs) sample=\(sampleStepMs) inject=\(injectStepMs) · alive=\(specAlive)",
+            "GGUF DFlash2 stats · steps=\(specSteps) · forkSteps=\(specForkSteps) · accepted=\(specAcceptedTotal) · tokens=\(tokensGenerated) · avg=\(String(format: "%.2f", avg)) · nMax=\(maxDraft) · ms/step draft=\(draftStepMs) verify=\(verifyStepMs) sample=\(sampleStepMs) inject=\(injectStepMs) · temp=\(String(format: "%.2f", samplerSpec.temperature)) topP=\(String(format: "%.2f", samplerSpec.topP)) rep=\(String(format: "%.2f", samplerSpec.repetitionPenalty)) · alive=\(specAlive)",
             category: "assistant"
         )
 
