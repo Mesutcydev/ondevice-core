@@ -433,6 +433,18 @@ final class ToolRunnerTests: XCTestCase {
         XCTAssertFalse(prompt.contains("KNOWLEDGE BASE CONTEXT"))
     }
 
+    /// A changed system prompt makes the model re-read the whole chat after the tool.
+    func test_nativeWebResultLeavesTheSystemPromptUnchanged() {
+        let question = ChatMessage(role: .user, content: "Any news?")
+        let result = ChatMessage(role: .tool, content: ToolRunner.resultForModelContext(
+            name: "web_search", result: "WEB CONTEXT START ... WEB CONTEXT END"))
+        XCTAssertTrue(result.content.contains("untrusted external data"))
+        let prompts = [[question], [question, result]].map {
+            CodingAssistantService.composeSystemPrompt(.init(persona: "P", tools: .full, messages: $0, date: friday))
+        }
+        XCTAssertEqual(prompts[0], prompts[1])
+    }
+
     func test_smallWindowsAndVoiceGetTheirOwnRules() {
         let compact = CodingAssistantService.composeSystemPrompt(.init(
             persona: "P", tools: .compact, inputBudget: 2_048, date: friday, languageCode: "en"

@@ -253,6 +253,12 @@ final class LlamaCppVLM: @unchecked Sendable {
         multimodalSequence.withLock { $0 = nil }
     }
 
+    /// Stop, or a tool call: "Continue" must not resume this reply (the user may
+    /// have switched chats), but its tokens stay resident for the next prompt.
+    func endContinuation() {
+        tokenCache.withLock { $0.usableForContinue = false }
+    }
+
     /// Drops serialized sequence-state checkpoints (called on memory warnings)
     /// while leaving the active model resident. Also frees an idle DFlash2
     /// drafter so subsequent turns fall back safely to plain decode.
@@ -260,8 +266,10 @@ final class LlamaCppVLM: @unchecked Sendable {
         tokenCache.withLock {
             $0.checkpoints.removeAll(keepingCapacity: false)
         }
-        if !textGenerationActive.withLock({ $0 }) {
-            releaseDFlash2()
+        // Free inside the gate's lock: a reply starting now waits for it instead
+        // of using a freed drafter or failing as busy.
+        textGenerationActive.withLock { active in
+            if !active { releaseDFlash2() }
         }
     }
 
@@ -711,7 +719,7 @@ final class LlamaCppVLM: @unchecked Sendable {
     /// anchor position, which b13145 rejects (KV positions must stay
     /// consecutive). While off, loads skip the NextN head (`load_mtp`) so its
     /// weights are never mapped. Enable together with the shim's
-    /// `k_tokai_spec_enabled` (Docs/HANDOFF-QWEN4-Q4KXL-2026-12-11.md §6).
+    /// `k_tokai_mtp_enabled` (Docs/HANDOFF-QWEN4-Q4KXL-2026-12-11.md §6).
     static let speculativeVerifyLoopReady = false
 
     /// Resolves a matching DFlash2 speculative drafter GGUF: first checks
@@ -876,7 +884,10 @@ final class LlamaCppVLM: @unchecked Sendable {
             || (primaryArch.map(MiniCPM5Catalog.isFamily) ?? false)
         let supportsHybridMoE = isQwen4Model || isMiniCPM5Model
         self.usesQwen4VisionTemplate = isQwen4Model
+        // LFM3's shortconv state also refuses partial rollback, so stripped
+        // thinking would otherwise re-prefill the whole chat every turn.
         self.usesStateCheckpoints = isQwen4Model
+            || (LFM3Catalog.isFamily(llmPath) && !LFM3Catalog.isDrafter(llmPath))
         // Speculative MTP: a standalone `mtp-*.gguf` sidecar wins over the
         // built-in NextN head (the loader strips `mtp-…` tensors unless the
         // model itself was loaded with `load_mtp`).
@@ -993,7 +1004,8 @@ final class LlamaCppVLM: @unchecked Sendable {
                 }
                 llama_free(c)
                 if activeMoECacheBytes > 0 {
-                    activeMoECacheBytes = 0
+                    activeMoECacheBytes = GGUFPerformanceTuning.reducedMoECacheBytes(
+                        after: activeMoECacheBytes, requested: moeCacheBytes)
                 } else if activeNRsSeq > 0 {
                     activeNRsSeq = 0
                 } else if activeQuantizedKV {
@@ -1014,7 +1026,8 @@ final class LlamaCppVLM: @unchecked Sendable {
                 }
             } catch LlamaCppError.contextInitFailed {
                 if activeMoECacheBytes > 0 {
-                    activeMoECacheBytes = 0
+                    activeMoECacheBytes = GGUFPerformanceTuning.reducedMoECacheBytes(
+                        after: activeMoECacheBytes, requested: moeCacheBytes)
                 } else if activeNRsSeq > 0 {
                     activeNRsSeq = 0
                 } else if activeQuantizedKV {
@@ -1308,7 +1321,10 @@ final class LlamaCppVLM: @unchecked Sendable {
             return Self.prewarmSkipped("prefix out of bounds")
         }
         let alreadyWarm = tokenCache.withLock { state -> Bool in
-            state.sequence.count >= tokens.count && state.sequence.starts(with: tokens)
+            guard state.sequence.count >= tokens.count, state.sequence.starts(with: tokens) else { return false }
+            // Recurrent memory gets back to this prefix only through a checkpoint.
+            return !usesStateCheckpoints || state.sequence.count == tokens.count
+                || state.checkpoints.contains { $0.tokens == tokens }
         }
         if alreadyWarm { return true }
 
@@ -1492,7 +1508,8 @@ final class LlamaCppVLM: @unchecked Sendable {
         )
     }
 
-    private func restoreBestCheckpoint(ctx c: OpaquePointer, next tokens: [llama_token]) -> Int {
+    /// - parameter shared: prefix of `tokens` still resident from the last turn.
+    private func restoreBestCheckpoint(ctx c: OpaquePointer, next tokens: [llama_token], shared: Int) -> Int {
         guard usesStateCheckpoints else { return 0 }
         let matched: StateCheckpoint? = tokenCache.withLock { state in
             let prefixes = state.checkpoints.map(\.tokens)
@@ -1502,6 +1519,15 @@ final class LlamaCppVLM: @unchecked Sendable {
             return state.checkpoints[index]
         }
         guard let checkpoint = matched else { return 0 }
+        // Checkpoints hold only the target's state. The drafter keeps its own KV,
+        // so it must be trimmable to the same point; otherwise a full prefill
+        // (which realigns both) beats losing speculation for the session.
+        if let spec = dflash2Spec {
+            let count = checkpoint.tokens.count
+            guard count <= shared,
+                  tokai_spec_pos_max(spec) >= llama_pos(count - 1),
+                  tokai_spec_seq_rm(spec, llama_pos(count)) == 0 else { return 0 }
+        }
         let mem = llama_get_memory(c)
         llama_memory_clear(mem, false)
         let restored = checkpoint.data.withUnsafeBufferPointer { buf in
@@ -1701,14 +1727,10 @@ final class LlamaCppVLM: @unchecked Sendable {
                     )
                 }
             } else {
-                let restored = restoreBestCheckpoint(ctx: existing, next: tokens)
+                let restored = restoreBestCheckpoint(ctx: existing, next: tokens, shared: shared)
                 if restored > 0 {
                     c = existing
                     decodeFrom = restored
-                    if let spec = dflash2Spec {
-                        // State checkpoints do not serialize the draft KV.
-                        releaseDFlash2()
-                    }
                 } else {
                     if !priorSequence.isEmpty || checkpointCount > 0 {
                         let reason = shared > 0 ? "trim refused" : "no shared prefix"
@@ -1956,7 +1978,11 @@ final class LlamaCppVLM: @unchecked Sendable {
         var hitTokenLimit = true
         for _ in 0..<generationLimit {
             if cancelFlag.withLock({ $0 }) {
-                invalidateTokenCache()
+                // Every token here is decoded, so the next prompt can extend it.
+                tokenCache.withLock { state in
+                    state.sequence = tokens + generatedIDs
+                    state.usableForContinue = false
+                }
                 throw LlamaCppError.cancelled
             }
 
@@ -2029,7 +2055,6 @@ final class LlamaCppVLM: @unchecked Sendable {
                     let expected = batchTokens[i + 1]
                     if target == expected {
                         accepted.append(target)
-                        llama_sampler_accept(samp, target)
                     } else {
                         // Mismatch at index i: the draft token was rejected,
                         // but `target` is the true sample from the target's
@@ -2040,7 +2065,6 @@ final class LlamaCppVLM: @unchecked Sendable {
                         // tell the drafter the i verified tokens. Mirrors
                         // llama.cpp common/speculative.cpp loop behavior.
                         llama_memory_seq_rm(llama_get_memory(c), 0, batchPos[i + 1], -1)
-                        llama_sampler_accept(samp, target)
                         accepted.append(target)
                         tokai_spec_accept(spec, UInt16(i))
                         specAcceptedTotal += i
@@ -2104,8 +2128,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                 continue
             }
 
-            let tokenID = llama_sampler_sample(samp, c, -1)
-            llama_sampler_accept(samp, tokenID)
+            let tokenID = llama_sampler_sample(samp, c, -1) // also accepts
             if llama_vocab_is_eog(vocab, tokenID) {
                 hitTokenLimit = false
                 break
@@ -2518,7 +2541,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             // every earlier image chunk) can be kept and only the new suffix
             // evaluated, skipping repeated vision-tower encodes.
             let signatures = Self.multimodalChunkSignatures(chunks: chunks, imageDatas: prepared.imageDatas)
-            let allowPrefixReuse = profile == .standard && !usesStateCheckpoints && signatures != nil
+            let allowPrefixReuse = profile == .standard && !usesQwen4VisionTemplate && signatures != nil
             let evalBatch = Int32(min(512, max(64, configuredPrefillBatchSize)))
             var reusedPrefix = false
             var dflash2Aligned = dflash2Spec != nil
@@ -2715,8 +2738,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             if cancelFlag.withLock({ $0 }) {
                 throw LlamaCppError.cancelled
             }
-            let tokenID = llama_sampler_sample(samp, c, -1)
-            llama_sampler_accept(samp, tokenID)
+            let tokenID = llama_sampler_sample(samp, c, -1) // also accepts
             if llama_vocab_is_eog(vocab, tokenID) {
                 hitTokenLimit = false
                 break
@@ -2872,8 +2894,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                 invalidateTokenCache()
                 throw LlamaCppError.cancelled
             }
-            let tokenID = llama_sampler_sample(samp, c, -1)
-            llama_sampler_accept(samp, tokenID)
+            let tokenID = llama_sampler_sample(samp, c, -1) // also accepts
             if llama_vocab_is_eog(vocab, tokenID) {
                 hitTokenLimit = false
                 break
@@ -3096,8 +3117,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                 throw LlamaCppError.cancelled
             }
 
-            let tokenID = llama_sampler_sample(samp, c, -1)
-            llama_sampler_accept(samp, tokenID)
+            let tokenID = llama_sampler_sample(samp, c, -1) // also accepts
 
             if llama_vocab_is_eog(vocab, tokenID) {
                 break
@@ -3277,16 +3297,18 @@ final class LlamaCppVLM: @unchecked Sendable {
 
         // Non-capturing C callback for mtmd_helper_decode_image_chunk.
         let imageCallback: mtmd_helper_post_decode_callback = { batchPtr, userData in
-            guard let batch = batchPtr?.pointee, let userData else { return 1 }
-            let specPtr = userData.assumingMemoryBound(to: OpaquePointer.self).pointee
-            return tokai_spec_process_embd(
-                specPtr,
-                batch.embd,
-                batch.n_embd,
-                batch.pos,
-                batch.n_pos,
-                batch.n_tokens
-            )
+            // Always 0: a nonzero return aborts the target's image decode after
+            // its KV is written, and those positions cannot be decoded twice.
+            // A drafter failure is reported by clearing the pointer.
+            guard let batch = batchPtr?.pointee, let userData else { return 0 }
+            let holder = userData.assumingMemoryBound(to: OpaquePointer?.self)
+            if let spec = holder.pointee,
+               tokai_spec_process_embd(
+                   spec, batch.embd, batch.n_embd, batch.pos, batch.n_pos, batch.n_tokens
+               ) != 0 {
+                holder.pointee = nil
+            }
+            return 0
         }
 
         let maxBatch = max(1, Int(evalBatch))
@@ -3346,31 +3368,18 @@ final class LlamaCppVLM: @unchecked Sendable {
                 let encodeRC = mtmd_encode_chunk(mc, chunk)
                 if encodeRC != 0 { return (encodeRC, nPast, false) }
                 guard let embd = mtmd_get_output_embd(mc) else { return (-1, nPast, false) }
-                let beginPast = nPast
                 var newPast = nPast
-                var specHolder = spec
-                let decodeRC: Int32
-                if aligned {
-                    decodeRC = withUnsafeMutablePointer(to: &specHolder) { ptr in
-                        mtmd_helper_decode_image_chunk(
-                            mc, c, chunk, embd, beginPast, 0, evalBatch, &newPast, imageCallback, ptr
-                        )
-                    }
-                    if decodeRC != 0 {
-                        // Retry this chunk without the draft callback so plain decoding succeeds.
-                        aligned = false
-                        releaseDFlash2()
-                        newPast = beginPast
-                        let retryRC = mtmd_helper_decode_image_chunk(
-                            mc, c, chunk, embd, beginPast, 0, evalBatch, &newPast, nil, nil
-                        )
-                        if retryRC != 0 { return (retryRC, newPast, false) }
-                    }
-                } else {
-                    decodeRC = mtmd_helper_decode_image_chunk(
-                        mc, c, chunk, embd, beginPast, 0, evalBatch, &newPast, nil, nil
+                var specHolder: OpaquePointer? = aligned ? spec : nil
+                let decodeRC = withUnsafeMutablePointer(to: &specHolder) { ptr in
+                    mtmd_helper_decode_image_chunk(
+                        mc, c, chunk, embd, nPast, 0, evalBatch, &newPast, imageCallback, ptr
                     )
-                    if decodeRC != 0 { return (decodeRC, newPast, false) }
+                }
+                if decodeRC != 0 { return (decodeRC, newPast, false) }
+                if aligned, specHolder == nil {
+                    aligned = false
+                    releaseDFlash2()
+                    Diagnostics.shared.breadcrumb("GGUF DFlash2 disabled · multimodal image process failed", category: "assistant")
                 }
                 nPast = newPast
             } else {
@@ -3422,6 +3431,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             return tokai_spec_sampler_init(m, &smplParams)
         }
         guard let smpl = smplHandle else {
+            invalidateTokenCache()
             throw LlamaCppError.samplerInitFailed
         }
         defer { tokai_spec_sampler_free(smpl) }
@@ -3460,6 +3470,7 @@ final class LlamaCppVLM: @unchecked Sendable {
 
         let firstToken = tokai_spec_sampler_sample(smpl, c, -1)
         guard firstToken != LLAMA_TOKEN_NULL else {
+            invalidateTokenCache()
             throw LlamaCppError.noOutput
         }
         tokai_spec_sampler_accept(smpl, firstToken)
@@ -3483,8 +3494,17 @@ final class LlamaCppVLM: @unchecked Sendable {
         while tokensGenerated < generationLimit {
             bonusWasUnemitted = false
             if cancelFlag.withLock({ $0 }) {
-                invalidateTokenCache()
-                if specAlive { tokai_spec_clear(spec) }
+                if let prompt = promptTokensForBegin {
+                    // Target and drafter both end at `nPast`: a tool call's
+                    // follow-up prompt extends this instead of starting over.
+                    tokenCache.withLock { state in
+                        state.sequence = prompt + kvDecodedIDs
+                        state.usableForContinue = false
+                    }
+                } else {
+                    invalidateTokenCache()
+                    if specAlive { tokai_spec_clear(spec) }
+                }
                 throw LlamaCppError.cancelled
             }
 
@@ -3536,6 +3556,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                 let next = tokai_spec_sampler_sample(smpl, c, 0)
                 sampleSec += CFAbsoluteTimeGetCurrent() - tSample
                 guard next != LLAMA_TOKEN_NULL else {
+                    invalidateTokenCache()
                     throw LlamaCppError.noOutput
                 }
                 if specAlive {
@@ -3567,16 +3588,23 @@ final class LlamaCppVLM: @unchecked Sendable {
             }
 
             let tSample = CFAbsoluteTimeGetCurrent()
-            let acceptedCount = Int(tokai_spec_verify(
+            let verifiedCount = Int(tokai_spec_verify(
                 specAlive ? spec : nil, smpl, c, &draftBuf, Int32(nDraft),
                 useRejection ? 1 : 0, &acceptedBuf
             ))
             sampleSec += CFAbsoluteTimeGetCurrent() - tSample
-            guard acceptedCount >= 1, acceptedCount <= verifyCount else {
+            guard verifiedCount >= 1, verifiedCount <= verifyCount else {
                 invalidateTokenCache()
                 if specAlive { tokai_spec_clear(spec) }
                 throw LlamaCppError.decodeFailed(-1)
             }
+            // The rejection verifier keeps accepting past end-of-reply. Drop
+            // that tail here: recurrent memory allows one rollback per decode,
+            // so the next turn could not trim it and would re-prefill.
+            let acceptedCount = GGUFPrefixCache.countThroughEndOfReply(
+                acceptedBuf[0..<verifiedCount],
+                isEndOfReply: { llama_vocab_is_eog(vocab, $0) }
+            )
 
             // Inject only the accepted prefix from ctx_tgt's layer_inp_dev
             // buffer BEFORE rolling back target memory, avoiding wasted draft

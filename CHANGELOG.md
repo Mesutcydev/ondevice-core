@@ -26,6 +26,11 @@ and intends to use semantic version tags for source releases.
 
 ### Fixed
 
+- LFM3 and Qwen 4 keep the chat in memory after a tool call or Stop, so the next
+  reply no longer re-reads it. LFM3 chats with thinking restore a saved state.
+- DFlash2: tokens after the end of a reply are dropped, the repetition penalty
+  counts each token once, and a memory warning can't free a drafter in use.
+- A larger Qwen 4 expert cache is retried at half size before it is turned off.
 - Photos sent in a chat, and images made in it, are kept when it is reopened.
 - MCP: recovers from expired sessions and sign-ins, closes the old session when
   a server is edited (a new token no longer reaches the old address), and gives

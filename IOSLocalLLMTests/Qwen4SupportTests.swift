@@ -674,6 +674,23 @@ final class Qwen4SupportTests: XCTestCase {
         )
     }
 
+    func test_verifiedDraftIsCutAfterTheFirstEndOfReply() {
+        let isEnd: (Int) -> Bool = { $0 == 9 }
+        XCTAssertEqual(GGUFPrefixCache.countThroughEndOfReply([1, 2, 9, 4, 9][0..<5], isEndOfReply: isEnd), 3)
+        XCTAssertEqual(GGUFPrefixCache.countThroughEndOfReply([9, 1][0..<2], isEndOfReply: isEnd), 1)
+        // A marker beyond the verified slice is stale buffer content.
+        XCTAssertEqual(GGUFPrefixCache.countThroughEndOfReply([1, 2, 9][0..<2], isEndOfReply: isEnd), 2)
+    }
+
+    func test_refusedExpertCacheIsHalvedOnceThenDropped() {
+        let requested = 3_328 * 1_024 * 1_024
+        let half = GGUFPerformanceTuning.reducedMoECacheBytes(after: requested, requested: requested)
+        XCTAssertEqual(half, requested / 2)
+        XCTAssertEqual(GGUFPerformanceTuning.reducedMoECacheBytes(after: half, requested: requested), 0)
+        let small = 512 * 1_024 * 1_024
+        XCTAssertEqual(GGUFPerformanceTuning.reducedMoECacheBytes(after: small, requested: small), 0)
+    }
+
     func test_prefixCacheCheckpointsSelectDeepestStrictPrefixAndBoundaries() {
         let sys = [248044, 1, 2, 3, 248045, 198]
         let turn1 = sys + [10, 11, 12, 248045, 198]

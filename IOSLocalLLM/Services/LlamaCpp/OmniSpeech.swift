@@ -78,8 +78,7 @@ enum OmniSpeech {
         llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.8))
         llama_sampler_chain_add(sampler, llama_sampler_init_dist(UInt32.random(in: 1...UInt32.max)))
         func sample() -> llama_token {
-            let token = llama_sampler_sample(sampler, context, -1)
-            llama_sampler_accept(sampler, token)
+            let token = llama_sampler_sample(sampler, context, -1) // also accepts
             return token
         }
 
