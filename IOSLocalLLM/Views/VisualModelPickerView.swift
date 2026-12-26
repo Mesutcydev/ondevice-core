@@ -513,8 +513,19 @@ struct VisualModelPickerView: View {
                                   size: 10, color: T.ink2)
                         }
                     } else {
-                        KMono(text: "\(m.sizeLabel) · \(loc.t("tap to download & use"))",
-                              size: 10, color: T.accent)
+                        HStack(spacing: StudioSpacing.xs) {
+                            KMono(text: "\(m.sizeLabel) · \(loc.t("tap to download & use"))",
+                                  size: 10, color: T.accent)
+                            if LFM3Catalog.drafter(forTarget: m.sourceRepoID) != nil
+                                || Qwen4Catalog.drafter(forTarget: m.sourceRepoID) != nil {
+                                Label("DFlash2", systemImage: "bolt.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.orange)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.orange.opacity(0.12), in: Capsule())
+                            }
+                        }
                     }
                 }
                 Spacer()

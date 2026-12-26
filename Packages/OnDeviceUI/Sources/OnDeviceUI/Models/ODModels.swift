@@ -150,6 +150,11 @@ public struct ODModel: Identifiable, Equatable {
         self.isDownloadPaused = isDownloadPaused
     }
     public var sizeLabel: String? { byteCount.map(ODFormat.bytes) ?? downloadSizeLabel }
+    /// The DFlash2 badge (`"DFlash2"` or `"DFlash2 Drafter"`) when this model
+    /// supports or provides DFlash2 speculative decoding.
+    public var dflash2Badge: String? {
+        badges.first { $0 == "DFlash2" || $0 == "DFlash2 Drafter" }
+    }
     public var workspaceLabel: String {
         if declaredKinds.contains(.language) && declaredKinds.contains(.vision) {
             return "Assistant · Lens"

@@ -1185,6 +1185,23 @@ final class Qwen4SupportTests: XCTestCase {
         XCTAssertEqual(row.downloader?.branch, drafter.revision)
         XCTAssertEqual(row.downloader?.fileAllowlist, drafter.fileAllowlist)
         XCTAssertEqual(row.downloader?.destination.lastPathComponent, drafter.storageDirectoryName)
+        XCTAssertEqual(ODBridge.modelBadges(for: row), ["DFlash2 Drafter"])
+
+        let targetIDs = [
+            Qwen4Catalog.udIQ1SPresetID,
+            Qwen4Catalog.udQ4KXLPresetID,
+            Qwen4Catalog.nvfp4Q8TPresetID,
+            Qwen4Catalog.nvfp4Q8TLESPresetID,
+        ]
+        for id in targetIDs {
+            if let target = ModelDownloadCenter.shared.models.first(where: { $0.id == id }) {
+                XCTAssertEqual(ODBridge.modelBadges(for: target).first, "DFlash2", "Expected DFlash2 badge on \(id)")
+            }
+        }
+        if Qwen4Catalog.isPackOfPupsEnabled,
+           let pups = ModelDownloadCenter.shared.models.first(where: { $0.id == Qwen4Catalog.packOfPupsPresetID }) {
+            XCTAssertEqual(ODBridge.modelBadges(for: pups).first, "DFlash2")
+        }
         #endif
     }
 

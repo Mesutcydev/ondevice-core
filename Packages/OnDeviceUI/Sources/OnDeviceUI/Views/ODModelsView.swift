@@ -32,7 +32,7 @@ struct ODModelsView: View {
                 // with a usable role, keep unsupported roles out of "Use".
                 (model.isSelectable ? model.supportedKinds : model.declaredKinds).contains($0)
             } ?? true)
-            && (trimmedQuery.isEmpty || "\(model.name) \(model.metadata) \(model.id) \(model.workspaceLabel) \(model.summary ?? "")".localizedCaseInsensitiveContains(trimmedQuery))
+            && (trimmedQuery.isEmpty || "\(model.name) \(model.metadata) \(model.id) \(model.workspaceLabel) \(model.summary ?? "") \(model.badges.joined(separator: " "))".localizedCaseInsensitiveContains(trimmedQuery))
             && seen.insert(model.id).inserted
         }
         guard scope == .installed else { return matches }
@@ -443,7 +443,7 @@ private struct ODModelIconTile: View {
     }
 }
 
-private struct ODModelBadge: View {
+struct ODModelBadge: View {
     let title: String
 
     private var symbol: String {
@@ -497,6 +497,9 @@ private struct ODModelCard: View {
 
     private var title: String { ODPresentation.modelName(model.name, compact: true) }
     private var summary: String { model.summary ?? model.metadata }
+    private var cardBadges: [String] {
+        showsDownload ? model.badges.filter { $0 != model.dflash2Badge } : model.badges
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -539,9 +542,9 @@ private struct ODModelCard: View {
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(ODPalette.secondary)
                         }
-                        if !model.badges.isEmpty {
+                        if !cardBadges.isEmpty {
                             HStack(spacing: ODLayout.unit) {
-                                ForEach(model.badges, id: \.self) { badge in
+                                ForEach(cardBadges, id: \.self) { badge in
                                     ODModelBadge(title: badge)
                                 }
                             }
@@ -625,24 +628,43 @@ private struct ODModelCard: View {
             }
             .transition(.opacity)
         } else if showsDownload {
-            HStack(spacing: ODLayout.labelGap) {
-                Text("Available to download", bundle: .module)
-                    .font(.caption).foregroundStyle(ODPalette.secondary)
-                Spacer(minLength: ODLayout.elementGap)
-                Button(action: onDownload) {
-                    Label(ODLocalizedString("Download"), systemImage: "arrow.down")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(ODPalette.onSend)
-                        .padding(.horizontal, ODLayout.pageInset)
-                        .frame(minHeight: 9 * ODLayout.unit)
-                        .background(ODPalette.send, in: Capsule())
-                        .frame(minHeight: ODLayout.minimumHit)
-                        .contentShape(Capsule())
+            Group {
+                if let dflash2 = model.dflash2Badge {
+                    if dynamicType.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: ODLayout.elementGap) {
+                            ODModelBadge(title: dflash2)
+                                .accessibilityIdentifier("model.download.dflash2.\(model.id)")
+                            downloadButton
+                        }
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: ODLayout.elementGap) {
+                                Text("Available to download", bundle: .module)
+                                    .font(.caption).foregroundStyle(ODPalette.secondary)
+                                    .fixedSize()
+                                Spacer(minLength: ODLayout.elementGap)
+                                ODModelBadge(title: dflash2)
+                                    .fixedSize()
+                                    .accessibilityIdentifier("model.download.dflash2.\(model.id)")
+                                downloadButton.fixedSize()
+                            }
+                            HStack(spacing: ODLayout.elementGap) {
+                                ODModelBadge(title: dflash2)
+                                    .fixedSize()
+                                    .accessibilityIdentifier("model.download.dflash2.\(model.id)")
+                                Spacer(minLength: ODLayout.elementGap)
+                                downloadButton.fixedSize()
+                            }
+                        }
+                    }
+                } else {
+                    HStack(spacing: ODLayout.labelGap) {
+                        Text("Available to download", bundle: .module)
+                            .font(.caption).foregroundStyle(ODPalette.secondary)
+                        Spacer(minLength: ODLayout.elementGap)
+                        downloadButton
+                    }
                 }
-                .buttonStyle(ODPressButtonStyle())
-                .disabled(!canPerformActions)
-                .accessibilityLabel(Text("Download \(model.name)", bundle: .module))
-                .accessibilityIdentifier("model.download.\(model.id)")
             }
             .transition(.opacity)
         } else {
@@ -666,6 +688,23 @@ private struct ODModelCard: View {
             }
             .transition(.opacity)
         }
+    }
+
+    private var downloadButton: some View {
+        Button(action: onDownload) {
+            Label(ODLocalizedString("Download"), systemImage: "arrow.down")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ODPalette.onSend)
+                .padding(.horizontal, ODLayout.pageInset)
+                .frame(minHeight: 9 * ODLayout.unit)
+                .background(ODPalette.send, in: Capsule())
+                .frame(minHeight: ODLayout.minimumHit)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(ODPressButtonStyle())
+        .disabled(!canPerformActions)
+        .accessibilityLabel(Text("Download \(model.name)", bundle: .module))
+        .accessibilityIdentifier("model.download.\(model.id)")
     }
 
     @ViewBuilder private var statusLabel: some View {

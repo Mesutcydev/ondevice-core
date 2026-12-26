@@ -21,6 +21,15 @@ struct PresentationContractsTests {
             .supportedKinds == [.language])
     }
 
+    @Test func dflash2BadgeIdentifiesTargetsAndDraftersOnly() {
+        let target = ODModel(id: "lfm3", name: "LFM3 1.7B", metadata: "", kind: .language, badges: ["DFlash2", "Thinking"])
+        let drafter = ODModel(id: "drafter", name: "DFlash2 Drafter", metadata: "", kind: .utility, badges: ["DFlash2 Drafter", "Vision"])
+        let plain = ODModel(id: "plain", name: "Other", metadata: "", kind: .language, badges: ["Fast", "Recommended"])
+        #expect(target.dflash2Badge == "DFlash2")
+        #expect(drafter.dflash2Badge == "DFlash2 Drafter")
+        #expect(plain.dflash2Badge == nil)
+    }
+
     @Test func declaredRolesRemainVisibleWhenTheirRuntimeIsUnavailable() {
         let model = ODModel(
             id: "bonsai-2",

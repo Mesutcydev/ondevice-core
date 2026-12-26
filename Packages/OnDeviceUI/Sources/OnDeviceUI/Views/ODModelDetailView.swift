@@ -6,6 +6,7 @@ struct ODModelDetailView: View {
     let performAfterDismiss: (ODAction) -> Void
     @EnvironmentObject private var store: ODStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var deletionPresented = false
 
     private var model: ODModel? { store.models.first { $0.id == modelID } }
@@ -39,6 +40,13 @@ struct ODModelDetailView: View {
                             if model.isDefault {
                                 Text("Default \(model.kind.title.lowercased()) model", bundle: .module)
                                     .font(.caption).foregroundStyle(ODPalette.secondary)
+                            }
+                            if !model.badges.isEmpty {
+                                HStack(spacing: ODLayout.unit) {
+                                    ForEach(model.badges, id: \.self) { badge in
+                                        ODModelBadge(title: badge)
+                                    }
+                                }
                             }
                         }
                         stateSection(model)
@@ -199,10 +207,33 @@ struct ODModelDetailView: View {
                     }
                 } else {
                     if (model.availableCommands ?? store.capabilities.modelCommands).contains(.download) {
-                        ODPrimaryButton("Download model", symbol: "arrow.down.circle") {
-                            performAfterDismiss(.modelAction(modelID: model.id, command: .download))
+                        if let dflash2 = model.dflash2Badge {
+                            if dynamicType.isAccessibilitySize {
+                                VStack(alignment: .leading, spacing: ODLayout.elementGap) {
+                                    ODModelBadge(title: dflash2)
+                                        .accessibilityIdentifier("model.detail.download.dflash2.\(model.id)")
+                                    ODPrimaryButton("Download model", symbol: "arrow.down.circle") {
+                                        performAfterDismiss(.modelAction(modelID: model.id, command: .download))
+                                    }
+                                    .disabled(!store.canPerformActions)
+                                }
+                            } else {
+                                HStack(spacing: ODLayout.elementGap) {
+                                    ODPrimaryButton("Download model", symbol: "arrow.down.circle") {
+                                        performAfterDismiss(.modelAction(modelID: model.id, command: .download))
+                                    }
+                                    .disabled(!store.canPerformActions)
+                                    ODModelBadge(title: dflash2)
+                                        .fixedSize()
+                                        .accessibilityIdentifier("model.detail.download.dflash2.\(model.id)")
+                                }
+                            }
+                        } else {
+                            ODPrimaryButton("Download model", symbol: "arrow.down.circle") {
+                                performAfterDismiss(.modelAction(modelID: model.id, command: .download))
+                            }
+                            .disabled(!store.canPerformActions)
                         }
-                        .disabled(!store.canPerformActions)
                     } else {
                         Text("This model is not available for download.", bundle: .module)
                             .font(.subheadline).foregroundStyle(ODPalette.secondary)
