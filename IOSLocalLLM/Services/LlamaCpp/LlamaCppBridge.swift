@@ -645,6 +645,9 @@ final class LlamaCppVLM: @unchecked Sendable {
         moeCacheBytes: Int = 0,
         quantizedKV: Bool = false,
         nRsSeq: UInt32 = 0,
+        nSeqMax: UInt32 = 1,
+        kvUnified: Bool = false,
+        enableFlashAttn: Bool = false,
         growth: ContextGrowth? = nil
     ) throws -> (OpaquePointer, UInt32) {
         let cpuOnly = gpuLayers == 0
@@ -667,14 +670,18 @@ final class LlamaCppVLM: @unchecked Sendable {
         ctxParams.n_threads = nThreads
         ctxParams.n_threads_batch = max(nThreads, nThreadsBatch)
         ctxParams.n_rs_seq = cpuOnly ? 0 : nRsSeq
+        ctxParams.n_seq_max = cpuOnly ? 1 : max(1, nSeqMax)
+        ctxParams.kv_unified = !cpuOnly && kvUnified
         #if QWEN4_RUNTIME
         if !cpuOnly, moeExpertsOnCPU, moeCacheBytes > 0 {
             ctxParams.moe_cache_size = moeCacheBytes
         }
         #endif
-        if !cpuOnly, quantizedKV {
-            // Quantized V cache requires Flash Attention (llama-context.cpp).
+        if !cpuOnly, quantizedKV || enableFlashAttn {
+            // Quantized V cache and DFlash2 FP16 attention both use Flash Attention.
             ctxParams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED
+        }
+        if !cpuOnly, quantizedKV {
             ctxParams.type_k = GGML_TYPE_Q8_0
             ctxParams.type_v = GGML_TYPE_Q8_0
         }
@@ -988,6 +995,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                 guard let m = currentModel else {
                     throw LlamaCppError.modelLoadFailed(llmPath)
                 }
+                let useTwoBranchForLFM3 = isLFM3Target && dflash2DrafterPath != nil && layers > 0 && !hybridMoE && activeNRsSeq > 0
                 let (c, resolvedCtx) = try Self.createContext(
                     model: m,
                     kvBytesPerToken: cachedKVBytesPerToken,
@@ -1000,6 +1008,9 @@ final class LlamaCppVLM: @unchecked Sendable {
                     moeCacheBytes: activeMoECacheBytes,
                     quantizedKV: activeQuantizedKV,
                     nRsSeq: activeNRsSeq,
+                    nSeqMax: useTwoBranchForLFM3 ? 2 : 1,
+                    kvUnified: useTwoBranchForLFM3,
+                    enableFlashAttn: useTwoBranchForLFM3,
                     growth: growth
                 )
                 if layers == 0 || Self.decodesOneToken(ctx: c, model: m) {
@@ -3527,6 +3538,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         var hitTokenLimit = true
         var specAlive = true
         var specSteps = 0
+        var specForkSteps = 0
         var specAcceptedTotal = 0
         var draftSec = 0.0
         var verifySec = 0.0
@@ -3570,11 +3582,12 @@ final class LlamaCppVLM: @unchecked Sendable {
         }
 
         let maxDraft = max(1, dflash2DraftMax)
+        let canTwoBranch = !usesHybridMoEOffload && llama_n_seq_max(c) >= 2
         var draftBuf = [llama_token](repeating: 0, count: maxDraft)
-        var acceptedBuf = [llama_token](repeating: 0, count: maxDraft + 1)
-        var verifyTokens = [llama_token](repeating: 0, count: maxDraft + 1)
-        var verifyPos = [llama_pos](repeating: 0, count: maxDraft + 1)
-        var verifyBatch = llama_batch_init(Int32(maxDraft + 1), 0, 1)
+        var acceptedBuf = [llama_token](repeating: 0, count: max(8, maxDraft + 1))
+        var verifyTokens = [llama_token](repeating: 0, count: max(8, maxDraft + 1))
+        var verifyPos = [llama_pos](repeating: 0, count: max(8, maxDraft + 1))
+        var verifyBatch = llama_batch_init(Int32(max(8, maxDraft + 1)), 0, 1)
         defer { llama_batch_free(verifyBatch) }
 
         while tokensGenerated < generationLimit {
@@ -3595,14 +3608,154 @@ final class LlamaCppVLM: @unchecked Sendable {
             }
 
             let draftBudget = min(maxDraft, generationLimit - tokensGenerated, Int(configuredContextSize) - nPast - 2)
+            var plan = tokai_spec_dflash2_plan()
             var nDraft = 0
             if specAlive, draftBudget >= 1 {
                 let tDraft = CFAbsoluteTimeGetCurrent()
-                nDraft = Int(tokai_spec_draft_dflash2(
-                    spec, sampled, llama_pos(nPast), Int32(draftBudget),
-                    samplerSpec.temperature, seed, useRejection ? 1 : 0, &draftBuf
+                nDraft = Int(tokai_spec_draft_dflash2_plan(
+                    spec, smpl, sampled, llama_pos(nPast), Int32(draftBudget),
+                    (canTwoBranch && draftBudget >= 3) ? 1 : 0, &plan
                 ))
                 draftSec += CFAbsoluteTimeGetCurrent() - tDraft
+            }
+
+            if plan.kind == Int32(TOKAI_SPEC_PLAN_TWO_BRANCH.rawValue), nDraft == 3,
+               nPast + 4 < Int(configuredContextSize) {
+                let forkDepth = Int(plan.fork_depth)
+                let b0 = withUnsafePointer(to: &plan.branch0) {
+                    $0.withMemoryRebound(to: llama_token.self, capacity: 3) { Array(UnsafeBufferPointer(start: $0, count: 3)) }
+                }
+                let b1 = withUnsafePointer(to: &plan.branch1) {
+                    $0.withMemoryRebound(to: llama_token.self, capacity: 3) { Array(UnsafeBufferPointer(start: $0, count: 3)) }
+                }
+                let mem = llama_get_memory(c)
+                llama_memory_seq_cp(mem, 0, 1, -1, -1)
+
+                verifyBatch.n_tokens = 8
+                for row in 0..<4 {
+                    verifyBatch.token[row] = (row == 0) ? sampled : b0[row - 1]
+                    verifyBatch.pos[row] = llama_pos(nPast + row)
+                    verifyBatch.n_seq_id[row] = 1
+                    verifyBatch.seq_id[row]?.pointee = 0
+                    verifyBatch.logits[row] = 1
+                }
+                for row in 0..<4 {
+                    let bIdx = 4 + row
+                    verifyBatch.token[bIdx] = (row == 0) ? sampled : b1[row - 1]
+                    verifyBatch.pos[bIdx] = llama_pos(nPast + row)
+                    verifyBatch.n_seq_id[bIdx] = 1
+                    verifyBatch.seq_id[bIdx]?.pointee = 1
+                    verifyBatch.logits[bIdx] = (row > forkDepth) ? 1 : 0
+                }
+
+                let tVerify = CFAbsoluteTimeGetCurrent()
+                let status = llama_decode(c, verifyBatch)
+                if status == 0 {
+                    // Separate GPU verify latency from CPU sampling/rejection latency.
+                    llama_synchronize(c)
+                }
+                verifySec += CFAbsoluteTimeGetCurrent() - tVerify
+                guard status == 0 else {
+                    invalidateTokenCache()
+                    if specAlive { tokai_spec_clear(spec) }
+                    throw LlamaCppError.decodeFailed(status)
+                }
+
+                var winner: Int32 = 0
+                let tSample = CFAbsoluteTimeGetCurrent()
+                let verifiedCount = Int(tokai_spec_verify_two_branch(
+                    spec, smpl, c, &plan, useRejection ? 1 : 0, &winner, &acceptedBuf
+                ))
+                sampleSec += CFAbsoluteTimeGetCurrent() - tSample
+                guard verifiedCount >= 1, verifiedCount <= 4 else {
+                    invalidateTokenCache()
+                    if specAlive { tokai_spec_clear(spec) }
+                    throw LlamaCppError.decodeFailed(-1)
+                }
+                let acceptedCount = GGUFPrefixCache.countThroughEndOfReply(
+                    acceptedBuf[0..<verifiedCount],
+                    isEndOfReply: { llama_vocab_is_eog(vocab, $0) }
+                )
+
+                let winBranch = (winner == 1) ? b1 : b0
+                for i in 0..<acceptedCount {
+                    verifyTokens[i] = (i == 0) ? sampled : winBranch[i - 1]
+                    verifyPos[i] = llama_pos(nPast + i)
+                }
+                if specAlive {
+                    let tInject = CFAbsoluteTimeGetCurrent()
+                    let rowStart: Int32 = (winner == 1) ? 4 : 0
+                    let rc = verifyTokens.withUnsafeBufferPointer { tBuf in
+                        verifyPos.withUnsafeBufferPointer { pBuf in
+                            tokai_spec_process_rows(spec, tBuf.baseAddress, pBuf.baseAddress, rowStart, Int32(acceptedCount))
+                        }
+                    }
+                    injectSec += CFAbsoluteTimeGetCurrent() - tInject
+                    if rc != 0 {
+                        specAlive = false
+                        Diagnostics.shared.breadcrumb("GGUF DFlash2 disabled · verify process failed", category: "assistant")
+                    }
+                }
+
+                llama_memory_seq_keep(mem, winner)
+                if acceptedCount < 4 {
+                    let rollbackPos = llama_pos(nPast + acceptedCount)
+                    guard llama_memory_seq_rm(mem, winner, rollbackPos, -1) else {
+                        invalidateTokenCache()
+                        if specAlive { tokai_spec_clear(spec) }
+                        throw LlamaCppError.decodeFailed(-1)
+                    }
+                }
+                if winner != 0 {
+                    llama_memory_seq_cp(mem, winner, 0, -1, -1)
+                    llama_memory_seq_keep(mem, 0)
+                }
+
+                kvDecodedIDs.append(sampled)
+                if acceptedCount > 1 {
+                    kvDecodedIDs.append(contentsOf: acceptedBuf[0..<(acceptedCount - 1)])
+                }
+                nPast += acceptedCount
+                specSteps += 1
+                specForkSteps += 1
+                specAcceptedTotal += acceptedCount - 1
+
+                var emittedCount = 0
+                var emittedEOG = false
+                for i in 0..<acceptedCount {
+                    let t = acceptedBuf[i]
+                    if llama_vocab_is_eog(vocab, t) {
+                        hitTokenLimit = false
+                        emittedEOG = true
+                        break
+                    }
+                    emit(t)
+                    tokensGenerated += 1
+                    emittedCount += 1
+                    if tokensGenerated >= generationLimit {
+                        break
+                    }
+                }
+                if emittedEOG {
+                    lastEmittedWasPending = false
+                    break
+                }
+                lastEmittedWasPending = (emittedCount == acceptedCount)
+                bonusWasUnemitted = (acceptedCount == 4 && emittedCount == acceptedCount - 1 && tokensGenerated >= generationLimit)
+                sampled = acceptedBuf[max(0, emittedCount - 1)]
+                continue
+            }
+
+            if plan.kind == Int32(TOKAI_SPEC_PLAN_CHAIN.rawValue), nDraft > 0 {
+                withUnsafePointer(to: &plan.branch0) {
+                    $0.withMemoryRebound(to: llama_token.self, capacity: nDraft) { ptr in
+                        for i in 0..<nDraft {
+                            draftBuf[i] = ptr[i]
+                        }
+                    }
+                }
+            } else {
+                nDraft = 0
             }
 
             let verifyCount = nDraft + 1
@@ -3626,6 +3779,10 @@ final class LlamaCppVLM: @unchecked Sendable {
 
             let tVerify = CFAbsoluteTimeGetCurrent()
             let status = llama_decode(c, verifyBatch)
+            if status == 0 {
+                // Separate GPU verify latency from CPU sampling/rejection latency.
+                llama_synchronize(c)
+            }
             verifySec += CFAbsoluteTimeGetCurrent() - tVerify
             guard status == 0 else {
                 invalidateTokenCache()
@@ -3791,7 +3948,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         let sampleStepMs = String(format: "%.1f", (sampleSec * 1000.0) / denom)
         let injectStepMs = String(format: "%.1f", (injectSec * 1000.0) / denom)
         Diagnostics.shared.breadcrumb(
-            "GGUF DFlash2 stats · steps=\(specSteps) · accepted=\(specAcceptedTotal) · tokens=\(tokensGenerated) · avg=\(String(format: "%.2f", avg)) · nMax=\(maxDraft) · ms/step draft=\(draftStepMs) verify=\(verifyStepMs) sample=\(sampleStepMs) inject=\(injectStepMs) · alive=\(specAlive)",
+            "GGUF DFlash2 stats · steps=\(specSteps) · forkSteps=\(specForkSteps) · accepted=\(specAcceptedTotal) · tokens=\(tokensGenerated) · avg=\(String(format: "%.2f", avg)) · nMax=\(maxDraft) · ms/step draft=\(draftStepMs) verify=\(verifyStepMs) sample=\(sampleStepMs) inject=\(injectStepMs) · alive=\(specAlive)",
             category: "assistant"
         )
 

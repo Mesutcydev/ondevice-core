@@ -97,7 +97,7 @@ enum SystemSnapshot {
         let ceiling = admissionCeiling(
             totalRAM: mem.total,
             isPhone: isPhone,
-            hasIncreasedMemoryEntitlement: signed && profiled
+            hasIncreasedMemoryEntitlement: EntitlementsProbe.isBoolEntitled(memoryKey)
         )
         lines.append("app memory limit: admission ceiling \(ceiling.formattedBytes) · instantaneous \(mem.available.formattedBytes) available (footprint \(MemoryAdvisor.physFootprint.formattedBytes)) · increased-memory-limit: signature \(signed ? "yes" : "no"), profile \(profiled ? "yes" : "no")")
         lines.append("thermal: \(thermalState()) · low-power: \(lowPowerMode())")

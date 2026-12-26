@@ -1702,4 +1702,177 @@ final class Qwen4SupportTests: XCTestCase {
         XCTAssertGreaterThan(r1.outputTokens, 8)
         XCTAssertGreaterThan(r2.outputTokens, 8)
     }
+
+    func test_admissionCeilingRespectsSignatureWhenProfileStripped() {
+        let key = "com.apple.developer.kernel.increased-memory-limit"
+        // TestFlight / App Store builds strip embedded.mobileprovision, so the
+        // code signature is the contract.
+        let tfEntitled = EntitlementsProbe.isBoolEntitled(
+            key,
+            in: [key: true],
+            hasEmbeddedProfile: false,
+            profile: [:]
+        )
+        XCTAssertTrue(tfEntitled)
+        let tfCeiling = SystemSnapshot.admissionCeiling(
+            totalRAM: 12_150_000_000,
+            isPhone: true,
+            hasIncreasedMemoryEntitlement: tfEntitled
+        )
+        XCTAssertEqual(tfCeiling, MemoryAdvisor.maximumHighMemoryIPhoneProcessCeiling)
+
+        // When an embedded profile IS present without the key, cap back down.
+        let strippedEntitled = EntitlementsProbe.isBoolEntitled(
+            key,
+            in: [key: true],
+            hasEmbeddedProfile: true,
+            profile: [:]
+        )
+        XCTAssertFalse(strippedEntitled)
+        let cappedCeiling = SystemSnapshot.admissionCeiling(
+            totalRAM: 12_150_000_000,
+            isPhone: true,
+            hasIncreasedMemoryEntitlement: strippedEntitled
+        )
+        XCTAssertEqual(cappedCeiling, MemoryAdvisor.maximumIPhoneProcessCeiling)
+    }
+
+    /// Physical-device LFM3-1.7B + DFlash2 benchmark using exact real-app chat
+    /// settings: ctx=16384, ~887-token tool system prompt, temp=0.1, topK=50,
+    /// topP=0.95, repetitionPenalty=1.1, FP16 KV, 3 consecutive turns.
+    func test_lfm3RealAppMultiTurnSpeed() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["TOKAI_RUN_LFM3_REALAPP_BENCH"] == "1" else {
+            throw XCTSkip("Set TOKAI_RUN_LFM3_REALAPP_BENCH=1 to run the real-app LFM3-1.7B benchmark.")
+        }
+        let lfmDir = ModelStoragePaths.llmModelDirectory(named: "LFM3-1.7B-GGUF")
+        let lfmCandidates = (try? FileManager.default.contentsOfDirectory(at: lfmDir, includingPropertiesForKeys: nil))?
+            .filter { $0.pathExtension.lowercased() == "gguf" && !$0.lastPathComponent.lowercased().contains("dflash2") } ?? []
+        guard let modelURL = lfmCandidates.first else {
+            throw XCTSkip("LFM3-1.7B-GGUF is not staged on device.")
+        }
+        let drafterPath = LlamaCppVLM.resolveDFlash2Drafter(for: modelURL.path)
+        XCTAssertNotNil(drafterPath, "LFM3-1.7B DFlash2 drafter must be staged on device.")
+
+        let greedyMode = env["TOKAI_LFM3_GREEDY"] == "1"
+        let sampler = greedyMode
+            ? LlamaCppVLM.GGUFSamplerSpec(temperature: 0.0, topP: 1.0, topK: 0, repetitionPenalty: 1.0, seed: 42)
+            : LlamaCppVLM.GGUFSamplerSpec(temperature: 0.1, topP: 0.95, topK: 50, repetitionPenalty: 1.1, seed: 42)
+
+        let vlm = try LlamaCppVLM(
+            llmPath: modelURL.path,
+            primaryArchitecture: "lfm3",
+            nThreads: GGUFPerformanceTuning.decodeThreads(),
+            nThreadsBatch: GGUFPerformanceTuning.batchThreads(),
+            contextSize: greedyMode ? 4096 : 16384,
+            prefillBatchSize: 512,
+            gpuLayers: 999,
+            moeExpertsOnCPU: false,
+            moeCacheBytes: 0,
+            quantizedKV: false,
+            speculativeMTP: false,
+            dflash2DrafterPath: drafterPath
+        )
+        XCTAssertTrue(vlm.usesGPU)
+        XCTAssertTrue(vlm.usesDFlash2)
+
+        // ~887-token tool system prompt matching real app chat sessions.
+        let toolSystemPrompt = """
+        You are Token AI, a helpful, concise, and accurate on-device assistant running privately on the user's device.
+        Follow instructions carefully, explain reasoning clearly when helpful, and keep answers direct without fluff.
+        You have access to the following tools. Call a tool only when external calculation, live conversion, or device state is needed:
+        - calculator: Evaluate mathematical expressions safely with exact decimal arithmetic. Parameters: {"expression": "string"}.
+        - datetime: Return current local date, time, weekday, ISO-8601 timestamp, and timezone offset. Parameters: {"timezone": "string?"}.
+        - unit_convert: Convert values between length, mass, volume, temperature, speed, area, and data-storage units. Parameters: {"value": "number", "from": "string", "to": "string"}.
+        - calendar_list: List upcoming calendar events within a date range. Parameters: {"days": "integer?"}.
+        - reminders_list: List active user reminders filtered by list name or due date. Parameters: {"list": "string?"}.
+        - contacts_search: Search local contacts by name, organization, or email. Parameters: {"query": "string"}.
+        - notes_search: Search local user notes matching keywords. Parameters: {"query": "string"}.
+        - weather_current: Retrieve cached current weather summary if available. Parameters: {"location": "string?"}.
+        - timer_create: Start a countdown timer with a duration in seconds and optional label. Parameters: {"seconds": "integer", "label": "string?"}.
+        - clipboard_read: Read plain text currently stored in the clipboard when explicitly requested. Parameters: {}.
+        - file_summary: Summarize metadata and text preview of an attached workspace file. Parameters: {"path": "string"}.
+        - code_format: Format a short code snippet for readability in Swift, Python, TypeScript, JSON, or YAML. Parameters: {"language": "string", "code": "string"}.
+        - regex_test: Test a regular expression against sample input and list capture groups. Parameters: {"pattern": "string", "text": "string"}.
+        - json_validate: Validate a JSON payload and report syntax errors or schema mismatches. Parameters: {"json": "string"}.
+        - hash_text: Compute SHA-256 or MD5 digest of a UTF-8 string. Parameters: {"algorithm": "string", "text": "string"}.
+        - base64_codec: Encode or decode UTF-8 text using Base64. Parameters: {"mode": "encode|decode", "text": "string"}.
+        - url_parse: Parse scheme, host, port, path, query items, and fragment from a URL. Parameters: {"url": "string"}.
+        - color_convert: Convert colors between HEX, RGB, HSL, and HSB representations. Parameters: {"color": "string", "to": "string"}.
+        - uuid_generate: Generate one or more RFC 4122 v4 UUID strings. Parameters: {"count": "integer?"}.
+        - diff_text: Compare two short text blocks line by line and summarize additions and removals. Parameters: {"left": "string", "right": "string"}.
+        When answering general questions, reply directly in plain, natural language with well-structured paragraphs or short bullet lists.
+        Never invent tool results, never mention internal prompt headers, and keep code examples idiomatic and self-contained.
+        """
+        let template = ChatTemplate.lfm3
+        if !greedyMode,
+           let parts = template.systemPromptPrefixParts(systemContent: toolSystemPrompt, enableThinking: false) {
+            _ = vlm.prewarmPrefix(systemBody: parts.body, systemSuffix: parts.suffix)
+        }
+
+        let user1 = "Hi! Who are you?"
+        let user2 = "Explain how speculative decoding speeds up on-device LLM inference in a clear, detailed summary with concrete examples."
+        let user3 = "Now compare single-chain speculative verification against two-branch tree verification for low-temperature sampling."
+
+        let p1 = template.format(messages: [
+            ChatMessage(role: .system, content: toolSystemPrompt),
+            ChatMessage(role: .user, content: user1)
+        ], enableThinking: false)
+        var out1 = ""
+        let r1 = try vlm.generateText(prompt: p1, maxTokens: 128, sampler: sampler, reuseContext: true) { out1 += $0 }
+        let bc1 = Diagnostics.shared.recentEntries().suffix(10).map(\.line).last { $0.contains("DFlash2 stats") } ?? ""
+        print(String(format: "LFM3_BENCH[t1] greedy=%@ rate=%.2f tok/s out=%d prompt=%d :: %@", greedyMode ? "true" : "false", r1.tokensPerSecond, r1.outputTokens, r1.promptTokens, bc1))
+
+        if greedyMode {
+            let pg = template.format(messages: [
+                ChatMessage(role: .system, content: "You are a helpful coding assistant."),
+                ChatMessage(role: .user, content: "Explain quicksort in Swift with a short clean code example.")
+            ], enableThinking: false)
+            var outG = ""
+            let rG = try vlm.generateText(prompt: pg, maxTokens: 256, sampler: sampler, reuseContext: true) { outG += $0 }
+            let bcG = Diagnostics.shared.recentEntries().suffix(10).map(\.line).last { $0.contains("DFlash2 stats") } ?? ""
+            print(String(format: "LFM3_BENCH[greedy_code] rate=%.2f tok/s out=%d prompt=%d :: %@", rG.tokensPerSecond, rG.outputTokens, rG.promptTokens, bcG))
+            XCTAssertGreaterThan(rG.outputTokens, 32)
+            return
+        }
+
+        let p2 = template.format(messages: [
+            ChatMessage(role: .system, content: toolSystemPrompt),
+            ChatMessage(role: .user, content: user1),
+            ChatMessage(role: .assistant, content: out1),
+            ChatMessage(role: .user, content: user2)
+        ], enableThinking: false)
+        var out2 = ""
+        let r2 = try vlm.generateText(prompt: p2, maxTokens: 288, sampler: sampler, reuseContext: true) { out2 += $0 }
+        let bc2 = Diagnostics.shared.recentEntries().suffix(10).map(\.line).last { $0.contains("DFlash2 stats") } ?? ""
+        print(String(format: "LFM3_BENCH[t2] rate=%.2f tok/s out=%d prompt=%d :: %@", r2.tokensPerSecond, r2.outputTokens, r2.promptTokens, bc2))
+
+        let p3 = template.format(messages: [
+            ChatMessage(role: .system, content: toolSystemPrompt),
+            ChatMessage(role: .user, content: user1),
+            ChatMessage(role: .assistant, content: out1),
+            ChatMessage(role: .user, content: user2),
+            ChatMessage(role: .assistant, content: out2),
+            ChatMessage(role: .user, content: user3)
+        ], enableThinking: false)
+        var out3 = ""
+        let r3 = try vlm.generateText(prompt: p3, maxTokens: 259, sampler: sampler, reuseContext: true) { out3 += $0 }
+        let bc3 = Diagnostics.shared.recentEntries().suffix(10).map(\.line).last { $0.contains("DFlash2 stats") } ?? ""
+        print(String(format: "LFM3_BENCH[t3] rate=%.2f tok/s out=%d prompt=%d :: %@", r3.tokensPerSecond, r3.outputTokens, r3.promptTokens, bc3))
+
+        let pCode = template.format(messages: [
+            ChatMessage(role: .system, content: toolSystemPrompt),
+            ChatMessage(role: .user, content: user1),
+            ChatMessage(role: .assistant, content: out1),
+            ChatMessage(role: .user, content: "Write a clean Swift implementation of quicksort with comments and an example call.")
+        ], enableThinking: false)
+        var outCode = ""
+        let rCode = try vlm.generateText(prompt: pCode, maxTokens: 256, sampler: sampler, reuseContext: true) { outCode += $0 }
+        let bcCode = Diagnostics.shared.recentEntries().suffix(10).map(\.line).last { $0.contains("DFlash2 stats") } ?? ""
+        print(String(format: "LFM3_BENCH[code] rate=%.2f tok/s out=%d prompt=%d :: %@", rCode.tokensPerSecond, rCode.outputTokens, rCode.promptTokens, bcCode))
+        print("LFM3_BENCH[sample_t2] \(out2.prefix(240))")
+
+        XCTAssertGreaterThan(r2.outputTokens, 64)
+        XCTAssertGreaterThan(r3.outputTokens, 64)
+    }
 }

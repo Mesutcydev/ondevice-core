@@ -11,7 +11,16 @@ index e2a2684..7b7769a 100755
  LLAMA_BUILD_EXAMPLES=OFF
  LLAMA_BUILD_TOOLS=OFF
  LLAMA_BUILD_TESTS=OFF
-@@ -168,6 +168,10 @@ setup_framework_structure() {
+@@ -80,7 +80,8 @@ COMMON_CMAKE_ARGS=(
+     -DLLAMA_BUILD_MTMD=${LLAMA_BUILD_MTMD}
+     -DGGML_METAL_EMBED_LIBRARY=${GGML_METAL_EMBED_LIBRARY}
+     -DGGML_BLAS_DEFAULT=${GGML_BLAS_DEFAULT}
+     -DGGML_METAL=${GGML_METAL}
++    -DGGML_METAL_NDEBUG=ON
+     -DGGML_NATIVE=OFF
+     -DGGML_OPENMP=${GGML_OPENMP}
+ )
+@@ -168,6 +169,10 @@ setup_framework_structure() {
      cp ggml/include/gguf.h         ${header_path}
      cp tools/mtmd/mtmd.h           ${header_path}
      cp tools/mtmd/mtmd-helper.h    ${header_path}
@@ -22,7 +31,7 @@ index e2a2684..7b7769a 100755
  
      if [[ "$GGML_METAL_EMBED_LIBRARY" == "OFF" ]]; then
          if [[ "$platform" == "macos" ]]; then
-@@ -300,6 +304,20 @@ combine_static_libraries() {
+@@ -300,6 +305,20 @@ combine_static_libraries() {
          "${base_dir}/${build_dir}/tools/mtmd/${release_dir}/libmtmd.a"
          "${base_dir}/${build_dir}/vendor/hash/${release_dir}/libvendor-hash.a"
      )
@@ -43,7 +52,7 @@ index e2a2684..7b7769a 100755
  
      # Create temporary directory for processing
      local temp_dir="${base_dir}/${build_dir}/temp"
-@@ -367,13 +385,34 @@ combine_static_libraries() {
+@@ -367,13 +386,34 @@ combine_static_libraries() {
          arch_flags+=" -arch $arch"
      done
  
@@ -81,10 +90,10 @@ index e2a2684..7b7769a 100755
          -o "${base_dir}/${output_lib}"
 diff --git a/tools/mtmd/tokai-spec-shim.h b/tools/mtmd/tokai-spec-shim.h
 new file mode 100644
-index 0000000..e54ab7a
+index 0000000..eb40ca6
 --- /dev/null
 +++ b/tools/mtmd/tokai-spec-shim.h
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,162 @@
 +// tokai-spec-shim — C bridge over llama.cpp's common/speculative driver
 +// for the TokenAI app's Swift speculative decoding loops (MTP and DFlash2)
 +// (IOSLocalLLM/Services/LlamaCpp/LlamaCppBridge.swift).
@@ -108,6 +117,20 @@ index 0000000..e54ab7a
 +enum tokai_spec_kind {
 +    TOKAI_SPEC_KIND_MTP     = 0,
 +    TOKAI_SPEC_KIND_DFLASH2 = 1,
++};
++
++enum tokai_spec_plan_kind {
++    TOKAI_SPEC_PLAN_NONE       = 0,
++    TOKAI_SPEC_PLAN_CHAIN      = 1,
++    TOKAI_SPEC_PLAN_TWO_BRANCH = 2,
++};
++
++struct tokai_spec_dflash2_plan {
++    int32_t     kind;        // tokai_spec_plan_kind
++    int32_t     n_draft;     // chain length (1..15) or 3 for two_branch
++    int32_t     fork_depth;  // 0 or 1 for two_branch
++    llama_token branch0[16]; // chain tokens or branch0[0..2]
++    llama_token branch1[4];  // branch1[0..2] for two_branch
 +};
 +
 +struct tokai_spec_params {
@@ -152,6 +175,11 @@ index 0000000..e54ab7a
 +// success; nonzero marks the driver unusable (the caller frees it).
 +LLAMA_API int32_t tokai_spec_process(struct tokai_spec * spec, const llama_token * tokens, const llama_pos * pos, int32_t n_tokens);
 +
++// Keep the drafter aligned starting at an arbitrary row offset in the target's
++// last decode batch (e.g. row 4 for branch 1 of a 2x4 tree verify). Returns 0
++// on success.
++LLAMA_API int32_t tokai_spec_process_rows(struct tokai_spec * spec, const llama_token * tokens, const llama_pos * pos, int32_t row_start, int32_t n_tokens);
++
 +// Keep the drafter aligned after a multimodal image-embedding decode.
 +// `embd` holds `n_tokens` contiguous rows of width `n_embd`; `pos` is
 +// section-major `[n_pos][n_tokens]`. Returns 0 on success.
@@ -166,6 +194,19 @@ index 0000000..e54ab7a
 +// optionally retaining per-token candidate distributions for rejection sampling,
 +// and immediately evicting temporary noise-block KV cells from `pos0` onward.
 +LLAMA_API int32_t tokai_spec_draft_dflash2(struct tokai_spec * spec, llama_token id_last, llama_pos pos0, int32_t n_max, float temp, uint32_t seed, int32_t probabilistic, llama_token * out);
++
++// Sampler-aligned DFlash2 planner supporting both single-chain and lossless
++// 2x4 two-branch verification. Mirrors repetitionPenalty (history + in-block),
++// pre-temp topP, and temp inside the selector walk while remaining 100% lossless
++// under Leviathan / SpecInfer rejection verification.
++LLAMA_API int32_t tokai_spec_draft_dflash2_plan(
++    struct tokai_spec * spec,
++    struct tokai_spec_sampler * smpl,
++    llama_token id_last,
++    llama_pos pos0,
++    int32_t n_max,
++    int32_t allow_two_branch,
++    struct tokai_spec_dflash2_plan * out_plan);
 +
 +// Report n verified tokens to the drafter (hidden-state carry update).
 +LLAMA_API void tokai_spec_accept(struct tokai_spec * spec, uint16_t n_accepted);
@@ -198,6 +239,18 @@ index 0000000..e54ab7a
 +// (the last is the new sampled/bonus token) and returns the count.
 +LLAMA_API int32_t tokai_spec_verify(struct tokai_spec * spec, struct tokai_spec_sampler * smpl, struct llama_context * ctx_tgt, const llama_token * draft, int32_t n_draft, int32_t use_rejection, llama_token * out);
 +
++// Verifies a 2x4 two-branch plan (rows 0..3 for seq 0, rows 4..7 for seq 1).
++// Writes 1..4 accepted tokens into `out_tokens`, sets `*out_winner` to 0 or 1,
++// and returns the accepted count. Stops immediately at EOG.
++LLAMA_API int32_t tokai_spec_verify_two_branch(
++    struct tokai_spec * spec,
++    struct tokai_spec_sampler * smpl,
++    struct llama_context * ctx_tgt,
++    const struct tokai_spec_dflash2_plan * plan,
++    int32_t use_rejection,
++    int32_t * out_winner,
++    llama_token * out_tokens);
++
 +#ifdef __cplusplus
 +}
 +#endif
@@ -205,10 +258,10 @@ index 0000000..e54ab7a
 +#endif // TOKAI_SPEC_SHIM_H
 diff --git a/tools/mtmd/tokai-spec-shim.mm b/tools/mtmd/tokai-spec-shim.mm
 new file mode 100644
-index 0000000..0d38af6
+index 0000000..6650db9
 --- /dev/null
 +++ b/tools/mtmd/tokai-spec-shim.mm
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,1832 @@
 +// tokai-spec-shim — C bridge over llama.cpp's common/speculative driver
 +// (common/speculative.{h,cpp}) and common_sampler for the TokenAI app's
 +// Swift speculative decoding loops (MTP and DFlash2)
@@ -227,25 +280,517 @@ index 0000000..0d38af6
 +
 +#include <algorithm>
 +#include <array>
++#include <cmath>
 +#include <cstdlib>
++#include <cstring>
++#include <functional>
++#include <limits>
 +#include <memory>
++#include <random>
 +#include <string>
++#include <unordered_map>
 +#include <vector>
++
++namespace {
++
++struct tokai_cand_prob {
++    llama_token id;
++    float       p;
++};
++
++static inline double rng_unit_double(std::mt19937 & rng) {
++    return std::uniform_real_distribution<double>(0.0, 1.0)(rng);
++}
++
++static inline float rng_unit_float(std::mt19937 & rng) {
++    float v = (float) rng_unit_double(rng);
++    return v >= 1.0f ? std::nextafter(1.0f, 0.0f) : v;
++}
++
++static inline float cand_prob_of(const std::vector<llama_token_data> & q, llama_token id) {
++    float total = 0.0f;
++    for (const auto & e : q) {
++        if (e.id == id) {
++            total += e.p;
++        }
++    }
++    return total;
++}
++
++static inline float cand_prob_of(const std::vector<tokai_cand_prob> & p, llama_token id) {
++    for (const auto & e : p) {
++        if (e.id == id) {
++            return e.p;
++        }
++    }
++    return 0.0f;
++}
++
++} // namespace
 +
 +struct tokai_spec {
 +    // Destruction order matters: the driver (spec) must be destroyed before
 +    // init_result, which owns the draft model/context the driver references.
 +    std::unique_ptr<common_speculative_init_result> init_result;
 +    common_speculative_ptr spec;
++    llama_context * ctx_tgt = nullptr;
 +    llama_context * ctx_dft = nullptr;
 +    int32_t n_batch_tgt = 0;
 +    int32_t spec_kind = TOKAI_SPEC_KIND_MTP;
++
++    // DFlash2 metadata and reusable buffers for sampler-aligned drafting &
++    // two-branch verification.
++    int32_t selector_top_k = 0;
++    int32_t dflash_n_embd = 0;
++    int32_t tgt_n_embd = 0;
++    llama_token mask_token = LLAMA_TOKEN_NULL;
++    bool use_dev_features = false;
++    bool has_swa = false;
++    std::vector<int32_t> target_layer_ids;
++    std::unique_ptr<common_batch> draft_batch;
++    std::unique_ptr<common_batch> inject_batch;
++    std::vector<float> features_buf;
++
++    // RNG for sampler-aligned probabilistic DFlash2 drafting.
++    std::mt19937 draft_rng;
++    int64_t      draft_seed = -1;
++
++    // Draft proposal distributions for the last drafted round.
 +    std::vector<std::vector<llama_token_data>> last_draft_q;
++    std::vector<std::vector<llama_token_data>> last_draft_q_branch1;
++    std::vector<llama_token_data>              last_fork_q2;
++    int32_t                                    last_fork_depth = -1;
 +};
 +
 +struct tokai_spec_sampler {
 +    common_sampler_ptr smpl;
++    const llama_vocab * vocab = nullptr;
++    int32_t n_vocab = 0;
++
++    float   temp = 0.0f;
++    int32_t top_k = 0;
++    float   top_p = 1.0f;
++    float   penalty_repeat = 1.0f;
++    int32_t penalty_last_n = 0;
++    uint32_t seed = LLAMA_DEFAULT_SEED;
++    bool    has_logit_bias = false;
++
++    std::mt19937 verify_rng;
++
++    // Exact sliding repetition window mirroring llama_sampler_penalties.
++    std::vector<llama_token> recent_ring;
++    size_t ring_head = 0;
++    std::unordered_map<llama_token, int32_t> recent_counts;
++
++    // Scratch buffers to avoid heap churn in the verify hot loop.
++    std::vector<std::pair<llama_token, float>> heap_buf;
++    std::vector<float> pre_probs_buf;
++    std::vector<float> exp_buf;
++    std::vector<tokai_cand_prob> target_probs_buf;
++    std::vector<tokai_cand_prob> residual1_buf;
++    std::vector<tokai_cand_prob> residual2_buf;
++
++    bool tracks_repetition() const {
++        return penalty_repeat > 1.0f && penalty_last_n > 0;
++    }
++
++    bool can_use_fast_target_dist() const {
++        return temp > 0.0f && std::isfinite(temp)
++            && top_k > 0
++            && penalty_repeat >= 1.0f && std::isfinite(penalty_repeat)
++            && !has_logit_bias
++            && n_vocab > 0;
++    }
++
++    bool can_use_fast_greedy() const {
++        return temp <= 0.0f
++            && penalty_repeat == 1.0f
++            && !has_logit_bias
++            && n_vocab > 0;
++    }
++
++    void record_recent(llama_token tok) {
++        if (!tracks_repetition()) {
++            return;
++        }
++        const size_t cap = (size_t) penalty_last_n;
++        if (recent_ring.size() < cap) {
++            recent_ring.push_back(tok);
++        } else {
++            const llama_token evicted = recent_ring[ring_head];
++            auto it = recent_counts.find(evicted);
++            if (it != recent_counts.end()) {
++                if (it->second <= 1) {
++                    recent_counts.erase(it);
++                } else {
++                    it->second -= 1;
++                }
++            }
++            recent_ring[ring_head] = tok;
++            ring_head = (ring_head + 1) % cap;
++        }
++        recent_counts[tok] += 1;
++    }
 +};
++
++namespace {
++
++static bool has_token(const std::vector<llama_token> & tokens, llama_token tok) {
++    for (llama_token t : tokens) {
++        if (t == tok) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static bool has_token(const llama_token * tokens, int32_t count, llama_token tok) {
++    for (int32_t i = 0; i < count; ++i) {
++        if (tokens[i] == tok) {
++            return true;
++        }
++    }
++    return false;
++}
++
++// Exact single-pass top-(topK + R) + repetition penalty + pre-temp top_p +
++// temp softmax matching llama_sampler_chain order:
++//   penalties -> top_k -> top_p -> temp -> softmax
++// without copying or scanning 128K llama_token_data structs.
++static bool fast_target_distribution(
++    tokai_spec_sampler * smpl,
++    llama_context * ctx_tgt,
++    int32_t row_idx,
++    std::vector<tokai_cand_prob> & out_probs
++) {
++    out_probs.clear();
++    if (!smpl->can_use_fast_target_dist()) {
++        return false;
++    }
++    const float * logits = llama_get_logits_ith(ctx_tgt, row_idx);
++    if (logits == nullptr) {
++        return false;
++    }
++
++    const int32_t vocab_size = smpl->n_vocab;
++    const int32_t top_k = smpl->top_k;
++    const int32_t m = std::min<int32_t>(vocab_size, top_k + (int32_t) smpl->recent_counts.size());
++    if (m <= 0) {
++        return false;
++    }
++
++    auto & heap = smpl->heap_buf;
++    heap.clear();
++    heap.reserve((size_t) m);
++    for (int32_t id = 0; id < m; ++id) {
++        const float v = logits[id];
++        heap.push_back({ id, std::isnan(v) ? -std::numeric_limits<float>::infinity() : v });
++    }
++
++    auto is_worse = [](const std::pair<llama_token, float> & a, const std::pair<llama_token, float> & b) {
++        if (a.second != b.second) {
++            return a.second < b.second;
++        }
++        return a.first > b.first;
++    };
++
++    auto sift_down = [&](int32_t start, int32_t count) {
++        int32_t parent = start;
++        auto item = heap[(size_t) parent];
++        while (true) {
++            const int32_t left = (parent << 1) + 1;
++            if (left >= count) {
++                break;
++            }
++            int32_t smallest = left;
++            const int32_t right = left + 1;
++            if (right < count && is_worse(heap[(size_t) right], heap[(size_t) left])) {
++                smallest = right;
++            }
++            if (!is_worse(heap[(size_t) smallest], item)) {
++                break;
++            }
++            heap[(size_t) parent] = heap[(size_t) smallest];
++            parent = smallest;
++        }
++        heap[(size_t) parent] = item;
++    };
++
++    if (m < vocab_size) {
++        for (int32_t i = (m >> 1) - 1; i >= 0; --i) {
++            sift_down(i, m);
++        }
++        float min_logit = heap[0].second;
++        for (int32_t id = m; id < vocab_size; ++id) {
++            const float v = logits[id];
++            if (v > min_logit) {
++                heap[0] = { id, v };
++                sift_down(0, m);
++                min_logit = heap[0].second;
++            }
++        }
++    }
++
++    if (smpl->penalty_repeat > 1.0f && !smpl->recent_counts.empty()) {
++        const float rp = smpl->penalty_repeat;
++        for (auto & entry : heap) {
++            if (smpl->recent_counts.find(entry.first) != smpl->recent_counts.end()) {
++                entry.second = entry.second <= 0.0f ? entry.second * rp : entry.second / rp;
++            }
++        }
++    }
++
++    std::sort(heap.begin(), heap.end(), [](const auto & a, const auto & b) {
++        if (a.second != b.second) {
++            return a.second > b.second;
++        }
++        return a.first < b.first;
++    });
++
++    const int32_t k_count = std::min<int32_t>(top_k, (int32_t) heap.size());
++    if (k_count <= 0) {
++        return false;
++    }
++    const float max_logit = heap[0].second;
++    if (!std::isfinite(max_logit)) {
++        return false;
++    }
++
++    int32_t kept_count = k_count;
++    // llama_sampler_top_p runs BEFORE temp, so truncate using temp=1 softmax.
++    if (smpl->top_p > 0.0f && smpl->top_p < 1.0f) {
++        auto & pre_probs = smpl->pre_probs_buf;
++        pre_probs.assign((size_t) k_count, 0.0f);
++        float exp_sum = 0.0f;
++        for (int32_t idx = 0; idx < k_count; ++idx) {
++            const float v = std::exp(heap[(size_t) idx].second - max_logit);
++            if (std::isfinite(v) && v > 0.0f) {
++                pre_probs[(size_t) idx] = v;
++                exp_sum += v;
++            }
++        }
++        if (exp_sum > 0.0f && std::isfinite(exp_sum)) {
++            const float inv_sum = 1.0f / exp_sum;
++            float cum_sum = 0.0f;
++            for (int32_t idx = 0; idx < k_count; ++idx) {
++                cum_sum += pre_probs[(size_t) idx] * inv_sum;
++                if (cum_sum >= smpl->top_p) {
++                    kept_count = idx + 1;
++                    break;
++                }
++            }
++        }
++    }
++
++    auto & exp_vals = smpl->exp_buf;
++    exp_vals.assign((size_t) kept_count, 0.0f);
++    float sum = 0.0f;
++    const float inv_temp = 1.0f / smpl->temp;
++    for (int32_t idx = 0; idx < kept_count; ++idx) {
++        const float v = std::exp((heap[(size_t) idx].second - max_logit) * inv_temp);
++        if (std::isfinite(v) && v > 0.0f) {
++            exp_vals[(size_t) idx] = v;
++            sum += v;
++        }
++    }
++    if (!(sum > 0.0f && std::isfinite(sum))) {
++        return false;
++    }
++    const float inv_sum = 1.0f / sum;
++    out_probs.reserve((size_t) kept_count);
++    for (int32_t idx = 0; idx < kept_count; ++idx) {
++        if (exp_vals[(size_t) idx] > 0.0f) {
++            out_probs.push_back({ heap[(size_t) idx].first, exp_vals[(size_t) idx] * inv_sum });
++        }
++    }
++    return !out_probs.empty();
++}
++
++static llama_token fast_greedy_argmax(llama_context * ctx_tgt, int32_t row_idx, int32_t n_vocab) {
++    const float * logits = llama_get_logits_ith(ctx_tgt, row_idx);
++    if (logits == nullptr || n_vocab <= 0) {
++        return LLAMA_TOKEN_NULL;
++    }
++    int32_t best_id = 0;
++    float best_val = logits[0];
++    for (int32_t i = 1; i < n_vocab; ++i) {
++        if (logits[i] > best_val) {
++            best_val = logits[i];
++            best_id = i;
++        }
++    }
++    return best_id;
++}
++
++static void verify_rejection_step(
++    llama_token draft_token,
++    const std::vector<llama_token_data> & draft_q,
++    const std::vector<tokai_cand_prob> & target_probs,
++    float u_draw,
++    float r_draw,
++    std::vector<tokai_cand_prob> & residual,
++    bool & out_accepted,
++    llama_token & out_token
++) {
++    const float q_x = cand_prob_of(draft_q, draft_token);
++    const float p_x = cand_prob_of(target_probs, draft_token);
++    if (q_x > 0.0f && (p_x >= q_x || u_draw < (p_x / q_x))) {
++        out_accepted = true;
++        out_token = draft_token;
++        return;
++    }
++
++    residual.clear();
++    float sum = 0.0f;
++    for (const auto & cand : target_probs) {
++        const float diff = cand.p - cand_prob_of(draft_q, cand.id);
++        if (diff > 0.0f) {
++            residual.push_back({ cand.id, diff });
++            sum += diff;
++        }
++    }
++    if (sum > 0.0f && !residual.empty()) {
++        float u = r_draw * sum;
++        for (const auto & entry : residual) {
++            u -= entry.p;
++            if (u <= 0.0f) {
++                out_accepted = false;
++                out_token = entry.id;
++                return;
++            }
++        }
++        out_accepted = false;
++        out_token = residual.back().id;
++        return;
++    }
++
++    llama_token fallback = draft_token;
++    float best_p = -1.0f;
++    for (const auto & cand : target_probs) {
++        if (cand.p > best_p) {
++            best_p = cand.p;
++            fallback = cand.id;
++        }
++    }
++    out_accepted = false;
++    out_token = fallback;
++}
++
++static void verify_two_branch_rejection_step(
++    llama_token primary_token,
++    const std::vector<llama_token_data> & q1,
++    llama_token secondary_token,
++    const std::vector<llama_token_data> & q2,
++    const std::vector<tokai_cand_prob> & target_probs,
++    float u1,
++    float u2,
++    float r_draw,
++    std::vector<tokai_cand_prob> & r1,
++    std::vector<tokai_cand_prob> & r2,
++    int32_t & out_branch,
++    bool & out_accepted,
++    llama_token & out_token
++) {
++    const float q1_x = cand_prob_of(q1, primary_token);
++    const float p1_x = cand_prob_of(target_probs, primary_token);
++    if (q1_x > 0.0f && (p1_x >= q1_x || u1 < (p1_x / q1_x))) {
++        out_branch = 0;
++        out_accepted = true;
++        out_token = primary_token;
++        return;
++    }
++
++    r1.clear();
++    float z1 = 0.0f;
++    for (const auto & cand : target_probs) {
++        const float diff = cand.p - cand_prob_of(q1, cand.id);
++        if (diff > 0.0f) {
++            r1.push_back({ cand.id, diff });
++            z1 += diff;
++        }
++    }
++    if (!(z1 > 0.0f) || r1.empty()) {
++        llama_token fallback = primary_token;
++        float best_p = -1.0f;
++        for (const auto & cand : target_probs) {
++            if (cand.p > best_p) {
++                best_p = cand.p;
++                fallback = cand.id;
++            }
++        }
++        out_branch = 0;
++        out_accepted = false;
++        out_token = fallback;
++        return;
++    }
++
++    const float inv_z1 = 1.0f / z1;
++    const float q2_b = cand_prob_of(q2, secondary_token);
++    float p_prime_b = 0.0f;
++    for (const auto & e : r1) {
++        if (e.id == secondary_token) {
++            p_prime_b = e.p * inv_z1;
++            break;
++        }
++    }
++    if (q2_b > 0.0f && (p_prime_b >= q2_b || u2 < (p_prime_b / q2_b))) {
++        out_branch = 1;
++        out_accepted = true;
++        out_token = secondary_token;
++        return;
++    }
++
++    r2.clear();
++    float z2 = 0.0f;
++    for (const auto & entry : r1) {
++        const float p_prime = entry.p * inv_z1;
++        const float diff = p_prime - cand_prob_of(q2, entry.id);
++        if (diff > 0.0f) {
++            r2.push_back({ entry.id, diff });
++            z2 += diff;
++        }
++    }
++    if (z2 > 0.0f && !r2.empty()) {
++        float u = r_draw * z2;
++        for (const auto & entry : r2) {
++            u -= entry.p;
++            if (u <= 0.0f) {
++                out_branch = 0;
++                out_accepted = false;
++                out_token = entry.id;
++                return;
++            }
++        }
++        out_branch = 0;
++        out_accepted = false;
++        out_token = r2.back().id;
++        return;
++    }
++
++    llama_token fallback = r1[0].id;
++    float best_w = r1[0].p;
++    for (const auto & e : r1) {
++        if (e.p > best_w) {
++            best_w = e.p;
++            fallback = e.id;
++        }
++    }
++    out_branch = 0;
++    out_accepted = false;
++    out_token = fallback;
++}
++
++static llama_token sample_from_probs(const std::vector<tokai_cand_prob> & probs, float u) {
++    for (const auto & e : probs) {
++        u -= e.p;
++        if (u <= 0.0f) {
++            return e.id;
++        }
++    }
++    return probs.back().id;
++}
++
++} // namespace
 +
 +// Keep MTP OFF until the MTP verify loop matches b13145's strict KV position
 +// continuity and Qwen4's DeltaNet rollback semantics
@@ -295,6 +840,7 @@ index 0000000..0d38af6
 +
 +    try {
 +        auto self = std::make_unique<struct tokai_spec>();
++        self->ctx_tgt = params->ctx_tgt;
 +        self->n_batch_tgt = llama_n_batch(params->ctx_tgt);
 +        self->spec_kind = spec_kind;
 +
@@ -354,6 +900,17 @@ index 0000000..0d38af6
 +                || !common_speculative_are_compatible(params->model_tgt, model_dft)) {
 +                return nullptr;
 +            }
++            self->selector_top_k = llama_model_dflash_selector_top_k(model_dft);
++            self->dflash_n_embd = llama_model_n_embd(model_dft);
++            self->tgt_n_embd = llama_model_n_embd(params->model_tgt);
++            const llama_vocab * dft_vocab = llama_model_get_vocab(model_dft);
++            self->mask_token = dft_vocab ? llama_vocab_mask(dft_vocab) : LLAMA_TOKEN_NULL;
++            self->has_swa = llama_model_n_swa(model_dft) > 0;
++            const uint32_t layer_n = llama_model_target_layer_ids_n(model_dft);
++            const int32_t * layer_ptr = llama_model_target_layer_ids(model_dft);
++            if (layer_ptr != nullptr && layer_n > 0) {
++                self->target_layer_ids.assign(layer_ptr, layer_ptr + layer_n);
++            }
 +        }
 +
 +        self->init_result = std::move(init_result);
@@ -365,6 +922,18 @@ index 0000000..0d38af6
 +        self->spec.reset(common_speculative_init(params_full.speculative, 1));
 +        if (self->spec == nullptr) {
 +            return nullptr;
++        }
++        if (spec_kind == TOKAI_SPEC_KIND_DFLASH2) {
++            // Query AFTER common_speculative_init() enables layer_inp_dev on ctx_tgt.
++            const char * env_dev = std::getenv("LLAMA_DFLASH_DEV");
++            const bool ascending = !self->target_layer_ids.empty()
++                && std::adjacent_find(self->target_layer_ids.begin(), self->target_layer_ids.end(),
++                    [](int32_t a, int32_t b) { return a >= b; }) == self->target_layer_ids.end();
++            self->use_dev_features = ascending
++                && (env_dev == nullptr || std::atoi(env_dev) != 0)
++                && llama_supports_embd_row(ctx_dft);
++            self->draft_batch = std::make_unique<common_batch>(ctx_dft);
++            self->inject_batch = std::make_unique<common_batch>(ctx_dft);
 +        }
 +        return self.release();
 +    } catch (...) {
@@ -399,6 +968,9 @@ index 0000000..0d38af6
 +        return;
 +    }
 +    spec->last_draft_q.clear();
++    spec->last_draft_q_branch1.clear();
++    spec->last_fork_q2.clear();
++    spec->last_fork_depth = -1;
 +    auto * mem_dft = llama_get_memory(spec->ctx_dft);
 +    if (mem_dft != nullptr) {
 +        llama_memory_clear(mem_dft, false);
@@ -410,9 +982,90 @@ index 0000000..0d38af6
 +        return;
 +    }
 +    try {
++        spec->draft_seed = -1;
 +        const llama_tokens prompt_vec(prompt, prompt + n_prompt);
 +        common_speculative_begin(spec->spec.get(), 0, prompt_vec);
 +    } catch (...) {
++    }
++}
++
++int32_t tokai_spec_process_rows(struct tokai_spec * spec, const llama_token * tokens, const llama_pos * pos, int32_t row_start, int32_t n_tokens) {
++    if (spec == nullptr || spec->spec == nullptr || spec->ctx_dft == nullptr) {
++        return 1;
++    }
++    if (pos == nullptr || n_tokens <= 0) {
++        return 0;
++    }
++    if (row_start < 0 || row_start + n_tokens > spec->n_batch_tgt) {
++        return 1;
++    }
++    if (spec->spec_kind != TOKAI_SPEC_KIND_DFLASH2 || spec->inject_batch == nullptr || spec->has_swa) {
++        if (row_start != 0 || tokens == nullptr) {
++            return 1;
++        }
++        return tokai_spec_process(spec, tokens, pos, n_tokens);
++    }
++    try {
++        auto * mem_dft = llama_get_memory(spec->ctx_dft);
++        if (mem_dft != nullptr) {
++            const llama_pos y = pos[0];
++            const llama_pos x_max = llama_memory_seq_pos_max(mem_dft, 0);
++            if (x_max >= y) {
++                llama_memory_seq_rm(mem_dft, 0, y, -1);
++            }
++        }
++        const int32_t n_ubatch = std::max<int32_t>(1, (int32_t) llama_n_ubatch(spec->ctx_dft));
++        auto & batch = *spec->inject_batch;
++
++        for (int32_t offset = 0; offset < n_tokens; offset += n_ubatch) {
++            const int32_t n_chunk = std::min<int32_t>(n_ubatch, n_tokens - offset);
++            batch.clear();
++            if (spec->use_dev_features) {
++                for (int32_t i = 0; i < n_chunk; ++i) {
++                    const llama_pos p = pos[offset + i];
++                    const llama_pos pos_arr[4] = { p, p, p, 0 };
++                    if (batch.add_embd_row(row_start + offset + i, pos_arr, 0, false) < 0) {
++                        return 1;
++                    }
++                }
++                if (llama_process(spec->ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
++                    return 1;
++                }
++            } else {
++                const size_t n_layers = spec->target_layer_ids.size();
++                const int32_t n_embd_tgt = spec->tgt_n_embd;
++                const size_t n_embd_enc = n_layers * (size_t) n_embd_tgt;
++                if (n_layers == 0 || n_embd_tgt <= 0 || spec->ctx_tgt == nullptr) {
++                    return 1;
++                }
++                spec->features_buf.resize((size_t) n_chunk * n_embd_enc);
++                for (size_t k = 0; k < n_layers; ++k) {
++                    const float * layer = llama_get_embeddings_layer_inp(spec->ctx_tgt, (uint32_t) spec->target_layer_ids[k]);
++                    if (layer == nullptr) {
++                        return 1;
++                    }
++                    for (int32_t i = 0; i < n_chunk; ++i) {
++                        float * dst = spec->features_buf.data() + (size_t) i * n_embd_enc + k * (size_t) n_embd_tgt;
++                        const float * src = layer + (size_t) (row_start + offset + i) * (size_t) n_embd_tgt;
++                        std::memcpy(dst, src, (size_t) n_embd_tgt * sizeof(float));
++                    }
++                }
++                for (int32_t i = 0; i < n_chunk; ++i) {
++                    const llama_pos p = pos[offset + i];
++                    const llama_pos pos_arr[4] = { p, p, p, 0 };
++                    llama_embd embd = { spec->features_buf.data() + (size_t) i * n_embd_enc, 1, n_embd_enc };
++                    if (batch.add_embd(embd, pos_arr, 0, false) < 0) {
++                        return 1;
++                    }
++                }
++                if (llama_process(spec->ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
++                    return 1;
++                }
++            }
++        }
++        return 0;
++    } catch (...) {
++        return 1;
 +    }
 +}
 +
@@ -425,6 +1078,9 @@ index 0000000..0d38af6
 +    }
 +    if (n_tokens > spec->n_batch_tgt) {
 +        return 1;
++    }
++    if (spec->spec_kind == TOKAI_SPEC_KIND_DFLASH2 && spec->inject_batch != nullptr && !spec->has_swa) {
++        return tokai_spec_process_rows(spec, tokens, pos, 0, n_tokens);
 +    }
 +    try {
 +        auto * mem_dft = llama_get_memory(spec->ctx_dft);
@@ -514,15 +1170,15 @@ index 0000000..0d38af6
 +    if (cfg_max <= 0) {
 +        return 0;
 +    }
-+    // DFlash2 decodes the full configured block [anchor, mask * cfg_max] into
-+    // ctx_dft's KV before we evict [pos0, -1]. Skip drafting when the block
-+    // would exceed the draft context window.
 +    const int64_t n_ctx_dft = (int64_t) llama_n_ctx(spec->ctx_dft);
 +    if ((int64_t) pos0 + (int64_t) cfg_max + 1 > n_ctx_dft) {
 +        return 0;
 +    }
 +    try {
 +        spec->last_draft_q.clear();
++        spec->last_draft_q_branch1.clear();
++        spec->last_fork_q2.clear();
++        spec->last_fork_depth = -1;
 +        auto & dp = common_speculative_get_draft_params(spec->spec.get(), 0);
 +        dp.drafting = true;
 +        dp.n_max    = cfg_max;
@@ -539,8 +1195,6 @@ index 0000000..0d38af6
 +        dp.result   = nullptr;
 +        dp.result_q = nullptr;
 +
-+        // Immediately evict the temporary noise-block KV cells before the
-+        // target verify batch is processed (mirrors llama-server).
 +        if (auto * mem_dft = llama_get_memory(spec->ctx_dft)) {
 +            llama_memory_seq_rm(mem_dft, 0, pos0, -1);
 +        }
@@ -559,6 +1213,488 @@ index 0000000..0d38af6
 +        if (auto * mem_dft = llama_get_memory(spec->ctx_dft)) {
 +            llama_memory_seq_rm(mem_dft, 0, pos0, -1);
 +        }
++        return 0;
++    }
++}
++
++int32_t tokai_spec_draft_dflash2_plan(
++    struct tokai_spec * spec,
++    struct tokai_spec_sampler * smpl,
++    llama_token id_last,
++    llama_pos pos0,
++    int32_t n_max,
++    int32_t allow_two_branch,
++    struct tokai_spec_dflash2_plan * out_plan
++) {
++    if (out_plan != nullptr) {
++        std::memset(out_plan, 0, sizeof(*out_plan));
++        out_plan->kind = TOKAI_SPEC_PLAN_NONE;
++    }
++    if (spec == nullptr || smpl == nullptr || spec->ctx_dft == nullptr || spec->draft_batch == nullptr
++        || out_plan == nullptr || n_max <= 0 || spec->mask_token < 0) {
++        return 0;
++    }
++    const int32_t top_k = spec->selector_top_k;
++    const int32_t embed_dim = spec->dflash_n_embd;
++    const int32_t cfg_max = std::max<int32_t>(0, common_speculative_n_max(spec->spec.get()));
++    if (cfg_max <= 0 || top_k <= 0 || embed_dim < top_k * (top_k + 1)) {
++        return 0;
++    }
++    const int32_t draft_len = std::min<int32_t>(n_max, std::min<int32_t>(cfg_max, 15));
++    const int32_t n_block = draft_len + 1;
++    const int64_t n_ctx_dft = (int64_t) llama_n_ctx(spec->ctx_dft);
++    if ((int64_t) pos0 + (int64_t) n_block > n_ctx_dft) {
++        return 0;
++    }
++
++    spec->last_draft_q.clear();
++    spec->last_draft_q_branch1.clear();
++    spec->last_fork_q2.clear();
++    spec->last_fork_depth = -1;
++
++    try {
++        auto & batch = *spec->draft_batch;
++        batch.clear();
++        for (int32_t i = 0; i < n_block; ++i) {
++            const llama_token tok = (i == 0) ? id_last : spec->mask_token;
++            // output=false on all rows activates skip_anchor_logits in graph_dflash2.
++            if (batch.add(tok, pos0 + i, 0, false) < 0) {
++                return 0;
++            }
++        }
++
++        const int32_t rc = llama_process(spec->ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
++        const float * lattice = (rc == 0) ? llama_get_embeddings_nextn(spec->ctx_dft) : nullptr;
++        if (auto * mem_dft = llama_get_memory(spec->ctx_dft)) {
++            llama_memory_seq_rm(mem_dft, 0, pos0, -1);
++        }
++        if (rc != 0 || lattice == nullptr) {
++            return 0;
++        }
++
++        const bool sample = smpl->temp > 0.0f && std::isfinite(smpl->temp);
++        const float effective_temp = sample ? smpl->temp : 1.0f;
++        const bool apply_rep = smpl->penalty_repeat > 1.0f && std::isfinite(smpl->penalty_repeat);
++        const bool apply_top_p = sample && smpl->top_p > 0.0f && smpl->top_p < 1.0f && std::isfinite(smpl->top_p);
++
++        if (sample && spec->draft_seed != (int64_t) smpl->seed) {
++            spec->draft_seed = (int64_t) smpl->seed;
++            spec->draft_rng.seed(smpl->seed == LLAMA_DEFAULT_SEED
++                ? std::random_device{}()
++                : (smpl->seed ^ 0x85ebca6bu));
++        }
++
++        std::vector<float> adj_scores((size_t) top_k);
++        std::vector<uint8_t> kept((size_t) top_k);
++        std::vector<float> pre_probs((size_t) top_k);
++        std::vector<int32_t> sorted_idx((size_t) top_k);
++
++        auto row_ptr = [&](int32_t pos) -> const float * {
++            return lattice + (size_t) pos * (size_t) embed_dim;
++        };
++
++        auto softmax_row = [&](int32_t pos, int32_t pred, const llama_token * extra_toks, int32_t extra_n, std::vector<float> & out_probs) -> bool {
++            const float * row = row_ptr(pos);
++            const float * scores = row + top_k + (size_t) pred * (size_t) top_k;
++            for (int32_t k = 0; k < top_k; ++k) {
++                float s = scores[k];
++                if (apply_rep) {
++                    const llama_token tok = (llama_token) row[k];
++                    if (smpl->recent_counts.find(tok) != smpl->recent_counts.end()
++                        || (extra_n > 0 && has_token(extra_toks, extra_n, tok))) {
++                        s = s <= 0.0f ? s * smpl->penalty_repeat : s / smpl->penalty_repeat;
++                    }
++                }
++                adj_scores[(size_t) k] = s;
++                kept[(size_t) k] = 1;
++            }
++            float best = adj_scores[0];
++            for (int32_t k = 1; k < top_k; ++k) {
++                if (adj_scores[(size_t) k] > best) {
++                    best = adj_scores[(size_t) k];
++                }
++            }
++            if (apply_top_p) {
++                for (int32_t k = 0; k < top_k; ++k) {
++                    sorted_idx[(size_t) k] = k;
++                }
++                std::sort(sorted_idx.begin(), sorted_idx.end(), [&](int32_t a, int32_t b) {
++                    if (adj_scores[(size_t) a] != adj_scores[(size_t) b]) {
++                        return adj_scores[(size_t) a] > adj_scores[(size_t) b];
++                    }
++                    return row[a] < row[b];
++                });
++                float pre_sum = 0.0f;
++                for (int32_t idx = 0; idx < top_k; ++idx) {
++                    const int32_t k = sorted_idx[(size_t) idx];
++                    const float v = std::exp(adj_scores[(size_t) k] - best);
++                    if (std::isfinite(v) && v > 0.0f) {
++                        pre_probs[(size_t) idx] = v;
++                        pre_sum += v;
++                    } else {
++                        pre_probs[(size_t) idx] = 0.0f;
++                    }
++                }
++                if (pre_sum > 0.0f && std::isfinite(pre_sum)) {
++                    const float inv_pre = 1.0f / pre_sum;
++                    float cum_sum = 0.0f;
++                    int32_t keep_prefix = top_k;
++                    for (int32_t idx = 0; idx < top_k; ++idx) {
++                        cum_sum += pre_probs[(size_t) idx] * inv_pre;
++                        if (cum_sum >= smpl->top_p) {
++                            keep_prefix = idx + 1;
++                            break;
++                        }
++                    }
++                    for (int32_t idx = keep_prefix; idx < top_k; ++idx) {
++                        kept[(size_t) sorted_idx[(size_t) idx]] = 0;
++                    }
++                }
++            }
++            out_probs.assign((size_t) top_k, 0.0f);
++            float sum = 0.0f;
++            for (int32_t k = 0; k < top_k; ++k) {
++                if (!kept[(size_t) k]) {
++                    continue;
++                }
++                const float v = std::exp((adj_scores[(size_t) k] - best) / effective_temp);
++                if (std::isfinite(v) && v > 0.0f) {
++                    out_probs[(size_t) k] = v;
++                    sum += v;
++                }
++            }
++            if (!(sum > 0.0f && std::isfinite(sum))) {
++                return false;
++            }
++            const float inv = 1.0f / sum;
++            for (int32_t k = 0; k < top_k; ++k) {
++                if (out_probs[(size_t) k] > 0.0f) {
++                    out_probs[(size_t) k] *= inv;
++                }
++            }
++            return true;
++        };
++
++        auto sample_index = [&](int32_t pos, const std::vector<float> & probs, llama_token excluded, bool has_excluded, int32_t & out_idx, std::vector<llama_token_data> & out_dist) -> bool {
++            const float * row = row_ptr(pos);
++            std::vector<float> weights = probs;
++            if (has_excluded) {
++                float sum = 0.0f;
++                for (int32_t k = 0; k < top_k; ++k) {
++                    if ((llama_token) row[k] == excluded) {
++                        weights[(size_t) k] = 0.0f;
++                    } else {
++                        sum += weights[(size_t) k];
++                    }
++                }
++                if (!(sum > 1e-6f && std::isfinite(sum))) {
++                    return false;
++                }
++                const float inv = 1.0f / sum;
++                for (int32_t k = 0; k < top_k; ++k) {
++                    if (weights[(size_t) k] > 0.0f) {
++                        weights[(size_t) k] *= inv;
++                    }
++                }
++            }
++            for (int32_t k = 0; k < top_k; ++k) {
++                sorted_idx[(size_t) k] = k;
++            }
++            std::sort(sorted_idx.begin(), sorted_idx.end(), [row](int32_t a, int32_t b) {
++                return row[a] < row[b];
++            });
++            int32_t fallback = -1;
++            for (int32_t k : sorted_idx) {
++                if (weights[(size_t) k] > 0.0f) {
++                    fallback = k;
++                    break;
++                }
++            }
++            if (fallback < 0) {
++                return false;
++            }
++            double u = rng_unit_double(spec->draft_rng);
++            int32_t chosen = fallback;
++            for (int32_t k : sorted_idx) {
++                if (weights[(size_t) k] > 0.0f) {
++                    u -= (double) weights[(size_t) k];
++                    if (u < 0.0) {
++                        chosen = k;
++                        break;
++                    }
++                }
++            }
++            out_idx = chosen;
++            out_dist.clear();
++            out_dist.reserve((size_t) top_k);
++            for (int32_t k = 0; k < top_k; ++k) {
++                if (weights[(size_t) k] > 0.0f) {
++                    out_dist.push_back({ (llama_token) row[k], 0.0f, weights[(size_t) k] });
++                }
++            }
++            return true;
++        };
++
++        auto walk_chain = [&]() -> int32_t {
++            spec->last_draft_q.clear();
++            std::vector<float> probs;
++            int32_t predecessor = 0;
++            int32_t count = 0;
++            for (int32_t pos = 1; pos < n_block; ++pos) {
++                const float * row = row_ptr(pos);
++                if (sample) {
++                    if (!softmax_row(pos, predecessor, out_plan->branch0, count, probs)) {
++                        break;
++                    }
++                    int32_t chosen_k = 0;
++                    std::vector<llama_token_data> dist;
++                    if (!sample_index(pos, probs, 0, false, chosen_k, dist)) {
++                        break;
++                    }
++                    predecessor = chosen_k;
++                    out_plan->branch0[count++] = (llama_token) row[predecessor];
++                    spec->last_draft_q.push_back(std::move(dist));
++                } else {
++                    const float * scores = row + top_k + (size_t) predecessor * (size_t) top_k;
++                    int32_t best_k = 0;
++                    float best_s = scores[0];
++                    if (apply_rep) {
++                        const llama_token tok0 = (llama_token) row[0];
++                        if (smpl->recent_counts.find(tok0) != smpl->recent_counts.end()
++                            || (count > 0 && has_token(out_plan->branch0, count, tok0))) {
++                            best_s = best_s <= 0.0f ? best_s * smpl->penalty_repeat : best_s / smpl->penalty_repeat;
++                        }
++                    }
++                    for (int32_t k = 1; k < top_k; ++k) {
++                        float s = scores[k];
++                        if (apply_rep) {
++                            const llama_token tok = (llama_token) row[k];
++                            if (smpl->recent_counts.find(tok) != smpl->recent_counts.end()
++                                || (count > 0 && has_token(out_plan->branch0, count, tok))) {
++                                s = s <= 0.0f ? s * smpl->penalty_repeat : s / smpl->penalty_repeat;
++                            }
++                        }
++                        if (s > best_s || (s == best_s && row[k] < row[best_k])) {
++                            best_s = s;
++                            best_k = k;
++                        }
++                    }
++                    predecessor = best_k;
++                    out_plan->branch0[count++] = (llama_token) row[predecessor];
++                }
++            }
++            if (count <= 0) {
++                spec->last_draft_q.clear();
++                out_plan->kind = TOKAI_SPEC_PLAN_NONE;
++                out_plan->n_draft = 0;
++                return 0;
++            }
++            out_plan->kind = TOKAI_SPEC_PLAN_CHAIN;
++            out_plan->n_draft = count;
++            out_plan->fork_depth = -1;
++            return count;
++        };
++
++        const bool try_two_branch = allow_two_branch != 0
++            && n_block >= 4
++            && top_k >= 2
++            && (!sample || (smpl->temp <= 0.4f && smpl->can_use_fast_target_dist()));
++        if (!try_two_branch) {
++            return walk_chain();
++        }
++
++        auto top_two_distinct = [&](int32_t pos, const std::vector<float> & probs, int32_t & out_first, int32_t & out_second) -> bool {
++            const float * row = row_ptr(pos);
++            int32_t first = 0;
++            for (int32_t k = 1; k < top_k; ++k) {
++                if (probs[(size_t) k] > probs[(size_t) first]) {
++                    first = k;
++                }
++            }
++            const llama_token first_tok = (llama_token) row[first];
++            int32_t second = -1;
++            for (int32_t k = 0; k < top_k; ++k) {
++                if (k == first || (llama_token) row[k] == first_tok) {
++                    continue;
++                }
++                if (second < 0 || probs[(size_t) k] > probs[(size_t) second]) {
++                    second = k;
++                }
++            }
++            out_first = first;
++            out_second = second;
++            return second >= 0;
++        };
++
++        std::function<float(int32_t, int32_t, int32_t)> ev_from = [&](int32_t pos, int32_t pred, int32_t depth_left) -> float {
++            if (depth_left <= 0 || pos >= n_block) {
++                return 0.0f;
++            }
++            std::vector<float> p;
++            if (!softmax_row(pos, pred, nullptr, 0, p)) {
++                return 0.0f;
++            }
++            int32_t best = 0;
++            for (int32_t k = 1; k < top_k; ++k) {
++                if (p[(size_t) k] > p[(size_t) best]) {
++                    best = k;
++                }
++            }
++            return p[(size_t) best] * (1.0f + ev_from(pos + 1, best, depth_left - 1));
++        };
++
++        const float ev_chain = ev_from(1, 0, n_block - 1);
++        float ev_fork0 = 0.0f;
++        float ev_fork1 = 0.0f;
++        std::vector<float> p1;
++        if (softmax_row(1, 0, nullptr, 0, p1)) {
++            int32_t f0 = 0, s0 = -1;
++            if (top_two_distinct(1, p1, f0, s0)) {
++                ev_fork0 = p1[(size_t) f0] * (1.0f + ev_from(2, f0, 2))
++                         + p1[(size_t) s0] * (1.0f + ev_from(2, s0, 2));
++            }
++            std::vector<float> p2;
++            if (softmax_row(2, f0, nullptr, 0, p2)) {
++                int32_t f1 = 0, s1 = -1;
++                if (top_two_distinct(2, p2, f1, s1)) {
++                    ev_fork1 = p1[(size_t) f0] * (1.0f
++                        + p2[(size_t) f1] * (1.0f + ev_from(3, f1, 1))
++                        + p2[(size_t) s1] * (1.0f + ev_from(3, s1, 1)));
++                }
++            }
++        }
++
++        const int32_t best_fork_depth = (ev_fork1 >= ev_fork0) ? 1 : 0;
++        const float best_fork_ev = (ev_fork1 >= ev_fork0) ? ev_fork1 : ev_fork0;
++        const float fork_margin = sample ? 0.15f : 0.05f;
++        if (!(best_fork_ev > ev_chain + fork_margin)) {
++            return walk_chain();
++        }
++
++        llama_token b0[3] = { 0, 0, 0 };
++        llama_token b1[3] = { 0, 0, 0 };
++        std::vector<std::vector<llama_token_data>> q0;
++        std::vector<std::vector<llama_token_data>> q1;
++        std::vector<llama_token_data> fork_q2;
++        int32_t pred0 = 0;
++        int32_t pred1 = 0;
++
++        for (int32_t step = 0; step < 3; ++step) {
++            const int32_t pos = step + 1;
++            const float * row = row_ptr(pos);
++            if (step < best_fork_depth) {
++                std::vector<float> probs;
++                if (!softmax_row(pos, pred0, b0, step, probs)) {
++                    return walk_chain();
++                }
++                int32_t chosen = 0;
++                if (sample) {
++                    std::vector<llama_token_data> dist;
++                    if (!sample_index(pos, probs, 0, false, chosen, dist)) {
++                        return walk_chain();
++                    }
++                    q0.push_back(dist);
++                    q1.push_back(std::move(dist));
++                } else {
++                    for (int32_t k = 1; k < top_k; ++k) {
++                        if (probs[(size_t) k] > probs[(size_t) chosen]) {
++                            chosen = k;
++                        }
++                    }
++                }
++                pred0 = pred1 = chosen;
++                b0[step] = b1[step] = (llama_token) row[chosen];
++            } else if (step == best_fork_depth) {
++                std::vector<float> probs;
++                if (!softmax_row(pos, pred0, b0, step, probs)) {
++                    return walk_chain();
++                }
++                if (sample) {
++                    int32_t c0 = 0, c1 = 0;
++                    std::vector<llama_token_data> d0, d1;
++                    if (!sample_index(pos, probs, 0, false, c0, d0)) {
++                        return walk_chain();
++                    }
++                    if (!sample_index(pos, probs, (llama_token) row[c0], true, c1, d1)) {
++                        return walk_chain();
++                    }
++                    pred0 = c0;
++                    pred1 = c1;
++                    b0[step] = (llama_token) row[c0];
++                    b1[step] = (llama_token) row[c1];
++                    q0.push_back(std::move(d0));
++                    q1.push_back(d1);
++                    fork_q2 = std::move(d1);
++                } else {
++                    int32_t f = 0, s = -1;
++                    if (!top_two_distinct(pos, probs, f, s)) {
++                        return walk_chain();
++                    }
++                    pred0 = f;
++                    pred1 = s;
++                    b0[step] = (llama_token) row[f];
++                    b1[step] = (llama_token) row[s];
++                }
++            } else {
++                std::vector<float> p_b0, p_b1;
++                if (!softmax_row(pos, pred0, b0, step, p_b0)
++                    || !softmax_row(pos, pred1, b1, step, p_b1)) {
++                    return walk_chain();
++                }
++                int32_t c0 = 0, c1 = 0;
++                if (sample) {
++                    std::vector<llama_token_data> d0, d1;
++                    if (!sample_index(pos, p_b0, 0, false, c0, d0)
++                        || !sample_index(pos, p_b1, 0, false, c1, d1)) {
++                        return walk_chain();
++                    }
++                    q0.push_back(std::move(d0));
++                    q1.push_back(std::move(d1));
++                } else {
++                    for (int32_t k = 1; k < top_k; ++k) {
++                        if (p_b0[(size_t) k] > p_b0[(size_t) c0]) {
++                            c0 = k;
++                        }
++                        if (p_b1[(size_t) k] > p_b1[(size_t) c1]) {
++                            c1 = k;
++                        }
++                    }
++                }
++                pred0 = c0;
++                pred1 = c1;
++                b0[step] = (llama_token) row[c0];
++                b1[step] = (llama_token) row[c1];
++            }
++        }
++
++        if (b0[best_fork_depth] == b1[best_fork_depth]) {
++            return walk_chain();
++        }
++
++        out_plan->kind = TOKAI_SPEC_PLAN_TWO_BRANCH;
++        out_plan->n_draft = 3;
++        out_plan->fork_depth = best_fork_depth;
++        for (int32_t i = 0; i < 3; ++i) {
++            out_plan->branch0[i] = b0[i];
++            out_plan->branch1[i] = b1[i];
++        }
++        if (sample) {
++            spec->last_draft_q = std::move(q0);
++            spec->last_draft_q_branch1 = std::move(q1);
++            spec->last_fork_q2 = std::move(fork_q2);
++        }
++        spec->last_fork_depth = best_fork_depth;
++        return 3;
++    } catch (...) {
++        spec->last_draft_q.clear();
++        spec->last_draft_q_branch1.clear();
++        spec->last_fork_q2.clear();
++        spec->last_fork_depth = -1;
++        if (auto * mem_dft = llama_get_memory(spec->ctx_dft)) {
++            llama_memory_seq_rm(mem_dft, 0, pos0, -1);
++        }
++        out_plan->kind = TOKAI_SPEC_PLAN_NONE;
++        out_plan->n_draft = 0;
 +        return 0;
 +    }
 +}
@@ -619,6 +1755,20 @@ index 0000000..0d38af6
 +        if (self->smpl == nullptr) {
 +            return nullptr;
 +        }
++        self->vocab = llama_model_get_vocab(model);
++        self->n_vocab = self->vocab ? llama_vocab_n_tokens(self->vocab) : 0;
++        self->temp = params->temp;
++        self->top_k = params->top_k;
++        self->top_p = params->top_p;
++        self->penalty_repeat = params->penalty_repeat;
++        self->penalty_last_n = params->penalty_last_n;
++        self->seed = params->seed;
++        self->has_logit_bias = (params->logit_bias != nullptr && params->n_logit_bias > 0);
++        self->verify_rng.seed(params->seed == LLAMA_DEFAULT_SEED ? std::random_device{}() : params->seed);
++        if (self->tracks_repetition()) {
++            self->recent_ring.reserve((size_t) params->penalty_last_n);
++            self->recent_counts.reserve((size_t) params->penalty_last_n);
++        }
 +        return self.release();
 +    } catch (...) {
 +        return nullptr;
@@ -634,6 +1784,16 @@ index 0000000..0d38af6
 +        return LLAMA_TOKEN_NULL;
 +    }
 +    try {
++        if (smpl->can_use_fast_greedy()) {
++            const llama_token fast = fast_greedy_argmax(ctx, idx, smpl->n_vocab);
++            if (fast != LLAMA_TOKEN_NULL) {
++                return fast;
++            }
++        }
++        if (smpl->can_use_fast_target_dist()
++            && fast_target_distribution(smpl, ctx, idx, smpl->target_probs_buf)) {
++            return sample_from_probs(smpl->target_probs_buf, rng_unit_float(smpl->verify_rng));
++        }
 +        return common_sampler_sample(smpl->smpl.get(), ctx, idx);
 +    } catch (...) {
 +        return LLAMA_TOKEN_NULL;
@@ -645,6 +1805,7 @@ index 0000000..0d38af6
 +        return;
 +    }
 +    common_sampler_accept(smpl->smpl.get(), token, true);
++    smpl->record_recent(token);
 +}
 +
 +int32_t tokai_spec_verify(struct tokai_spec * spec, struct tokai_spec_sampler * smpl, struct llama_context * ctx_tgt, const llama_token * draft, int32_t n_draft, int32_t use_rejection, llama_token * out) {
@@ -655,6 +1816,89 @@ index 0000000..0d38af6
 +        return 0;
 +    }
 +    try {
++        const bool can_reject = use_rejection != 0 && spec != nullptr && n_draft > 0
++            && spec->last_draft_q.size() == (size_t) n_draft;
++
++        // Fast exact Leviathan rejection path avoiding 128K llama_token_data copies.
++        if (can_reject && smpl->can_use_fast_target_dist()) {
++            int32_t count = 0;
++            bool matched_all = true;
++            for (int32_t i = 0; i < n_draft; ++i) {
++                if (!fast_target_distribution(smpl, ctx_tgt, i, smpl->target_probs_buf)) {
++                    break;
++                }
++                bool accepted = false;
++                llama_token chosen = LLAMA_TOKEN_NULL;
++                verify_rejection_step(
++                    draft[i],
++                    spec->last_draft_q[(size_t) i],
++                    smpl->target_probs_buf,
++                    rng_unit_float(smpl->verify_rng),
++                    rng_unit_float(smpl->verify_rng),
++                    smpl->residual1_buf,
++                    accepted,
++                    chosen
++                );
++                tokai_spec_sampler_accept(smpl, chosen);
++                out[count++] = chosen;
++                if (!accepted || (smpl->vocab != nullptr && llama_vocab_is_eog(smpl->vocab, chosen))) {
++                    matched_all = false;
++                    break;
++                }
++            }
++            if (matched_all && count == n_draft) {
++                if (fast_target_distribution(smpl, ctx_tgt, n_draft, smpl->target_probs_buf)) {
++                    const llama_token bonus = sample_from_probs(smpl->target_probs_buf, rng_unit_float(smpl->verify_rng));
++                    tokai_spec_sampler_accept(smpl, bonus);
++                    out[count++] = bonus;
++                }
++            }
++            if (spec != nullptr) {
++                spec->last_draft_q.clear();
++                spec->last_draft_q_branch1.clear();
++                spec->last_fork_q2.clear();
++                spec->last_fork_depth = -1;
++            }
++            if (count > 0) {
++                return count;
++            }
++        }
++
++        // Fast greedy path when penalties and logit bias are disabled.
++        if (!use_rejection && smpl->can_use_fast_greedy()) {
++            int32_t count = 0;
++            bool matched_all = true;
++            for (int32_t i = 0; i < n_draft; ++i) {
++                const llama_token id = fast_greedy_argmax(ctx_tgt, i, smpl->n_vocab);
++                if (id == LLAMA_TOKEN_NULL) {
++                    matched_all = false;
++                    break;
++                }
++                tokai_spec_sampler_accept(smpl, id);
++                out[count++] = id;
++                if (draft[i] != id || (smpl->vocab != nullptr && llama_vocab_is_eog(smpl->vocab, id))) {
++                    matched_all = false;
++                    break;
++                }
++            }
++            if (matched_all && count == n_draft) {
++                const llama_token bonus = fast_greedy_argmax(ctx_tgt, n_draft, smpl->n_vocab);
++                if (bonus != LLAMA_TOKEN_NULL) {
++                    tokai_spec_sampler_accept(smpl, bonus);
++                    out[count++] = bonus;
++                }
++            }
++            if (spec != nullptr) {
++                spec->last_draft_q.clear();
++                spec->last_draft_q_branch1.clear();
++                spec->last_fork_q2.clear();
++                spec->last_fork_depth = -1;
++            }
++            if (count > 0) {
++                return count;
++            }
++        }
++
 +        std::vector<int> idxs((size_t) n_draft + 1);
 +        for (int32_t i = 0; i <= n_draft; ++i) {
 +            idxs[(size_t) i] = i;
@@ -664,8 +1908,6 @@ index 0000000..0d38af6
 +            draft_vec.assign(draft, draft + n_draft);
 +        }
 +        std::vector<llama_token> accepted;
-+        const bool can_reject = use_rejection != 0 && spec != nullptr && n_draft > 0
-+            && spec->last_draft_q.size() == (size_t) n_draft;
 +        if (can_reject) {
 +            accepted = common_sampler_sample_and_accept_n_rejection(
 +                smpl->smpl.get(), ctx_tgt, idxs, draft_vec, spec->last_draft_q);
@@ -675,16 +1917,180 @@ index 0000000..0d38af6
 +        }
 +        if (spec != nullptr) {
 +            spec->last_draft_q.clear();
++            spec->last_draft_q_branch1.clear();
++            spec->last_fork_q2.clear();
++            spec->last_fork_depth = -1;
 +        }
 +        const int32_t n = std::min<int32_t>((int32_t) accepted.size(), n_draft + 1);
 +        for (int32_t i = 0; i < n; ++i) {
 +            out[i] = accepted[(size_t) i];
++            smpl->record_recent(accepted[(size_t) i]);
 +        }
 +        return n;
 +    } catch (...) {
 +        if (spec != nullptr) {
 +            spec->last_draft_q.clear();
++            spec->last_draft_q_branch1.clear();
++            spec->last_fork_q2.clear();
++            spec->last_fork_depth = -1;
 +        }
++        return 0;
++    }
++}
++
++int32_t tokai_spec_verify_two_branch(
++    struct tokai_spec * spec,
++    struct tokai_spec_sampler * smpl,
++    struct llama_context * ctx_tgt,
++    const struct tokai_spec_dflash2_plan * plan,
++    int32_t use_rejection,
++    int32_t * out_winner,
++    llama_token * out_tokens
++) {
++    if (out_winner != nullptr) {
++        *out_winner = 0;
++    }
++    if (spec == nullptr || smpl == nullptr || ctx_tgt == nullptr || plan == nullptr
++        || out_winner == nullptr || out_tokens == nullptr
++        || plan->kind != TOKAI_SPEC_PLAN_TWO_BRANCH
++        || plan->n_draft != 3
++        || (plan->fork_depth != 0 && plan->fork_depth != 1)) {
++        return 0;
++    }
++
++    const int32_t fork_depth = plan->fork_depth;
++    const bool is_sampled = use_rejection != 0
++        && smpl->temp > 0.0f
++        && spec->last_draft_q.size() == 3
++        && spec->last_draft_q_branch1.size() == 3
++        && !spec->last_fork_q2.empty();
++
++    auto clear_saved = [&]() {
++        spec->last_draft_q.clear();
++        spec->last_draft_q_branch1.clear();
++        spec->last_fork_q2.clear();
++        spec->last_fork_depth = -1;
++    };
++
++    auto logits_row = [fork_depth](int32_t branch, int32_t step) -> int32_t {
++        return (branch == 0 || step <= fork_depth) ? step : (4 + step);
++    };
++
++    auto sample_one = [&](int32_t row_idx) -> llama_token {
++        if (is_sampled) {
++            if (smpl->can_use_fast_target_dist()
++                && fast_target_distribution(smpl, ctx_tgt, row_idx, smpl->target_probs_buf)) {
++                const llama_token t = sample_from_probs(smpl->target_probs_buf, rng_unit_float(smpl->verify_rng));
++                tokai_spec_sampler_accept(smpl, t);
++                return t;
++            }
++            const llama_token t = common_sampler_sample(smpl->smpl.get(), ctx_tgt, row_idx);
++            tokai_spec_sampler_accept(smpl, t);
++            return t;
++        }
++        if (smpl->can_use_fast_greedy()) {
++            const llama_token t = fast_greedy_argmax(ctx_tgt, row_idx, smpl->n_vocab);
++            if (t != LLAMA_TOKEN_NULL) {
++                tokai_spec_sampler_accept(smpl, t);
++                return t;
++            }
++        }
++        const llama_token t = common_sampler_sample(smpl->smpl.get(), ctx_tgt, row_idx);
++        tokai_spec_sampler_accept(smpl, t);
++        return t;
++    };
++
++    try {
++        int32_t winner = 0;
++        int32_t count = 0;
++        bool matched_all = true;
++
++        for (int32_t i = 0; i < 3; ++i) {
++            llama_token chosen = LLAMA_TOKEN_NULL;
++            bool accepted = false;
++            if (i == fork_depth) {
++                const int32_t row_idx = logits_row(0, i);
++                if (is_sampled && smpl->can_use_fast_target_dist()
++                    && fast_target_distribution(smpl, ctx_tgt, row_idx, smpl->target_probs_buf)) {
++                    verify_two_branch_rejection_step(
++                        plan->branch0[i],
++                        spec->last_draft_q[(size_t) i],
++                        plan->branch1[i],
++                        spec->last_fork_q2,
++                        smpl->target_probs_buf,
++                        rng_unit_float(smpl->verify_rng),
++                        rng_unit_float(smpl->verify_rng),
++                        rng_unit_float(smpl->verify_rng),
++                        smpl->residual1_buf,
++                        smpl->residual2_buf,
++                        winner,
++                        accepted,
++                        chosen
++                    );
++                    tokai_spec_sampler_accept(smpl, chosen);
++                } else {
++                    chosen = sample_one(row_idx);
++                    if (chosen == plan->branch0[i]) {
++                        winner = 0;
++                        accepted = true;
++                    } else if (chosen == plan->branch1[i]) {
++                        winner = 1;
++                        accepted = true;
++                    } else {
++                        winner = 0;
++                        accepted = false;
++                    }
++                }
++            } else {
++                const bool use_b1 = (i > fork_depth && winner == 1);
++                const llama_token draft_tok = use_b1 ? plan->branch1[i] : plan->branch0[i];
++                const int32_t row_idx = logits_row(winner, i);
++                if (is_sampled && smpl->can_use_fast_target_dist()
++                    && fast_target_distribution(smpl, ctx_tgt, row_idx, smpl->target_probs_buf)) {
++                    const auto & dist = use_b1
++                        ? spec->last_draft_q_branch1[(size_t) i]
++                        : spec->last_draft_q[(size_t) i];
++                    verify_rejection_step(
++                        draft_tok,
++                        dist,
++                        smpl->target_probs_buf,
++                        rng_unit_float(smpl->verify_rng),
++                        rng_unit_float(smpl->verify_rng),
++                        smpl->residual1_buf,
++                        accepted,
++                        chosen
++                    );
++                    tokai_spec_sampler_accept(smpl, chosen);
++                } else {
++                    chosen = sample_one(row_idx);
++                    accepted = (chosen == draft_tok);
++                }
++            }
++
++            if (chosen == LLAMA_TOKEN_NULL) {
++                matched_all = false;
++                break;
++            }
++            out_tokens[count++] = chosen;
++            if (!accepted || (smpl->vocab != nullptr && llama_vocab_is_eog(smpl->vocab, chosen))) {
++                matched_all = false;
++                break;
++            }
++        }
++
++        if (matched_all && count == 3) {
++            const llama_token bonus = sample_one(logits_row(winner, 3));
++            if (bonus != LLAMA_TOKEN_NULL) {
++                out_tokens[count++] = bonus;
++            }
++        }
++
++        clear_saved();
++        *out_winner = winner;
++        return count;
++    } catch (...) {
++        clear_saved();
++        *out_winner = 0;
 +        return 0;
 +    }
 +}
