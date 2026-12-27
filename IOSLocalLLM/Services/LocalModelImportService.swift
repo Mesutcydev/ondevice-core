@@ -179,6 +179,14 @@ final class LocalModelImportService: ObservableObject {
                                 }
                             }
                         }
+                    } else if isModelRoot(entry),
+                              !entry.lastPathComponent.hasPrefix("local_") {
+                        // A model folder the user copied into `HFModels/` or
+                        // `LLMModels/` — both roots are visible in the Files
+                        // app. `scanFilesFolder` filters out folders that are
+                        // already tracked by the catalog so only untracked
+                        // copies are imported (under a proper `local_` id).
+                        results.append(entry)
                     }
                 } else if entry.pathExtension.lowercased() == "gguf",
                           GGUFFileClassifier.isValidStandaloneLLM(entry) {
@@ -552,10 +560,37 @@ final class LocalModelImportService: ObservableObject {
             ModelDownloadCenter.shared.models.filter(\.isReady).map(\.id)
                 + CoreAIModelStore.shared.installations.map(\.assistantSelectionID)
         )
+        let beforeRegistryIDs = Set(
+            InstalledModelRegistry.shared.records
+                .filter(\.validationState.isActivatable)
+                .map(\.repoID)
+        )
+        let docsPath = Self.documentsDirectory.standardizedFileURL.path
+        let trackedPaths = Set(
+            ModelDownloadCenter.shared.models.compactMap {
+                $0.downloader.map { ModelStoragePaths.normalizedComparisonPath($0.destination.path) }
+            }
+                + InstalledModelRegistry.shared.records
+                .map { ModelStoragePaths.normalizedComparisonPath($0.localURL.path) }
+        )
 
         var seenPaths = Set<String>()
-        let candidates = (Self.documentsCandidates() + Self.managedLooseImportCandidates()).filter {
-            seenPaths.insert(ModelStoragePaths.normalizedComparisonPath($0.path)).inserted
+        let candidates = (Self.documentsCandidates() + Self.managedLooseImportCandidates()).filter { url in
+            let normalized = ModelStoragePaths.normalizedComparisonPath(url.path)
+            guard seenPaths.insert(normalized).inserted else { return false }
+            // A model folder inside HFModels/LLMModels/GGUFModels that is
+            // already tracked by a catalog entry, another downloader, or an
+            // installed record is not a user copy — leave it alone so an
+            // existing model is never duplicated into a local_ clone.
+            let path = url.standardizedFileURL.path
+            if path.hasPrefix(docsPath + "/"),
+               let top = path.dropFirst(docsPath.count + 1).split(separator: "/").first.map(String.init),
+               Self.managedImportRoots.contains(top),
+               path.dropFirst(docsPath.count + 1).contains("/"),
+               trackedPaths.contains(normalized) {
+                return false
+            }
+            return true
         }
 
         var importedIDs = Set<String>()
@@ -570,6 +605,17 @@ final class LocalModelImportService: ObservableObject {
                     }?.displayName
                     ?? candidate.deletingPathExtension().lastPathComponent
                 result.importedNames.append(displayName)
+                // A folder copied into a managed root was cloned into
+                // HFModels/local_<name> (APFS clone — no extra disk data).
+                // Remove the original copy so the next scan does not import it
+                // again and the model is not stored twice.
+                if Self.isManagedRootDirectoryEntry(candidate),
+                   let model = ModelDownloadCenter.shared.models.first(where: { $0.id == id || $0.sourceRepoID == id }),
+                   let destination = model.downloader?.destination,
+                   ModelStoragePaths.normalizedComparisonPath(destination.path)
+                       != ModelStoragePaths.normalizedComparisonPath(candidate.path) {
+                    try? FileManager.default.removeItem(at: candidate)
+                }
             } catch {
                 result.failures.append(
                     .init(name: candidate.lastPathComponent, reason: error.localizedDescription)
@@ -590,10 +636,35 @@ final class LocalModelImportService: ObservableObject {
                 result.discoveredNames.append(pack.manifest.displayName)
             }
         }
+        // Valid on-disk records that never made it into the model library
+        // stayed selectable in Chat but invisible under Models → On device.
+        // The Models tab now surfaces registry records too, so report them
+        // here instead of answering "No new models found".
+        let currentReadyIDs = Set(currentReadyModels.map(\.id))
+        var reportedNames = Set((result.importedNames + result.discoveredNames).map { $0.lowercased() })
+        for record in InstalledModelRegistry.shared.records where record.validationState.isActivatable {
+            if beforeRegistryIDs.contains(record.repoID) { continue }
+            if importedIDs.contains(record.repoID) || currentReadyIDs.contains(record.repoID) { continue }
+            guard reportedNames.insert(record.displayName.lowercased()).inserted else { continue }
+            result.discoveredNames.append(record.displayName)
+        }
 
         LocalModelRegistry.invalidateMemoryMetadataCache()
         MemoryAdvisor.invalidateFootprintCache()
         return result
+    }
+
+    /// True for a directory that sits directly inside one of the managed
+    /// storage roots shown in the Files app (`HFModels/`, `LLMModels/`,
+    /// `GGUFModels/`).
+    static func isManagedRootDirectoryEntry(_ url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else { return false }
+        let docs = documentsDirectory.standardizedFileURL.resolvingSymlinksInPath().path
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard path.hasPrefix(docs + "/") else { return false }
+        let comps = path.dropFirst(docs.count + 1).split(separator: "/")
+        return comps.count == 2 && managedImportRoots.contains(String(comps[0]))
     }
 
     // MARK: - Helpers

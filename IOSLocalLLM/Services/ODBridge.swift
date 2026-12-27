@@ -280,6 +280,9 @@ final class ODBridge: ObservableObject {
             + "#" + ImageGenerationService.catalog
             .map { "\($0.id):\(installedImageIDs.contains($0.id)):\(imageService.directDownloadProgress[$0.id] ?? -1):\(imageService.directDownloadErrors[$0.id] ?? "")" }
             .joined(separator: "|")
+            + "#" + InstalledModelRegistry.shared.records
+            .map { "\($0.repoID):\($0.validationState.isActivatable):\($0.displayName)" }
+            .joined(separator: "|")
         if modelsSig != modelsSignature {
             modelsSignature = modelsSig
             store.models = center.models.map { model in
@@ -393,6 +396,64 @@ final class ODBridge: ObservableObject {
                     estimatedMemoryBytes: model.approxRAMBytes, isInstalled: installedImageIDs.contains(model.id),
                     downloadProgress: imageService.directDownloadProgress[model.id],
                     downloadError: imageService.directDownloadErrors[model.id]
+                )
+            }
+            // Installed-registry overlay. The chat and per-model pickers read
+            // `InstalledModelRegistry` directly, so every valid on-disk record
+            // must also reach this library — otherwise a model selectable in
+            // Chat stayed invisible under Models → On device. This covers
+            // folders copied through Files, records adopted by
+            // `reconcileWithDisk`, and entries whose catalog row never left
+            // `.idle` (e.g. a preset folder whose downloader allowlist does
+            // not match the files on disk).
+            store.models += InstalledModelRegistry.shared.records.compactMap { record -> ODModel? in
+                guard record.validationState.isActivatable else { return nil }
+                guard record.engine == .mlx || record.engine == .llamaCpp
+                    || (record.engine == .edge0MLX
+                        && Edge0ModelFamily.resolve(repoID: record.repoID) != nil)
+                else { return nil }
+                if let preset = AssistantModelCatalog.preset(repoID: record.repoID, directory: record.localURL),
+                   store.models.contains(where: { $0.id == preset.id && $0.isInstalled }) {
+                    return nil
+                }
+                let recordPath = ModelStoragePaths.normalizedComparisonPath(record.localURL.path)
+                let covered = center.models.contains { model in
+                    model.isReady && (model.sourceRepoID.caseInsensitiveCompare(record.repoID) == .orderedSame
+                        || model.id.caseInsensitiveCompare(record.repoID) == .orderedSame
+                        || model.downloader.map { ModelStoragePaths.normalizedComparisonPath($0.destination.path) == recordPath } == true)
+                }
+                if covered { return nil }
+                let supportsChat = LocalModelRegistry.supportsAssistant(in: record.localURL)
+                let category = LocalModelRegistry.category(in: record.localURL)
+                let kind: ODModelKind = supportsChat ? .language
+                    : (category == .vlm ? .vision : Self.kind(for: category))
+                let unsupported = supportsChat
+                    ? LocalModelRegistry.unsupportedTextRuntimeReason(in: record.localURL)
+                    : nil
+                let selectionIDs: Set<String> = [
+                    LocalModelRegistry.assistantSelectionID(for: record.repoID, origin: .imported),
+                    LocalModelRegistry.assistantSelectionID(for: record.repoID, origin: .downloaded),
+                    LocalModelRegistry.assistantSelectionID(for: record.repoID, origin: .custom),
+                ]
+                let isDefault = supportsChat && (assistant.activeModel.repoID.caseInsensitiveCompare(record.repoID) == .orderedSame
+                    || selectionIDs.contains(assistant.activeSelectionID))
+                return ODModel(
+                    id: record.repoID,
+                    name: record.displayName,
+                    metadata: "\(record.engine.label) · \(record.quantization ?? "unknown") · on disk",
+                    byteCount: record.downloadBytes > 0 ? record.downloadBytes : nil,
+                    kind: kind,
+                    supportedKinds: [kind],
+                    declaredKinds: [kind],
+                    isInstalled: true,
+                    isDefault: isDefault,
+                    isSelectable: unsupported == nil && kind != .classifier,
+                    unavailableReason: unsupported,
+                    availableCommands: [.details, .configure, .delete, .export],
+                    summary: "On-device model found in storage",
+                    vendor: ModelVendor.infer(from: record.repoID).rawValue,
+                    badges: [record.engine.label],
+                    downloadSizeLabel: record.downloadBytes > 0 ? record.downloadBytes.formattedBytes : "—"
                 )
             }
         }
