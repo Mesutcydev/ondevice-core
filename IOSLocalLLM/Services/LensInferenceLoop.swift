@@ -891,7 +891,7 @@ final class LensInferenceLoop: ObservableObject {
 
         let requestID = UUID()
         let capturedAt = Date()
-        let debugThumb = Self.thumbnail(from: cg, maxDim: 480)
+        let debugThumb = debugOverlayVisible ? Self.thumbnail(from: cg, maxDim: 480) : nil
         let info = ModelInputInfo(
             requestID: requestID,
             inputWidth: cg.width,
@@ -966,10 +966,13 @@ final class LensInferenceLoop: ObservableObject {
                                     }
                                 }
                                 let finalRate = lastRate
-                                onComplete(finalRate)
                                 let memoryAfter = MLX.Memory.snapshot()
                                 let footprintAfter = MemoryAdvisor.physFootprint
                                 await MainActor.run {
+                                    if self.container != nil && !Task.isCancelled {
+                                        self.state = .ready
+                                    }
+                                    onComplete(finalRate)
                                     // Same persisted-usage hook as the streaming
                                     // auto-loop above, so one-shot describe()
                                     // runs also feed the picker's avg-tok/s pill.
@@ -988,15 +991,23 @@ final class LensInferenceLoop: ObservableObject {
                     }
                 }
                 await MainActor.run {
-                    self.state = .ready
+                    if self.container != nil && !Task.isCancelled {
+                        self.state = .ready
+                    }
                     // Prefetch is intentionally not re-armed after inference.
                     // The optimization is load-triggered and charging-only;
                     // repeated idle disk reads made long sessions warmer.
                 }
             } catch is CancellationError {
-                await MainActor.run { self.state = .ready; onComplete(0) }
+                await MainActor.run {
+                    if self.container != nil && !Task.isCancelled { self.state = .ready }
+                    onComplete(0)
+                }
             } catch is MLXGenerationGate.Cancelled {
-                await MainActor.run { self.state = .ready; onComplete(0) }
+                await MainActor.run {
+                    if self.container != nil && !Task.isCancelled { self.state = .ready }
+                    onComplete(0)
+                }
             } catch {
                 await MainActor.run {
                     self.state = .failed(error.localizedDescription)

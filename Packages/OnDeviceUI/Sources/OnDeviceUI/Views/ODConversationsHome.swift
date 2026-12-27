@@ -77,7 +77,12 @@ struct ODConversationsHome: View {
                 }
             }
             .onChange(of: store.chatSearchRequested, initial: true) { _, requested in
-                if requested { searchFocused = true; store.chatSearchRequested = false }
+                guard requested else { return }
+                store.chatSearchRequested = false
+                Task { @MainActor in
+                    await Task.yield()
+                    searchFocused = true
+                }
             }
             .onChange(of: store.conversationsPresented) { _, open in if open { searchFocused = false } }
             .onChange(of: store.selectedTab) { _, destination in if destination != .home { searchFocused = false } }
@@ -137,8 +142,20 @@ struct ODConversationListing: View {
     let sidebar: Bool
     @State private var groups = ODConversationGroups()
     @State private var pinnedExpanded = true
+    @State private var dayStamp = Calendar.current.startOfDay(for: .now)
     @ScaledMetric(relativeTo: .body) private var sidebarIconWidth = ODLayout.sidebarIconColumn
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    private struct SearchKey: Equatable {
+        let conversations: [ODRecentConversation]
+        let query: String
+        let dayStamp: Date
+    }
+
+    private var searchKey: SearchKey {
+        SearchKey(conversations: store.recentConversations, query: query, dayStamp: dayStamp)
+    }
 
     var body: some View {
         if sidebar { sidebarBody } else { homeBody }
@@ -167,15 +184,24 @@ struct ODConversationListing: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: store.recentConversations, initial: true) { _, conversations in
-            groups = makeGroups(conversations, query)
+            groups = ODConversationGroups(conversations: conversations, now: dayStamp)
+        }
+        .onChange(of: dayStamp) { _, newDay in
+            groups = ODConversationGroups(conversations: store.recentConversations, now: newDay)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshDayStampIfNeeded() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            refreshDayStampIfNeeded()
         }
     }
 
-    /// Messages are searched only while a query is active.
-    private func makeGroups(_ conversations: [ODRecentConversation], _ query: String) -> ODConversationGroups {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = trimmed.isEmpty ? [] : store.transcriptMatches?(trimmed) ?? []
-        return ODConversationGroups(conversations: conversations, query: trimmed, transcriptMatches: matches)
+    private func refreshDayStampIfNeeded() {
+        let today = Calendar.current.startOfDay(for: .now)
+        if today != dayStamp {
+            dayStamp = today
+        }
     }
 
     private var homeBody: some View {
@@ -225,12 +251,37 @@ struct ODConversationListing: View {
         .padding(.top, ODLayout.elementGap).padding(.bottom, ODLayout.pageInset)
         // Only pin changes animate; streaming subtitle updates must not.
         .animation(ODMotion.resolve(ODMotion.standard, reduceMotion: reduceMotion), value: groups.pinned.map(\.id))
-        .onChange(of: store.recentConversations, initial: true) { _, conversations in
-            groups = makeGroups(conversations, query)
-        }
         .onChange(of: query) { _, value in
-            groups = makeGroups(store.recentConversations, value)
             if !value.isEmpty { pinnedExpanded = true }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshDayStampIfNeeded() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            refreshDayStampIfNeeded()
+        }
+        .task(id: searchKey) {
+            let key = searchKey
+            let trimmed = key.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                groups = ODConversationGroups(conversations: key.conversations, now: key.dayStamp)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            let matches: Set<String>
+            if let transcriptMatchesAsync = store.transcriptMatchesAsync {
+                matches = await transcriptMatchesAsync(trimmed)
+            } else {
+                matches = store.transcriptMatches?(trimmed) ?? []
+            }
+            guard !Task.isCancelled else { return }
+            groups = ODConversationGroups(
+                conversations: key.conversations,
+                query: trimmed,
+                transcriptMatches: matches,
+                now: key.dayStamp
+            )
         }
     }
 }

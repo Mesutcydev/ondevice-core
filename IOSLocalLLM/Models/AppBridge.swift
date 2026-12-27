@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CoreImage
+import ImageIO
 
 // MARK: - AppBridge
 // Connects the Camera tab to the Assistant tab, and routes inbound
@@ -11,7 +12,22 @@ final class AppBridge: ObservableObject {
     static let shared = AppBridge()
 
     /// App Group identifier — must match the share extension.
+    #if targetEnvironment(macCatalyst)
+    /// macOS App Sandbox requires the team-prefixed group identifier baked
+    /// into the Catalyst entitlements (`$(TeamIdentifierPrefix)group.com.token.TokenAI`).
+    nonisolated static var appGroupID: String {
+        if let groups = EntitlementsProbe.current["com.apple.security.application-groups"] as? [String],
+           let match = groups.first(where: { $0.hasSuffix("group.com.token.TokenAI") }) {
+            return match
+        }
+        return "group.com.token.TokenAI"
+    }
+    #else
     static let appGroupID = "group.com.token.TokenAI"
+    #endif
+
+    private static let maxSharedImageBytes: Int64 = 20 * 1024 * 1024
+    private static let maxSharedImagePixelSize = 2_048
 
     // Set by AnalysisPanelView; consumed once by CodingAssistantView
     @Published var pendingCode: PendingCode? = nil
@@ -148,7 +164,8 @@ final class AppBridge: ObservableObject {
     /// Drain one share per app opening without replacing an in-flight payload.
     /// Additional queued shares remain available for the next foreground visit.
     func receiveQueuedShare() {
-        guard pendingSharedText == nil, pendingSharedImage == nil, pendingCode == nil,
+        guard !LegalAcceptanceManager.shared.needsAnyAcceptance,
+              pendingSharedText == nil, pendingSharedImage == nil, pendingCode == nil,
               let container = FileManager.default.containerURL(
                 forSecurityApplicationGroupIdentifier: Self.appGroupID
               ) else { return }
@@ -172,28 +189,35 @@ final class AppBridge: ObservableObject {
     /// The text/URL paths land in `pendingSharedText` and switch to the
     /// assistant tab so CodingAssistantView can prefill the composer.
     func handleIncomingURL(_ url: URL) {
-        if url.scheme == "https",
+        let scheme = url.scheme?.lowercased()
+        if scheme == "https",
            let host = url.host?.lowercased(),
            host == "mesut.uk" || host == "www.mesut.uk" {
             handleUniversalLink(url)
             return
         }
-        if url.scheme?.lowercased() == "vzrmcp" || url.scheme?.lowercased() == "mcp" {
+        if scheme == "vzrmcp" || scheme == "mcp" {
+            guard !LegalAcceptanceManager.shared.needsAnyAcceptance else {
+                ToastCenter.shared.info("Finish setup first",
+                                        detail: "Accept the terms before pairing an MCP server.")
+                return
+            }
             if let parsed = LocalMCPKitBridge.parsePairing(url.absoluteString) {
                 pendingMCPPairing = MCPPairingReviewRequest(payload: parsed.payload, validatedURL: parsed.validatedURL)
             }
             return
         }
-        guard url.scheme == "tokenai" else { return }
-        if url.host == "downloads" {
+        guard scheme == "tokenai" else { return }
+        let host = url.host?.lowercased()
+        if host == "downloads" {
             requestTab(.models); requestedDownloads = true
             return
         }
-        if url.host == "mcp-oauth" {
+        if host == "mcp-oauth" {
             // Handled by ASWebAuthenticationSession; ignore stray launches cleanly.
             return
         }
-        guard url.host == "share" else { return }
+        guard host == "share" else { return }
         guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let items = comps.queryItems
         else { return }
@@ -203,10 +227,18 @@ final class AppBridge: ObservableObject {
         }, uniquingKeysWith: { first, _ in first })
 
         if let file = lookup["file"] {
+            if LegalAcceptanceManager.shared.needsAnyAcceptance {
+                deferShareUntilAfterLegalAcceptance(comps)
+                return
+            }
             handleIncomingImage(filename: file)
             return
         }
         if let textfile = lookup["textfile"] {
+            if LegalAcceptanceManager.shared.needsAnyAcceptance {
+                deferShareUntilAfterLegalAcceptance(comps)
+                return
+            }
             handleIncomingTextFile(filename: textfile)
             return
         }
@@ -218,6 +250,19 @@ final class AppBridge: ObservableObject {
             handleIncomingText(urlString, kind: .url)
             return
         }
+    }
+
+    /// Re-queues a staged share URL without touching or deleting the underlying
+    /// staged file so `ContentView` can drain it after legal acceptance.
+    private func deferShareUntilAfterLegalAcceptance(_ components: URLComponents) {
+        var normalized = components
+        normalized.scheme = "tokenai"
+        normalized.host = "share"
+        guard let normalizedURL = normalized.url,
+              let container = FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: Self.appGroupID
+              ) else { return }
+        try? ShareInbox.enqueue(normalizedURL, in: container)
     }
 
     private func handleUniversalLink(_ url: URL) {
@@ -261,6 +306,7 @@ final class AppBridge: ObservableObject {
     /// container. `nonisolated` — pure string check with no actor state.
     nonisolated static func isSafeShareFilename(_ name: String) -> Bool {
         !name.isEmpty
+            && !name.contains("\0")
             && !name.contains("/")
             && !name.contains("\\")
             && !name.contains("..")
@@ -268,8 +314,49 @@ final class AppBridge: ObservableObject {
             && (name as NSString).pathComponents.count == 1
     }
 
+    /// Defense-in-depth check ensuring `candidate` still resides inside
+    /// `directory` after resolving symlinks and standardizing both paths.
+    nonisolated static func isResolvedPathInside(directory: URL, candidate: URL) -> Bool {
+        let resolvedDir = directory.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolvedCandidate = candidate.resolvingSymlinksInPath().standardizedFileURL.path
+        return resolvedCandidate.hasPrefix(resolvedDir + "/")
+    }
+
+    /// Bounded ImageIO decode that checks file type/size and downsamples via
+    /// thumbnail generation instead of buffering an entire image into memory.
+    nonisolated static func loadBoundedImage(
+        from url: URL,
+        maxBytes: Int64 = maxSharedImageBytes,
+        maxPixelSize: Int = maxSharedImagePixelSize
+    ) -> UIImage? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let fileType = attrs[.type] as? FileAttributeType,
+              fileType == .typeRegular,
+              let fileSize = attrs[.size] as? Int64,
+              fileSize > 0,
+              fileSize <= maxBytes else {
+            return nil
+        }
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(
+            source, 0, options as CFDictionary
+        ) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
+    }
+
     /// Resolves `filename` inside `subdir` of the App Group container, rejecting
-    /// traversal. Returns nil (and toasts) on misconfig or an unsafe name.
+    /// traversal and symlink escapes. Returns nil (and toasts) on misconfig or an unsafe name.
     private func stagedShareURL(subdir: String, filename: String) -> URL? {
         guard let containerURL = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: Self.appGroupID
@@ -284,8 +371,8 @@ final class AppBridge: ObservableObject {
         }
         let dir = containerURL.appendingPathComponent(subdir, isDirectory: true)
         let url = dir.appendingPathComponent(filename)
-        // Defense in depth: the resolved path must still live inside `dir`.
-        guard url.standardizedFileURL.path.hasPrefix(dir.standardizedFileURL.path + "/") else {
+        // Defense in depth: the resolved path (including symlinks) must still live inside `dir`.
+        guard Self.isResolvedPathInside(directory: dir, candidate: url) else {
             ToastCenter.shared.error("Invalid shared file")
             return nil
         }
@@ -299,8 +386,7 @@ final class AppBridge: ObservableObject {
         // container (a disk + privacy residue).
         defer { try? FileManager.default.removeItem(at: stagedURL) }
 
-        guard let data = try? Data(contentsOf: stagedURL),
-              let image = UIImage(data: data) else {
+        guard let image = Self.loadBoundedImage(from: stagedURL) else {
             ToastCenter.shared.error("Couldn't open shared image")
             return
         }

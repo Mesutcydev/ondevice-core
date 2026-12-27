@@ -95,8 +95,7 @@ nonisolated final class APIProviderClient: APIProviderModelFetching, @unchecked 
             try decoder.consumeJSON(try await Self.boundedData(bytes), isFinalResponse: true)
             onText(decoder.reply.text)
         } else {
-            for try await line in bytes.lines {
-                try Task.checkCancellation()
+            try await Self.readBoundedLines(from: bytes) { line in
                 let previous = decoder.reply.text
                 try decoder.consume(line: line)
                 // A combining mark or emoji joiner can extend the preceding
@@ -104,7 +103,7 @@ nonisolated final class APIProviderClient: APIProviderModelFetching, @unchecked 
                 if decoder.reply.text.utf8.count > previous.utf8.count {
                     onText(String(decoding: decoder.reply.text.utf8.dropFirst(previous.utf8.count), as: UTF8.self))
                 }
-                if decoder.shouldStopReading { break }
+                return decoder.shouldStopReading
             }
             let previous = decoder.reply.text
             try decoder.finish()
@@ -265,6 +264,41 @@ nonisolated final class APIProviderClient: APIProviderModelFetching, @unchecked 
         guard let response = response as? HTTPURLResponse else { throw APIProviderError.invalidResponse }
         guard (200..<300).contains(response.statusCode) else { throw APIProviderError.http(response.statusCode) }
     }
+    private static let maxStreamLineBytes = 256 * 1_024
+
+    /// Reads lines byte-by-byte while enforcing `maxLineBytes` before a newline
+    /// arrives, preventing unbounded memory growth on newline-less streams.
+    static func readBoundedLines<S: AsyncSequence>(
+        from bytes: S,
+        maxLineBytes: Int = maxStreamLineBytes,
+        onLine: (String) throws -> Bool
+    ) async throws where S.Element == UInt8 {
+        var lineBuffer = Data()
+        var pendingCR = false
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            if pendingCR {
+                pendingCR = false
+                if byte == 0x0A { continue }
+            }
+            if byte == 0x0A || byte == 0x0D {
+                if byte == 0x0D { pendingCR = true }
+                let line = String(decoding: lineBuffer, as: UTF8.self)
+                lineBuffer.removeAll(keepingCapacity: true)
+                if try onLine(line) { return }
+            } else {
+                guard lineBuffer.count < maxLineBytes else {
+                    throw APIProviderError.responseTooLarge
+                }
+                lineBuffer.append(byte)
+            }
+        }
+        if !lineBuffer.isEmpty {
+            let line = String(decoding: lineBuffer, as: UTF8.self)
+            _ = try onLine(line)
+        }
+    }
+
     private static func boundedData(_ bytes: URLSession.AsyncBytes) async throws -> Data {
         var data = Data()
         for try await byte in bytes {

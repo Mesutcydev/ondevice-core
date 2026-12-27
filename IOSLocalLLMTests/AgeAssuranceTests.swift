@@ -79,6 +79,19 @@ final class AgeAssuranceTests: XCTestCase {
         XCTAssertFalse(declinedUnregulated.restrictsImageGeneration)
         XCTAssertNil(declinedUnregulated.imageGenerationRestriction)
 
+        // Fail-closed in regulated regions when onboarding was declined or network failed.
+        for failClosedOutcome: DeclaredAgeRangeService.Outcome in [.unavailable(.declinedOnboarding), .unavailable(.network)] {
+            let regulated = AgeAssurancePolicy.evaluate(outcome: failClosedOutcome, regulatoryRequired: true)
+            XCTAssertFalse(regulated.isAppBlockedUnder13)
+            XCTAssertTrue(regulated.restrictsImageGeneration)
+            XCTAssertNotNil(regulated.imageGenerationRestriction)
+
+            let unregulated = AgeAssurancePolicy.evaluate(outcome: failClosedOutcome, regulatoryRequired: false)
+            XCTAssertFalse(unregulated.isAppBlockedUnder13)
+            XCTAssertFalse(unregulated.restrictsImageGeneration)
+            XCTAssertNil(unregulated.imageGenerationRestriction)
+        }
+
         for outcome: DeclaredAgeRangeService.Outcome? in [nil, .unentitled, .unavailable(.notAvailable)] {
             let decision = AgeAssurancePolicy.evaluate(outcome: outcome, regulatoryRequired: true)
             XCTAssertFalse(decision.isAppBlockedUnder13)
@@ -159,5 +172,39 @@ final class AgeAssuranceTests: XCTestCase {
         XCTAssertFalse(controls.pinBlocksImageGeneration)
         XCTAssertTrue(controls.blocksImageGeneration)
         XCTAssertEqual(controls.imageGenerationRestriction, ageAssurance.imageGenerationRestriction)
+    }
+
+    func testManagerRechecksAfterNetworkOrDeclinedOnboardingInRegulatedRegion() async {
+        for transientOutcome: DeclaredAgeRangeService.Outcome in [.unavailable(.declinedOnboarding), .unavailable(.network)] {
+            var requestCount = 0
+            let manager = AgeAssuranceManager(
+                isEntitledProvider: { true },
+                eligibilityProvider: { true },
+                regulatoryProvider: { .init(declaredAgeRangeRequired: true) }
+            )
+
+            await manager.evaluateOnLaunchIfNeeded {
+                requestCount += 1
+                return transientOutcome
+            }
+            XCTAssertEqual(requestCount, 1)
+            XCTAssertTrue(manager.restrictsImageGeneration)
+
+            // Without foreground reset, a second launch check does not re-prompt.
+            await manager.evaluateOnLaunchIfNeeded {
+                requestCount += 1
+                return .shared(.init(lowerBound: 18, upperBound: nil, declaration: .confirmed, hasCommunicationLimits: false))
+            }
+            XCTAssertEqual(requestCount, 1)
+
+            // After foreground recheck reset, the next launch evaluation retries.
+            manager.resetSessionForForegroundRecheck()
+            await manager.evaluateOnLaunchIfNeeded {
+                requestCount += 1
+                return .shared(.init(lowerBound: 18, upperBound: nil, declaration: .confirmed, hasCommunicationLimits: false))
+            }
+            XCTAssertEqual(requestCount, 2)
+            XCTAssertFalse(manager.restrictsImageGeneration)
+        }
     }
 }

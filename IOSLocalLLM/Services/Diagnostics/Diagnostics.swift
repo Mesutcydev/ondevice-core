@@ -78,10 +78,14 @@ final class Diagnostics: @unchecked Sendable {
 
     // MARK: - Paths
 
+    private static var directoryURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Diagnostics", isDirectory: true)
+    }
+
     /// Directory holding the diagnostics log + crash artifacts.
     static var directory: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Diagnostics", isDirectory: true)
+        let dir = directoryURL
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -93,11 +97,12 @@ final class Diagnostics: @unchecked Sendable {
 
     func log(_ message: String, level: DiagLevel = .info, category: String = "app") {
         guard level >= minimumLevel else { return }
-        let entry = DiagEntry(timestamp: Date(), level: level, category: category, message: message)
+        let redacted = PIIRedactor.redact(message)
+        let entry = DiagEntry(timestamp: Date(), level: level, category: category, message: redacted)
 
         // os.Logger (Console / Xcode). Keep dynamic diagnostic text private in
         // unified system logs so paths/errors aren't stored unredacted.
-        logger(for: category).log(level: level.osType, "\(message, privacy: .private)")
+        logger(for: category).log(level: level.osType, "\(redacted, privacy: .private)")
 
         // In-memory ring.
         lock.lock()
@@ -137,10 +142,18 @@ final class Diagnostics: @unchecked Sendable {
     }
 
     func clear() {
+        clearSync()
+    }
+
+    /// Synchronously clears the in-memory ring and drains `diskQueue` while
+    /// removing log files so `WipeAllDataService` cannot race an in-flight
+    /// async write recreating `Application Support/Diagnostics`.
+    func clearSync() {
         lock.lock(); ring.removeAll(); lock.unlock()
-        diskQueue.async {
-            try? FileManager.default.removeItem(at: Self.logFileURL)
-            try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent("diagnostics.1.log"))
+        diskQueue.sync {
+            let dir = Self.directoryURL
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent("diagnostics.log"))
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent("diagnostics.1.log"))
         }
     }
 
@@ -157,7 +170,7 @@ final class Diagnostics: @unchecked Sendable {
         let entries = recentEntries()
         out += "\n\n=== RECENT LOG (\(entries.count) entries) ===\n"
         for e in entries { out += e.line + "\n" }
-        return out
+        return PIIRedactor.redact(out)
     }
 
     /// Compact context for on-device AI analysis: system snapshot + last crash
@@ -175,7 +188,7 @@ final class Diagnostics: @unchecked Sendable {
         let errs = recentEntries(minLevel: .warning).suffix(40)
         out += "\n\n=== RECENT WARNINGS / ERRORS (\(errs.count)) ===\n"
         out += errs.isEmpty ? "(none)" : errs.map(\.line).joined(separator: "\n")
-        return out
+        return PIIRedactor.redact(out)
     }
 
     // MARK: - Disk

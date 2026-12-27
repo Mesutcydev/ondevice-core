@@ -362,7 +362,9 @@ actor MCPStreamableHTTPTransport: MCPTransport {
         }
         await MainActor.run { NetworkActivityMonitor.shared.begin(label: "MCP") }
         defer { Task { @MainActor in NetworkActivityMonitor.shared.end(label: "MCP") } }
-        _ = try? await session.data(for: request)
+        if let (bytes, _) = try? await session.bytes(for: request) {
+            bytes.task.cancel()
+        }
     }
 
     func close() async {
@@ -609,15 +611,35 @@ actor MCPLegacySSETransport: MCPTransport {
 
         await MainActor.run { NetworkActivityMonitor.shared.begin(label: "MCP") }
         defer { Task { @MainActor in NetworkActivityMonitor.shared.end(label: "MCP") } }
-        guard !isClosed else { throw MCPError.cancelled }
-        let (data, response) = try await session.data(for: request)
-        guard data.count <= MCPStreamableHTTPTransport.maxSSEEventBytes else { throw MCPError.responseTooLarge }
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            guard !isClosed else { throw CancellationError() }
+            (bytes, response) = try await session.bytes(for: request)
+        } catch {
+            throw error is CancellationError ? MCPError.cancelled : MCPError.connection
+        }
+        defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw MCPError.invalidResponse }
         if http.statusCode == 401 {
             throw MCPError.authRequired(MCPWWWAuthenticateChallenge.parse(header: http.value(forHTTPHeaderField: "WWW-Authenticate")))
         }
         guard (200...299).contains(http.statusCode) else { throw MCPError.http(http.statusCode) }
-        if http.statusCode == 202 || http.statusCode == 204 || data.isEmpty {
+        if http.statusCode == 202 || http.statusCode == 204 {
+            return .accepted
+        }
+        if http.expectedContentLength > Int64(MCPStreamableHTTPTransport.maxSSEEventBytes) {
+            throw MCPError.responseTooLarge
+        }
+        var data = Data()
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            data.append(byte)
+            if data.count > MCPStreamableHTTPTransport.maxSSEEventBytes {
+                throw MCPError.responseTooLarge
+            }
+        }
+        if data.isEmpty {
             return .accepted
         }
         return .json(data)

@@ -22,16 +22,41 @@ import NaturalLanguage
 
 final class OnDeviceEmbedder: @unchecked Sendable {
 
-    /// English by default — the common case for code/docs. A KB pins one
-    /// language so its whole index lives in a single vector space.
+    /// Active language for this embedder. When initialized without an explicit
+    /// language, chooses a supported device language via `NLLanguageRecognizer`
+    /// / preferred locale with fallback to `.english`.
     let language: NLLanguage
     private let sentence: NLEmbedding?
     private let word: NLEmbedding?
 
-    init(language: NLLanguage = .english) {
-        self.language = language
-        self.sentence = NLEmbedding.sentenceEmbedding(for: language)
-        self.word = NLEmbedding.wordEmbedding(for: language)
+    static func defaultLanguage(for sample: String? = nil) -> NLLanguage {
+        if let sample, !sample.isEmpty {
+            let recognizer = NLLanguageRecognizer()
+            recognizer.processString(sample)
+            if let detected = recognizer.dominantLanguage,
+               NLEmbedding.sentenceEmbedding(for: detected) != nil || NLEmbedding.wordEmbedding(for: detected) != nil {
+                return detected
+            }
+        }
+        if let preferred = Locale.preferredLanguages.first {
+            let langCode = Locale(identifier: preferred).language.languageCode?.identifier ?? preferred
+            let candidate = NLLanguage(rawValue: langCode)
+            if NLEmbedding.sentenceEmbedding(for: candidate) != nil {
+                return candidate
+            }
+        }
+        return .english
+    }
+
+    init(language: NLLanguage? = nil) {
+        let resolved = language ?? Self.defaultLanguage()
+        self.language = resolved
+        self.sentence = NLEmbedding.sentenceEmbedding(for: resolved)
+        self.word = NLEmbedding.wordEmbedding(for: resolved)
+    }
+
+    var languageName: String {
+        Locale.current.localizedString(forLanguageCode: language.rawValue) ?? language.rawValue
     }
 
     /// True when at least one embedding model exists for the language.

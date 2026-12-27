@@ -3,12 +3,11 @@ import Security
 
 // MARK: - KeychainStore
 // Minimal wrapper around the Security framework for API-key storage. Keys
-// are stored with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` so they
-// survive backup OFF the device's keychain but stay locked when the device
-// is asleep.
+// are stored with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` so they
+// never leave the device in backups and remain inaccessible while locked.
 //
-// Used ONLY by the Web Tool's API-key providers (Brave / Tavily / Exa).
-// Never persists chat history, prompts, or any user content.
+// Used ONLY by the Web Tool's API-key providers (Brave / Tavily / Exa) and
+// the Local API bearer key. Never persists chat history, prompts, or user content.
 
 public enum KeychainStore {
 
@@ -23,14 +22,22 @@ public enum KeychainStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        // Try update first; fall back to add.
-        let upd: [String: Any] = [kSecValueData as String: data]
+        // Try update first; fall back to add. Also tighten accessibility on update.
+        let upd: [String: Any] = [
+            kSecValueData as String:      data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
         let status = SecItemUpdate(q as CFDictionary, upd as CFDictionary)
         if status == errSecItemNotFound {
             var add = q
             add[kSecValueData as String] = data
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            SecItemAdd(add as CFDictionary, nil)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            let addStatus = SecItemAdd(add as CFDictionary, nil)
+            if addStatus != errSecSuccess {
+                Diagnostics.shared.warning("Keychain add failed for service item (OSStatus \(addStatus))", category: "keychain")
+            }
+        } else if status != errSecSuccess {
+            Diagnostics.shared.warning("Keychain update failed for service item (OSStatus \(status))", category: "keychain")
         }
     }
 
@@ -58,22 +65,23 @@ public enum KeychainStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(q as CFDictionary)
-    }
-
-    /// Removes every web-tool API key stored under this service namespace.
-    static func deleteAll() {
-        for account in knownAccounts {
-            delete(account: account)
+        let status = SecItemDelete(q as CFDictionary)
+        if status != errSecSuccess && status != errSecItemNotFound {
+            Diagnostics.shared.warning("Keychain delete failed (OSStatus \(status))", category: "keychain")
         }
     }
 
-    private static let knownAccounts = [
-        "brave.apiKey",
-        "tavily.apiKey",
-        "exa.apiKey",
-        "localAPI.bearerKey",
-    ]
+    /// Removes every item stored under this Keychain service namespace.
+    static func deleteAll() {
+        let q: [String: Any] = [
+            kSecClass as String:       kSecClassGenericPassword,
+            kSecAttrService as String: service
+        ]
+        let status = SecItemDelete(q as CFDictionary)
+        if status != errSecSuccess && status != errSecItemNotFound {
+            Diagnostics.shared.warning("Keychain deleteAll failed (OSStatus \(status))", category: "keychain")
+        }
+    }
 
     public static func has(account: String) -> Bool {
         get(account: account) != nil

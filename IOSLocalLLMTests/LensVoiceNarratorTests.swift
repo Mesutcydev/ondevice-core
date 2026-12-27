@@ -134,4 +134,12 @@ final class LensVoiceNarratorTests: XCTestCase {
         LensVoiceNarrator.shared.deactivate()
         XCTAssertFalse(LensVoiceNarrator.shared.isActive)
     }
+
+    @MainActor
+    func test_stop_replacesAudioQueueSafelyWhenIdle() {
+        let originalQueue = LensVoiceNarrator.shared.audioQueue
+        LensVoiceNarrator.shared.stop()
+        let replacementQueue = LensVoiceNarrator.shared.audioQueue
+        XCTAssertFalse(originalQueue === replacementQueue)
+    }
 }

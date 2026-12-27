@@ -126,13 +126,30 @@ final class VoiceConversationService: ObservableObject {
     @Published private(set) var phase: Phase = .idle {
         didSet {
             if case .failed = phase {
-                turnOperationID = UUID()
-                dictation.stop()
-                currentAudioQueue.stop()
-                voice.stop()
-                teardownPlaybackSession()
+                cleanupSessionResourcesForFailure()
             }
         }
+    }
+
+    /// Cleans up live session resources when transitioning to `.failed(...)`
+    /// while preserving `session` history so retryable failures can continue.
+    private func cleanupSessionResourcesForFailure() {
+        sessionOperationID = nil
+        isStarting = false
+        turnOperationID = UUID()
+        modelLoadTask?.cancel()
+        modelLoadTask = nil
+        vadTask?.cancel()
+        vadTask = nil
+        replyTask?.cancel()
+        replyTask = nil
+        editedTurnTask?.cancel()
+        editedTurnTask = nil
+        removeSessionObservers()
+        dictation.stop()
+        currentAudioQueue.stop()
+        voice.stop()
+        teardownPlaybackSession()
     }
     @Published private(set) var liveTranscript: String = ""
     @Published private(set) var liveReply: String = ""
@@ -801,6 +818,13 @@ final class VoiceConversationService: ObservableObject {
                 continue
             }
 
+            // When TTS is speaking with the mic engine paused, do not spin
+            // at 50 Hz invoking Silero/Energy VAD or EndOfTurn on empty frames.
+            if current == .speaking && !dictation.isEngineRunning {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                continue
+            }
+
             let raw = dictation.levelMeter
             // Orb pulse rides its own light EMA so the animation stays smooth
             // and responsive independent of how the detector smooths.
@@ -1309,9 +1333,9 @@ final class VoiceConversationService: ObservableObject {
         voice.stop()
         assistant.stopGeneration()
         dictation.pauseEngineForTTS()
-        // Don't transition to .failed — this is a recoverable pause,
-        // not a hard error. Holding .listening keeps the UI calm.
-        phase = .listening
+        // Keep `phase` accurate rather than falsely reporting `.listening`
+        // while `isInterrupted == true` and the mic is paused.
+        SpeechPlaybackCoordinator.shared.bindSessionPhase(.interrupted)
     }
 
     private func handleInterruptionEnded(shouldResume: Bool) {

@@ -38,7 +38,7 @@ struct ODLensView: View {
                 if let resultContent { resultContent($store.lensResultPresented) }
                 else { NavigationStack {
                     ScrollView {
-                        Text(odKey: store.lensResultText ?? "")
+                        Text(verbatim: store.lensResultText ?? "")
                             .font(.body).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(ODLayout.pageInset)
@@ -138,7 +138,7 @@ struct ODLensView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(ODPalette.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    (store.lensModelInstalled ? Text(verbatim: store.lensModelStatus) : Text("Choose a model to analyze images", bundle: .module))
+                    (store.lensModelInstalled ? Text(odKey: store.lensModelStatus) : Text("Choose a model to analyze images", bundle: .module))
                         .font(.caption)
                         .foregroundStyle(ODPalette.secondary)
                         .fixedSize(horizontal: false, vertical: true)

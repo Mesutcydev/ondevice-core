@@ -218,10 +218,43 @@ enum LensFramePreparer {
     /// values). The app is portrait-locked and the capture connection rotation
     /// already pins the buffer to portrait, so `.portrait` is the correct
     /// indeterminate-case default with no behavior change.
+    private final class OrientationCache: @unchecked Sendable {
+        private let lock = OSAllocatedUnfairLock<UIDeviceOrientation>(initialState: .portrait)
+        private var observer: NSObjectProtocol?
+
+        init() {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let initial = UIDevice.current.orientation
+                self.lock.withLock { $0 = initial }
+                self.observer = NotificationCenter.default.addObserver(
+                    forName: UIDevice.orientationDidChangeNotification,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] _ in
+                    let raw = UIDevice.current.orientation
+                    self?.lock.withLock { $0 = raw }
+                }
+            }
+        }
+
+        func current() -> UIDeviceOrientation {
+            let raw = lock.withLock { $0 }
+            return raw.isValidInterfaceOrientation ? raw : .portrait
+        }
+
+        deinit {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+        }
+    }
+
+    private static let orientationCache = OrientationCache()
+
+    /// Read the cached device orientation updated on `@MainActor` via
+    /// `UIDevice.orientationDidChangeNotification`. Safe to call from
+    /// `CameraService.processingQueue` without touching UIKit off-main.
     private static func currentDeviceOrientation() -> UIDeviceOrientation {
-        let raw = UIDevice.current.orientation
-        if raw.isValidInterfaceOrientation { return raw }
-        return .portrait
+        orientationCache.current()
     }
 
     /// Map device orientation to the CGImagePropertyOrientation that

@@ -904,7 +904,7 @@ struct CodingAssistantView: View {
             await ensureModelReady()
 #endif
         }
-        .onChange(of: legal.needsAcceptance) { _, needsAcceptance in
+        .onChange(of: legal.needsAnyAcceptance) { _, needsAcceptance in
             if !needsAcceptance, isActive {
                 Task { await ensureModelReady() }
                 consumeSharedText()
@@ -1054,7 +1054,7 @@ struct CodingAssistantView: View {
         // on the message they're about to send.
         .onChange(of: bridge.pendingSharedText) { _, _ in consumeSharedText() }
         .onChange(of: isActive) { _, active in
-            if active, !legal.needsAcceptance {
+            if active, !legal.needsAnyAcceptance {
                 consumeSharedText()
                 consumeNewChat()
                 consumeBridge()
@@ -1121,7 +1121,7 @@ struct CodingAssistantView: View {
     // MARK: - Bridge consumption
 
     private func consumeBridge() {
-        guard isActive, !legal.needsAcceptance else { return }
+        guard isActive, !legal.needsAnyAcceptance else { return }
         guard let pending = bridge.consume() else { return }
         inputText = pending.prefillPrompt
         inputFocused = true
@@ -1136,7 +1136,7 @@ struct CodingAssistantView: View {
     /// refuse outright. The user can still edit the framing before
     /// hitting send.
     private func consumeSharedText() {
-        guard isActive, !legal.needsAcceptance else { return }
+        guard isActive, !legal.needsAnyAcceptance else { return }
         guard let payload = bridge.pendingSharedText else { return }
         bridge.pendingSharedText = nil
 
@@ -1159,9 +1159,9 @@ struct CodingAssistantView: View {
             inputFocused = false
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 300_000_000)
-                guard isActive, !legal.needsAcceptance else { return }
+                guard isActive, !legal.needsAnyAcceptance else { return }
                 await ensureModelReady()
-                guard isActive, !legal.needsAcceptance else { return }
+                guard isActive, !legal.needsAnyAcceptance else { return }
                 sendMessage()
             }
         } else {
@@ -1172,7 +1172,7 @@ struct CodingAssistantView: View {
 
     /// Drains a pending "New Chat" request set by the App Intent.
     private func consumeNewChat() {
-        guard isActive, !legal.needsAcceptance else { return }
+        guard isActive, !legal.needsAnyAcceptance else { return }
         guard bridge.pendingNewChat else { return }
         bridge.pendingNewChat = false
         clearConversation()
@@ -1183,7 +1183,7 @@ struct CodingAssistantView: View {
 
     /// Drains a pending "open this conversation" request from a Spotlight tap.
     private func consumeOpenConversation() {
-        guard isActive, !legal.needsAcceptance else { return }
+        guard isActive, !legal.needsAnyAcceptance else { return }
         guard let id = bridge.pendingOpenConversationID else { return }
         bridge.pendingOpenConversationID = nil
         guard let conv = store.conversations.first(where: { $0.id == id }) else { return }
@@ -5466,7 +5466,7 @@ struct CodingAssistantView: View {
         // Don't load the model until the user has accepted the legal terms.
         // Loading a 2+ GB model before the gate is cleared causes an OOM kill
         // from iOS Jetsam while the legal acceptance screen is still visible.
-        guard isActive, !legal.needsAcceptance else { return }
+        guard isActive, !legal.needsAnyAcceptance else { return }
         if assistant.activeExecutionLocation == .externalCloud { return }
         if assistant.activeExecutionLocation == .applePrivateCloud {
             await assistant.refreshApplePrivateCloudStatus()

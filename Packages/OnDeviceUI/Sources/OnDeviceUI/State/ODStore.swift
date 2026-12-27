@@ -26,6 +26,8 @@ public final class ODStore: ObservableObject {
     @Published public var modelPhase: ODModelPhase = .unloaded
     /// True while the host copies an imported model into place.
     @Published public var modelImportInProgress = false
+    /// True while the host scans the app's Files folder for copied models.
+    @Published public var modelScanInProgress = false
     /// What the user had typed in Models when they opened Hub search.
     public var discoveryQuery = ""
     @Published public var metrics = ODDeviceMetrics()
@@ -33,6 +35,8 @@ public final class ODStore: ObservableObject {
     /// Host transcript search: ids of conversations whose messages contain the
     /// query. Nil searches titles and previews only.
     public var transcriptMatches: ((String) -> Set<String>)?
+    /// Optional async host transcript search run off the main actor when set.
+    public var transcriptMatchesAsync: ((String) async -> Set<String>)?
     @Published public var selectedConversationID: String?
     @Published public var messages: [ODMessage] = []
     @Published public var composerText = ""

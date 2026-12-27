@@ -56,6 +56,18 @@ struct QuickAskIOSLocalLLMIntent: AppIntent {
     var prompt: String
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let gateError: String? = await MainActor.run {
+            if AgeAssuranceManager.shared.isBlockedUnder13 {
+                return "Token AI isn't available for users under 13."
+            }
+            if LegalAcceptanceManager.shared.needsAnyAcceptance {
+                return "Open Token AI and accept the terms before using Quick Ask."
+            }
+            return nil
+        }
+        if let gateError {
+            throw AppleFoundationModel.AppleFMError.unavailable(gateError)
+        }
         guard AppleFoundationModel.isAvailable else {
             let reason = AppleFoundationModel.unavailableReason
                 ?? "The on-device system model isn't available."

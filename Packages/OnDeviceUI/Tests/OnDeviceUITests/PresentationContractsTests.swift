@@ -441,4 +441,17 @@ struct PresentationContractsTests {
         }
     }
 
+    @Test func scanLocalModelsDispatchesWithoutInterruptingVoice() {
+        let store = ODStore(appearanceDefaults: nil)
+        #expect(!store.modelScanInProgress)
+        var received: [String] = []
+        store.onAction = { action in
+            if case .scanLocalModels = action { received.append("scanLocalModels") }
+        }
+        store.voiceSessionActive = true
+        store.send(.scanLocalModels)
+        #expect(received == ["scanLocalModels"])
+        #expect(!store.interruptionConfirmationPresented)
+    }
+
 }

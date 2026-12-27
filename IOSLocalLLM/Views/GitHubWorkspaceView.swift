@@ -305,8 +305,9 @@ private struct GitHubRepositoryEntryView: View {
                     .frame(minHeight: ODLayout.minimumHit).modifier(GitHubFlatRow())
                     .accessibilityIdentifier("github.repo.name")
                 Button("Find repository") {
+                    task?.cancel()
                     loading = true; error = nil; repository = nil
-                    task = Task {
+                    let currentTask = Task {
                         do {
                             let parts = fullName.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "/")
                             guard parts.count == 2, let account = workspace.connection.account else { throw GitHubError.invalidRepository }
@@ -316,8 +317,9 @@ private struct GitHubRepositoryEntryView: View {
                             guard scope == workspace.connection.revision, workspace.connection.isEnabled else { throw GitHubError.cancelled }
                             repository = value
                         } catch { if !Task.isCancelled { self.error = GitHubError.safeMessage(error) } }
-                        loading = false
+                        if !Task.isCancelled { loading = false }
                     }
+                    task = currentTask
                 }.disabled(loading || fullName.isEmpty || !workspace.connection.isEnabled)
                     .frame(minHeight: ODLayout.minimumHit).modifier(GitHubFlatRow())
                 if loading { ProgressView("Finding repository…").modifier(GitHubFlatRow()) }

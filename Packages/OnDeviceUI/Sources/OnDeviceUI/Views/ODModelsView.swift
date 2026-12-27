@@ -6,6 +6,7 @@ struct ODModelsView: View {
     @EnvironmentObject private var store: ODStore
     @Environment(\.odSidebarPinned) private var sidebarPinned
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var scope: ODModelScope = .installed
     @State private var kind: ODModelKind?
@@ -110,6 +111,23 @@ struct ODModelsView: View {
                         .disabled(!store.canPerformActions)
                         .accessibilityHint(Text("Opens the on-device model pack catalog", bundle: .module))
                         .accessibilityIdentifier("models.corePacks")
+                    }
+
+                    if scope == .installed && trimmedQuery.isEmpty {
+                        Button { store.send(.scanLocalModels) } label: {
+                            ODLibraryRow(
+                                title: store.modelScanInProgress ? "Scanning Files…" : "Scan Files folder",
+                                detail: Text(odKey: store.modelScanInProgress
+                                             ? "Checking copied models on this device"
+                                             : "Detect models copied into Files"),
+                                symbol: "folder.badge.plus",
+                                isBusy: store.modelScanInProgress
+                            )
+                        }
+                        .buttonStyle(ODPressButtonStyle())
+                        .disabled(!store.canPerformActions || store.modelScanInProgress || store.modelImportInProgress)
+                        .accessibilityHint(Text("Scans the app's Files folder for copied models", bundle: .module))
+                        .accessibilityIdentifier("models.scanFiles")
                     }
 
                     if filteredModels.isEmpty {
@@ -250,7 +268,7 @@ struct ODModelsView: View {
                          isBusy: store.modelImportInProgress) {
             store.send(.importModel)
         }
-        .disabled(!store.canPerformActions || store.modelImportInProgress)
+        .disabled(!store.canPerformActions || store.modelImportInProgress || store.modelScanInProgress)
         .accessibilityHint(Text("Choose a model from Files", bundle: .module))
         .accessibilityIdentifier("models.import")
 
@@ -407,10 +425,18 @@ private struct ODLibraryRow: View {
     let detail: Text
     let symbol: String
     var trailing: String? = nil
+    var isBusy: Bool = false
 
     var body: some View {
         HStack(spacing: ODLayout.labelGap) {
-            ODModelIconTile(symbol: symbol)
+            if isBusy {
+                ProgressView()
+                    .frame(width: 44, height: 44)
+                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: ODLayout.cornerMedium, style: .continuous))
+                    .accessibilityHidden(true)
+            } else {
+                ODModelIconTile(symbol: symbol)
+            }
             VStack(alignment: .leading, spacing: ODLayout.unit) {
                 Text(odKey: title).font(.body.weight(.semibold)).foregroundStyle(ODPalette.text)
                 detail.font(.subheadline).foregroundStyle(ODPalette.secondary)
@@ -420,8 +446,10 @@ private struct ODLibraryRow: View {
             if let trailing {
                 Text(trailing).font(.subheadline).foregroundStyle(ODPalette.secondary)
             }
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary).accessibilityHidden(true)
+            if !isBusy {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
         }
         .padding(ODLayout.cardInset)
         .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
@@ -480,6 +508,7 @@ struct ODModelBadge: View {
 /// The CodeLens selection card translated to a compact, actionable phone row.
 private struct ODModelCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
     let model: ODModel
     /// Host-wide commands for models that don't list their own.
     let fallbackCommands: [ODModelCommand]
@@ -562,7 +591,16 @@ private struct ODModelCard: View {
             }
             .buttonStyle(ODPressButtonStyle())
             .accessibilityLabel(Text("Details for \(model.name)", bundle: .module))
-            .accessibilityValue(Text(odKey: isSelected ? "Current model" : model.badges.joined(separator: ", ")))
+            .accessibilityValue(
+                isSelected
+                    ? Text("Current model", bundle: .module)
+                    : Text(verbatim: model.badges.map {
+                        ODLocalization.string(
+                            $0,
+                            language: ODLocalization.resolvedLanguage(.system, preferredLanguages: [locale.identifier])
+                        )
+                    }.joined(separator: ", "))
+            )
             .accessibilityIdentifier("model.row.\(model.id)")
 
             ODHairline().padding(.horizontal, ODLayout.cardInset)
@@ -597,7 +635,7 @@ private struct ODModelCard: View {
                                 .font(.caption.monospacedDigit()).foregroundStyle(ODPalette.secondary)
                         }
                     }
-                    if status != "Download failed" {
+                    if !model.isFailedDownload {
                         ProgressView(value: model.downloadProgress.flatMap {
                             $0.isFinite ? min(1, max(0, $0)) : nil
                         })
@@ -605,7 +643,7 @@ private struct ODModelCard: View {
                             .accessibilityLabel(Text(odKey: model.downloadDetail == nil ? "Model download progress" : "Model preparation progress"))
                     }
                     if let detail = model.downloadDetail {
-                        Text(odKey: detail).font(.subheadline).foregroundStyle(ODPalette.secondary)
+                        Text(verbatim: detail).font(.subheadline).foregroundStyle(ODPalette.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let transfer = model.downloadTransferLabel {
@@ -615,10 +653,10 @@ private struct ODModelCard: View {
                 }
                 Spacer(minLength: 0)
                 if (model.availableCommands ?? fallbackCommands).contains(.download) || (model.availableCommands ?? fallbackCommands).contains(.pauseDownload) {
-                circleButton(model.isDownloadPaused || status == "Download failed" ? "arrow.clockwise" : "pause.fill",
-                             label: model.isDownloadPaused || status == "Download failed" ? "Resume" : "Pause",
+                circleButton(model.isDownloadPaused || model.isFailedDownload ? "arrow.clockwise" : "pause.fill",
+                             label: model.isDownloadPaused || model.isFailedDownload ? "Resume" : "Pause",
                              id: "model.pauseResume.\(model.id)",
-                             action: model.isDownloadPaused || status == "Download failed" ? onDownload : onPause)
+                             action: model.isDownloadPaused || model.isFailedDownload ? onDownload : onPause)
                 }
                 if (model.availableCommands ?? fallbackCommands).contains(.cancelDownload) {
                 circleButton("xmark", label: "Cancel download", id: "model.cancel.\(model.id)") {

@@ -66,7 +66,12 @@ enum ConversationTitler {
             + [ChatMessage(role: .user, content: prompt)]
 
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            final class Acc: @unchecked Sendable { var value = "" }
+            final class Acc: @unchecked Sendable {
+                private let lock = NSLock()
+                private var buffer = ""
+                func append(_ token: String) { lock.withLock { buffer += token } }
+                var value: String { lock.withLock { buffer } }
+            }
             let acc = Acc()
             // maxTokensOverride=16 keeps this nano-generate fast without
             // touching AppSettings — avoids clobbering the user's setting if
@@ -78,10 +83,11 @@ enum ConversationTitler {
                 // thinking model would spend the entire budget inside an
                 // unclosed <think> block, making the title literally "<think>…".
                 forceNoThinking: true,
-                onToken: { token in acc.value += token },
+                onToken: { token in acc.append(token) },
                 onComplete: { _ in
+                    let rawTitle = acc.value
                     Task { @MainActor in
-                        let title = cleanTitle(acc.value)
+                        let title = cleanTitle(rawTitle)
                         // Stop leaves a partial title; a rename during the
                         // request is the user's choice. Keep both.
                         guard !title.isEmpty, assistant.stopEpoch == stopEpoch,

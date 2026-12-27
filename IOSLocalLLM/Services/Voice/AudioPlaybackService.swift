@@ -15,9 +15,9 @@ final class AudioPlaybackService: ObservableObject {
     @Published private(set) var currentBufferDuration: TimeInterval = 0
     @Published private(set) var outputVolume: Float = 1
 
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private let audioOwnerID = UUID()
-    private let playerNode = AVAudioPlayerNode()
+    private var playerNode = AVAudioPlayerNode()
     private let snapshotStore = AudioPlaybackSnapshotStore.shared
     private let meterAtomics = AudioMeterAtomics.shared
 
@@ -27,6 +27,8 @@ final class AudioPlaybackService: ObservableObject {
     private var pendingCompletions = 0
     private var tapInstalled = false
     private var idleStopTask: Task<Void, Never>?
+    private var configChangeObserver: NSObjectProtocol?
+    private var mediaResetObserver: NSObjectProtocol?
     private var regions: [ScheduledPCMRegion] = []
     /// Format of the established player→mixer connection. Reconnecting
     /// mid-play re-rates already-queued buffers (audible speed shift) and
@@ -42,20 +44,68 @@ final class AudioPlaybackService: ObservableObject {
 
     private init() {
         engine.attach(playerNode)
+        installEngineObserver()
+        mediaResetObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleMediaServicesReset()
+            }
+        }
+    }
+
+    private func installEngineObserver() {
+        if let token = configChangeObserver {
+            NotificationCenter.default.removeObserver(token)
+            configChangeObserver = nil
+        }
         // A route change (AirPods connect, Bluetooth swap) stops the engine
-        // and can drop the player's pending completion callbacks. Streamed
-        // TTS uses schedule(), which has no per-buffer watchdog, so
-        // `pendingCompletions` never reached 0, `waitUntilQueueDrained` spun,
-        // and voice mode sat in "speaking" with no audio. Release the queue;
-        // the next chunk restarts the engine on the new route.
-        _ = NotificationCenter.default.addObserver(   // singleton: never removed
+        // and can drop the player's pending completion callbacks. Always tear
+        // down the meter tap, clear connectedFormat, and stop the engine
+        // cleanly before any later restart on the new route.
+        configChangeObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.pendingCompletions > 0, !self.engine.isRunning else { return }
-                self.releaseStalledQueue(reason: "engine configuration change")
+                guard let self else { return }
+                let hadPending = self.pendingCompletions > 0
+                self.removeMeterTap()
+                self.connectedFormat = nil
+                if self.engine.isRunning {
+                    self.engine.stop()
+                }
+                if hadPending {
+                    self.releaseStalledQueue(reason: "engine configuration change")
+                }
             }
         }
+    }
+
+    private func handleMediaServicesReset() {
+        Diagnostics.shared.warning("media services reset; rebuilding audio playback engine", category: "audioplaybackservice")
+        generation &+= 1
+        scheduledSampleCount = 0
+        regions.removeAll()
+        pendingCompletions = 0
+        idleStopTask?.cancel()
+        idleStopTask = nil
+        if let token = configChangeObserver {
+            NotificationCenter.default.removeObserver(token)
+            configChangeObserver = nil
+        }
+        tapInstalled = false
+        connectedFormat = nil
+        engine = AVAudioEngine()
+        playerNode = AVAudioPlayerNode()
+        engine.attach(playerNode)
+        installEngineObserver()
+        VoiceAudioSessionManager.shared.release(audioOwnerID, deactivateIfUnused: true)
+        setPlaying(false)
+        currentBufferDuration = 0
+        meterAtomics.reset()
+        publishIdleSnapshot(isPlaying: false)
     }
 
     // MARK: - Clock
@@ -263,14 +313,15 @@ final class AudioPlaybackService: ObservableObject {
                 guardian.resume()
             } else {
                 let budget = seconds + 2.0
-                Task { @MainActor [weak self] in
+                let watchdog = Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(budget * 1_000_000_000))
-                    guard let self else { return }
+                    guard let self, !Task.isCancelled else { return }
                     if guardian.resume() {
                         self.handleWatchdogTimeout()
                         Diagnostics.shared.warning("playback watchdog fired after \(String(format: "%.1f", budget))s", category: "audioplaybackservice")
                     }
                 }
+                guardian.setWatchdog(watchdog)
             }
         }
 
@@ -320,10 +371,15 @@ final class AudioPlaybackService: ObservableObject {
     }
 
     private func handleWatchdogTimeout() {
+        idleStopTask?.cancel()
+        idleStopTask = nil
         setPlaying(false)
         pendingCompletions = 0
         scheduledSampleCount = 0
         if playerNode.isPlaying { playerNode.stop() }
+        removeMeterTap()
+        if engine.isRunning { engine.stop() }
+        VoiceAudioSessionManager.shared.release(audioOwnerID, deactivateIfUnused: true)
         meterAtomics.reset()
         publishIdleSnapshot(isPlaying: false)
     }
@@ -379,7 +435,7 @@ final class AudioPlaybackService: ObservableObject {
         do {
             let atomics = meterAtomics
             try engine.mainMixerNode.installAudioTap(onBus: bus, bufferSize: bufferSize, format: format) { tapBuffer, _ in
-                Self.computeAndStoreMeter(buffer: AVAudioPCMBuffer(copying: tapBuffer), atomics: atomics)
+                Self.computeAndStoreMeter(buffer: tapBuffer, atomics: atomics)
             }
             tapInstalled = true
         } catch {
@@ -391,6 +447,12 @@ final class AudioPlaybackService: ObservableObject {
     /// Reconnects the player at `format` (iOS 27 throwing connect). A refused
     /// format is logged and the chunk skipped, matching an engine-start failure.
     private func connectPlayer(to mixer: AVAudioNode, format: AVAudioFormat) -> Bool {
+        // Never disconnect/reconnect graph nodes while the engine is still
+        // running (e.g. during the 400 ms idle-stop window).
+        if engine.isRunning {
+            removeMeterTap()
+            engine.stop()
+        }
         engine.disconnectNodeInput(mixer)
         do {
             try engine.connectNode(playerNode, to: mixer, format: format)
@@ -403,16 +465,18 @@ final class AudioPlaybackService: ObservableObject {
         }
     }
 
-    private nonisolated static func computeAndStoreMeter(buffer: AVAudioPCMBuffer, atomics: AudioMeterAtomics) {
-        guard buffer.frameLength > 0, let data = buffer.floatChannelData?[0] else { return }
-        let n = Int(buffer.frameLength)
+    private nonisolated static func computeAndStoreMeter(buffer: AVReadOnlyAudioPCMBuffer, atomics: AudioMeterAtomics) {
+        guard buffer.frameLength > 0,
+              case .float(let samples) = buffer.channelData(0) else { return }
+        let n = min(buffer.frameLength, samples.count)
+        guard n > 0 else { return }
         var sum: Float = 0
         var peak: Float = 0
         let step = max(1, n / 256)
         var i = 0
         var count = 0
         while i < n {
-            let v = data[i]
+            let v = samples[i]
             let a = v < 0 ? -v : v
             sum += a * a
             if a > peak { peak = a }
@@ -550,17 +614,36 @@ final class AudioPlaybackService: ObservableObject {
 private final class ContinuationGuard: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Void, Never>?
+    private var watchdogTask: Task<Void, Never>?
+    private var resumed = false
 
     init(_ continuation: CheckedContinuation<Void, Never>) {
         self.continuation = continuation
     }
 
+    func setWatchdog(_ task: Task<Void, Never>) {
+        let cancelImmediately: Bool
+        lock.lock()
+        if resumed {
+            cancelImmediately = true
+        } else {
+            watchdogTask = task
+            cancelImmediately = false
+        }
+        lock.unlock()
+        if cancelImmediately { task.cancel() }
+    }
+
     @discardableResult
     func resume() -> Bool {
         lock.lock()
+        resumed = true
         let c = continuation
         continuation = nil
+        let task = watchdogTask
+        watchdogTask = nil
         lock.unlock()
+        task?.cancel()
         c?.resume()
         return c != nil
     }

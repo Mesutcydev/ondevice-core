@@ -40,9 +40,13 @@ public final class WebToolService: ObservableObject {
     }
 
     // Settings persisted as JSON in UserDefaults (key keeps it scoped).
-    private let settingsKey = "ioslocalllm.webtool.settings.v1"
+    static let settingsKey = "ioslocalllm.webtool.settings.v1"
+    private var suppressSettingsSave = false
     @Published public var settings: WebToolSettings = WebToolSettings() {
-        didSet { saveSettings() }
+        didSet {
+            guard !suppressSettingsSave else { return }
+            saveSettings()
+        }
     }
 
     private let decision = WebToolDecisionEngine()
@@ -87,7 +91,7 @@ public final class WebToolService: ObservableObject {
                 if result.didRedact {
                     let entry = WebActivityLogEntry(
                         kind: .injectionFlagged, provider: nil,
-                        queryOrURL: page.finalURL.absoluteString,
+                        queryOrURL: WebActivityLogger.sanitizedURLString(page.finalURL.absoluteString),
                         statusCode: page.statusCode, bytesIn: nil,
                         durationMs: nil, fromCache: false,
                         note: "prompt-injection patterns redacted"
@@ -137,6 +141,16 @@ public final class WebToolService: ObservableObject {
         phase = .idle
     }
 
+    /// Resets in-memory Web Tool settings and removes persisted settings without
+    /// writing defaults back to UserDefaults during a full data wipe.
+    public func resetForWipe() {
+        phase = .idle
+        suppressSettingsSave = true
+        settings = WebToolSettings()
+        suppressSettingsSave = false
+        UserDefaults.standard.removeObject(forKey: Self.settingsKey)
+    }
+
     // MARK: - Pipeline (search + fetch)
 
     private func collectPages(payload: QueryOrURL) async throws -> [WebFetchedPage] {
@@ -147,7 +161,8 @@ public final class WebToolService: ObservableObject {
             let page = try await fetcher.fetch(url, isDirectUserURL: true)
             let elapsed = Int(Date().timeIntervalSince(started) * 1000)
             WebActivityLogger.shared.record(.init(
-                kind: .fetch, provider: nil, queryOrURL: url.absoluteString,
+                kind: .fetch, provider: nil,
+                queryOrURL: WebActivityLogger.sanitizedURLString(url.absoluteString),
                 statusCode: page.statusCode, bytesIn: page.extractedText.count,
                 durationMs: elapsed, fromCache: false, note: nil
             ))
@@ -159,7 +174,8 @@ public final class WebToolService: ObservableObject {
             let started = Date()
             let results = try await search.search(query: q, settings: settings)
             WebActivityLogger.shared.record(.init(
-                kind: .search, provider: settings.provider, queryOrURL: q,
+                kind: .search, provider: settings.provider,
+                queryOrURL: WebActivityLogger.sanitizedSearchSummary(q),
                 statusCode: 200, bytesIn: nil,
                 durationMs: Int(Date().timeIntervalSince(started) * 1000),
                 fromCache: false, note: "\(results.count) results"
@@ -188,7 +204,7 @@ public final class WebToolService: ObservableObject {
                         let p = try await fetcher.fetch(r.url, isDirectUserURL: false)
                         WebActivityLogger.shared.record(.init(
                             kind: .fetch, provider: nil,
-                            queryOrURL: r.url.absoluteString,
+                            queryOrURL: WebActivityLogger.sanitizedURLString(r.url.absoluteString),
                             statusCode: p.statusCode,
                             bytesIn: p.extractedText.count,
                             durationMs: Int(Date().timeIntervalSince(fetchStart) * 1000),
@@ -198,7 +214,8 @@ public final class WebToolService: ObservableObject {
                     } catch let err as WebToolError {
                         WebActivityLogger.shared.record(.init(
                             kind: .error, provider: nil,
-                            queryOrURL: r.url.absoluteString, statusCode: nil,
+                            queryOrURL: WebActivityLogger.sanitizedURLString(r.url.absoluteString),
+                            statusCode: nil,
                             bytesIn: nil, durationMs: nil,
                             fromCache: false, note: err.localizedDescription
                         ))
@@ -213,23 +230,25 @@ public final class WebToolService: ObservableObject {
     // MARK: - Settings persistence
 
     private func loadSettings() {
-        guard let data = UserDefaults.standard.data(forKey: settingsKey),
+        guard let data = UserDefaults.standard.data(forKey: Self.settingsKey),
               let decoded = try? JSONDecoder().decode(WebToolSettings.self, from: data) else {
             return
         }
+        suppressSettingsSave = true
         settings = decoded
+        suppressSettingsSave = false
     }
     private func saveSettings() {
         guard let data = try? JSONEncoder().encode(settings) else { return }
-        UserDefaults.standard.set(data, forKey: settingsKey)
+        UserDefaults.standard.set(data, forKey: Self.settingsKey)
     }
 
     // MARK: - Helpers
 
     private static func describe(_ payload: QueryOrURL) -> String {
         switch payload {
-        case .query(let q): return q
-        case .url(let u): return u.absoluteString
+        case .query(let q): return WebActivityLogger.sanitizedSearchSummary(q)
+        case .url(let u): return WebActivityLogger.sanitizedURLString(u.absoluteString)
         }
     }
 }

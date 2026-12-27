@@ -130,7 +130,7 @@ final class ASWebAuthenticationMCPAuthorizer: NSObject, MCPOAuthWebAuthorizer, A
                 }
             }
             session.presentationContextProvider = self
-            session.prefersEphemeralWebBrowserSession = false
+            session.prefersEphemeralWebBrowserSession = true
             self.activeSession = session
             if !session.start() {
                 self.activeSession = nil
@@ -173,14 +173,29 @@ nonisolated final class MCPOAuthManager: @unchecked Sendable {
     private static let maxMetadataBytes = 1_048_576
 
     private let session: URLSession
+    private let urlSafetyValidator: URLSafetyValidator
+    private let skipDNSLookup: Bool
 
-    init(configuration: URLSessionConfiguration = .ephemeral) {
+    init(configuration: URLSessionConfiguration = .ephemeral,
+         urlSafetyValidator: URLSafetyValidator = URLSafetyValidator(),
+         skipDNSLookup: Bool = false) {
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 60
+        self.urlSafetyValidator = urlSafetyValidator
+        self.skipDNSLookup = skipDNSLookup
         session = URLSession(configuration: configuration, delegate: MCPRedirectPolicy(), delegateQueue: nil)
+    }
+
+    private func validateOAuthURL(_ raw: String, allowPrivateHost: Bool) async throws -> URL {
+        try await MCPValidation.validatedOAuthURL(
+            raw,
+            allowPrivateHost: allowPrivateHost,
+            skipDNSLookup: skipDNSLookup,
+            validator: urlSafetyValidator
+        )
     }
 
     deinit {
@@ -191,10 +206,15 @@ nonisolated final class MCPOAuthManager: @unchecked Sendable {
 
     func discoverProtectedResourceMetadata(endpoint: URL,
                                            challengeMetadataURL: URL? = nil) async throws -> MCPProtectedResourceMetadata? {
+        let allowPrivateHost = MCPValidation.isPrivateHost(endpoint.host ?? "")
         var candidates: [URL] = []
         if let challengeMetadataURL,
-           (try? MCPValidation.validatedExternalURL(challengeMetadataURL.absoluteString)) != nil {
-            candidates.append(challengeMetadataURL)
+           MCPValidation.isSameOrigin(challengeMetadataURL, endpoint),
+           let validated = try? await validateOAuthURL(
+               challengeMetadataURL.absoluteString,
+               allowPrivateHost: allowPrivateHost
+           ) {
+            candidates.append(validated)
         }
         if let pathAware = wellKnownURL(for: endpoint, prefix: "/.well-known/oauth-protected-resource", appendPath: true) {
             candidates.append(pathAware)
@@ -204,9 +224,18 @@ nonisolated final class MCPOAuthManager: @unchecked Sendable {
         }
         for url in uniqueURLs(candidates) {
             try Task.checkCancellation()
+            guard (try? await validateOAuthURL(
+                url.absoluteString,
+                allowPrivateHost: allowPrivateHost
+            )) != nil else {
+                continue
+            }
             if let data = try? await getJSON(url: url),
                let metadata = try? JSONDecoder().decode(MCPProtectedResourceMetadata.self, from: data),
-               let resourceURL = try? MCPValidation.validatedExternalURL(metadata.resource),
+               let resourceURL = try? await validateOAuthURL(
+                   metadata.resource,
+                   allowPrivateHost: allowPrivateHost
+               ),
                MCPValidation.isSameOrigin(resourceURL, endpoint) {
                 return metadata
             }
@@ -214,21 +243,27 @@ nonisolated final class MCPOAuthManager: @unchecked Sendable {
         return nil
     }
 
-    func discoverAuthorizationServerMetadata(issuerURL: URL) async throws -> MCPAuthServerMetadata {
+    func discoverAuthorizationServerMetadata(issuerURL: URL,
+                                             allowPrivateHost: Bool? = nil) async throws -> MCPAuthServerMetadata {
+        let allowPrivate = allowPrivateHost ?? MCPValidation.isPrivateHost(issuerURL.host ?? "")
+        let validatedIssuer = try await validateOAuthURL(
+            issuerURL.absoluteString,
+            allowPrivateHost: allowPrivate
+        )
         var candidates: [URL] = []
-        if let rfc8414 = wellKnownURL(for: issuerURL, prefix: "/.well-known/oauth-authorization-server", appendPath: true) {
+        if let rfc8414 = wellKnownURL(for: validatedIssuer, prefix: "/.well-known/oauth-authorization-server", appendPath: true) {
             candidates.append(rfc8414)
         }
-        if let oidcInsert = wellKnownURL(for: issuerURL, prefix: "/.well-known/openid-configuration", appendPath: true) {
+        if let oidcInsert = wellKnownURL(for: validatedIssuer, prefix: "/.well-known/openid-configuration", appendPath: true) {
             candidates.append(oidcInsert)
         }
-        if let oidcAppend = appendPath(to: issuerURL, suffix: "/.well-known/openid-configuration") {
+        if let oidcAppend = appendPath(to: validatedIssuer, suffix: "/.well-known/openid-configuration") {
             candidates.append(oidcAppend)
         }
-        if let root8414 = wellKnownURL(for: issuerURL, prefix: "/.well-known/oauth-authorization-server", appendPath: false) {
+        if let root8414 = wellKnownURL(for: validatedIssuer, prefix: "/.well-known/oauth-authorization-server", appendPath: false) {
             candidates.append(root8414)
         }
-        if let rootOIDC = wellKnownURL(for: issuerURL, prefix: "/.well-known/openid-configuration", appendPath: false) {
+        if let rootOIDC = wellKnownURL(for: validatedIssuer, prefix: "/.well-known/openid-configuration", appendPath: false) {
             candidates.append(rootOIDC)
         }
 
@@ -238,8 +273,24 @@ nonisolated final class MCPOAuthManager: @unchecked Sendable {
                   let metadata = try? JSONDecoder().decode(MCPAuthServerMetadata.self, from: data) else {
                 continue
             }
-            _ = try MCPValidation.validatedExternalURL(metadata.authorizationEndpoint)
-            _ = try MCPValidation.validatedExternalURL(metadata.tokenEndpoint)
+            // RFC 8414 §3.3: returned issuer must match the queried issuerURL.
+            guard MCPValidation.issuersMatch(metadata.issuer, expected: validatedIssuer) else {
+                continue
+            }
+            _ = try await validateOAuthURL(
+                metadata.authorizationEndpoint,
+                allowPrivateHost: allowPrivate
+            )
+            _ = try await validateOAuthURL(
+                metadata.tokenEndpoint,
+                allowPrivateHost: allowPrivate
+            )
+            if let regEndpoint = metadata.registrationEndpoint {
+                _ = try await validateOAuthURL(
+                    regEndpoint,
+                    allowPrivateHost: allowPrivate
+                )
+            }
             if let methods = metadata.codeChallengeMethodsSupported,
                !methods.isEmpty,
                !methods.contains("S256") {
@@ -255,18 +306,26 @@ nonisolated final class MCPOAuthManager: @unchecked Sendable {
     func registerClientIfNeeded(server: MCPServerConfiguration,
                                 existingSecret: String?,
                                 authMetadata: MCPAuthServerMetadata) async throws -> (clientID: String, clientSecret: String?) {
+        let allowPrivateHost = (try? MCPValidation.validatedEndpoint(server.endpointURL))
+            .map { MCPValidation.isPrivateHost($0.host ?? "") } ?? false
         if let configuredID = server.oauthClientID, !configuredID.isEmpty {
             return (configuredID, existingSecret)
         }
         if let cimd = server.oauthClientMetadataURL, !cimd.isEmpty,
            authMetadata.clientIdMetadataDocumentSupported == true {
-            _ = try MCPValidation.validatedExternalURL(cimd)
+            _ = try await validateOAuthURL(
+                cimd,
+                allowPrivateHost: allowPrivateHost
+            )
             return (cimd, nil)
         }
-        guard let registrationRaw = authMetadata.registrationEndpoint,
-              let registrationURL = try? MCPValidation.validatedExternalURL(registrationRaw) else {
+        guard let registrationRaw = authMetadata.registrationEndpoint else {
             throw MCPError.oauthRegistrationFailed
         }
+        let registrationURL = try await validateOAuthURL(
+            registrationRaw,
+            allowPrivateHost: allowPrivateHost
+        )
 
         let payload: [String: Any] = [
             "client_name": Self.defaultClientName,
@@ -297,19 +356,25 @@ nonisolated final class MCPOAuthManager: @unchecked Sendable {
                    store: MCPServerStore,
                    authorizer: any MCPOAuthWebAuthorizer) async throws -> MCPOAuthBundle {
         let endpoint = try MCPValidation.validatedEndpoint(server.endpointURL)
+        let allowPrivateHost = MCPValidation.isPrivateHost(endpoint.host ?? "")
         let prm = try await discoverProtectedResourceMetadata(
             endpoint: endpoint,
             challengeMetadataURL: challenge?.resourceMetadataURL
         )
         let issuerURL: URL
-        if let authServer = prm?.authorizationServers?.first,
-           let parsed = try? MCPValidation.validatedExternalURL(authServer) {
-            issuerURL = parsed
+        if let authServers = prm?.authorizationServers, !authServers.isEmpty {
+            issuerURL = try await validateOAuthURL(
+                authServers[0],
+                allowPrivateHost: allowPrivateHost
+            )
         } else {
             guard let origin = originURL(for: endpoint) else { throw MCPError.oauthDiscoveryFailed }
             issuerURL = origin
         }
-        let authMetadata = try await discoverAuthorizationServerMetadata(issuerURL: issuerURL)
+        let authMetadata = try await discoverAuthorizationServerMetadata(
+            issuerURL: issuerURL,
+            allowPrivateHost: allowPrivateHost
+        )
         let existingSecret = (try? store.secrets(for: server.id))?.oauth?.clientSecret
         let client = try await registerClientIfNeeded(
             server: server,
@@ -342,10 +407,13 @@ nonisolated final class MCPOAuthManager: @unchecked Sendable {
             queryItems.append(URLQueryItem(name: "scope", value: requestedScope))
         }
         authComponents.queryItems = (authComponents.queryItems ?? []) + queryItems
-        guard let authorizationURL = authComponents.url,
-              (try? MCPValidation.validatedExternalURL(authorizationURL.absoluteString)) != nil else {
+        guard let authorizationURL = authComponents.url else {
             throw MCPError.oauthDiscoveryFailed
         }
+        _ = try await validateOAuthURL(
+            authorizationURL.absoluteString,
+            allowPrivateHost: allowPrivateHost
+        )
 
         let callbackURL = try await authorizer.authorize(url: authorizationURL, callbackScheme: Self.callbackScheme)
         guard let callbackComponents = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false) else {
@@ -363,7 +431,10 @@ nonisolated final class MCPOAuthManager: @unchecked Sendable {
             throw MCPError.oauthTokenFailed
         }
 
-        let tokenURL = try MCPValidation.validatedExternalURL(authMetadata.tokenEndpoint)
+        let tokenURL = try await validateOAuthURL(
+            authMetadata.tokenEndpoint,
+            allowPrivateHost: allowPrivateHost
+        )
         var params: [String: String] = [
             "grant_type": "authorization_code",
             "code": code,
@@ -395,9 +466,16 @@ nonisolated final class MCPOAuthManager: @unchecked Sendable {
     // MARK: Token Refresh
 
     func refreshToken(bundle: MCPOAuthBundle) async throws -> MCPOAuthBundle {
+        let allowPrivateHost = bundle.resource
+            .flatMap(URL.init(string:))
+            .flatMap(\.host)
+            .map(MCPValidation.isPrivateHost) ?? false
         guard let refreshToken = bundle.refreshToken, !refreshToken.isEmpty,
               let tokenEndpointRaw = bundle.tokenEndpoint,
-              let tokenURL = try? MCPValidation.validatedExternalURL(tokenEndpointRaw),
+              let tokenURL = try? await validateOAuthURL(
+                  tokenEndpointRaw,
+                  allowPrivateHost: allowPrivateHost
+              ),
               let clientID = bundle.clientID, !clientID.isEmpty else {
             throw MCPError.authRequired(nil)
         }

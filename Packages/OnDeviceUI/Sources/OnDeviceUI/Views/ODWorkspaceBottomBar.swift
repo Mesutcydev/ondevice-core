@@ -59,6 +59,9 @@ public struct ODVoiceSessionAccessory: View {
             if workspaceVisible && sessionMinimized { accessory.transition(.move(edge: .bottom).combined(with: .opacity)) }
         }
         .animation(reduceMotion ? ODMotion.fade : ODMotion.standard, value: sessionMinimized)
+        .onChange(of: workspaceVisible) { _, visible in
+            if !visible { endConfirmationPresented = false }
+        }
     }
 
     @ViewBuilder private var accessory: some View {

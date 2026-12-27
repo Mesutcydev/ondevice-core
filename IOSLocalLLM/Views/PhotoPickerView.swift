@@ -96,11 +96,30 @@ struct PhotoPickerView: UIViewControllerRepresentable {
             result.itemProvider.loadDataRepresentation(forTypeIdentifier: "public.image") { data, _ in
                 guard let data else { return }
                 DispatchQueue.global(qos: .userInitiated).async {
-                    guard let image = UIImage(data: data), let cgImage = image.cgImage,
-                          let attachmentData = AssistantImageEncoder.jpeg(image) else { return }
+                    guard let cgImage = Self.downsampleImage(data: data, maxPixelSize: Int(AssistantImageEncoder.maximumPixelEdge)) else {
+                        return
+                    }
+                    let image = UIImage(cgImage: cgImage)
+                    guard let attachmentData = AssistantImageEncoder.jpeg(image) else { return }
                     Self.runOCR(on: cgImage, with: image, attachmentData: attachmentData, onResult: onResult)
                 }
             }
+        }
+
+        /// Decodes an already-oriented, bounded bitmap off-main so full-res
+        /// camera photos never expand into RAM.
+        nonisolated private static func downsampleImage(data: Data, maxPixelSize: Int) -> CGImage? {
+            let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+            guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
+                return nil
+            }
+            let thumbOptions: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary)
         }
 
         nonisolated private static func runOCR(on cgImage: CGImage, with image: UIImage,
@@ -108,8 +127,10 @@ struct PhotoPickerView: UIViewControllerRepresentable {
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = false
+            // Orientation is already baked into `cgImage` by
+            // `kCGImageSourceCreateThumbnailWithTransform`.
             let handler = VNImageRequestHandler(cgImage: cgImage,
-                orientation: CGImagePropertyOrientation(image.imageOrientation), options: [:])
+                orientation: .up, options: [:])
             try? handler.perform([request])
             let sorted = (request.results ?? []).sorted {
                 if abs($0.boundingBox.minY - $1.boundingBox.minY) > 0.01 {
@@ -133,21 +154,5 @@ enum PickedVideo {
             .appendingPathExtension(url.pathExtension.isEmpty ? "mov" : url.pathExtension)
         do { try FileManager.default.copyItem(at: url, to: copy) } catch { return nil }
         return copy
-    }
-}
-
-private extension CGImagePropertyOrientation {
-    nonisolated init(_ orientation: UIImage.Orientation) {
-        switch orientation {
-        case .up: self = .up
-        case .down: self = .down
-        case .left: self = .left
-        case .right: self = .right
-        case .upMirrored: self = .upMirrored
-        case .downMirrored: self = .downMirrored
-        case .leftMirrored: self = .leftMirrored
-        case .rightMirrored: self = .rightMirrored
-        @unknown default: self = .up
-        }
     }
 }

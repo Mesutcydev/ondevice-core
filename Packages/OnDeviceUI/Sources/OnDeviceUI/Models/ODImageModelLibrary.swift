@@ -17,6 +17,7 @@ public enum ODImageModelLibrary {
             downloadStatus: downloading ? "Downloading" : (downloadError == nil ? nil : "Download failed"),
             downloadDetail: downloadError, downloadProgress: downloadProgress,
             estimatedMemoryBytes: estimatedMemoryBytes,
+            isDownloadFailed: !downloading && downloadError != nil,
             summary: subtitle, badges: ["Image"], downloadSizeLabel: sizeLabel
         )
     }

@@ -240,13 +240,19 @@ enum AgeAssurancePolicy {
                     hasCommunicationLimits: range.hasCommunicationLimits
                 )
             }
-        case .declined:
+        case .declined, .unavailable(.declinedOnboarding), .unavailable(.network):
             if regulatoryRequired {
+                let message: String
+                if case .unavailable(.network) = outcome {
+                    message = String(localized: "Image generation is restricted until your age range can be verified. Connect to the internet and retry in Settings → Parental controls.")
+                } else {
+                    message = String(localized: "Image generation is restricted until your age range is shared in Settings → Parental controls.")
+                }
                 return Decision(
                     bracket: .unknown,
                     isAppBlockedUnder13: false,
                     restrictsImageGeneration: true,
-                    imageGenerationRestriction: String(localized: "Image generation is restricted until your age range is shared in Settings → Parental controls."),
+                    imageGenerationRestriction: message,
                     hasCommunicationLimits: false
                 )
             }

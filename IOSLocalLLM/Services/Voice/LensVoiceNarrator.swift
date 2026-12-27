@@ -78,16 +78,19 @@ final class LensVoiceNarrator: ObservableObject {
     func deactivate() {
         guard isActive else { return }
         isActive = false
-        audioQueue.stop()
-        audioQueue = AudioQueue()
+        stop()
         resetState()
     }
 
     /// User-triggered immediate halt. The next caption is evaluated afresh by
     /// the scene-change guard.
     func stop() {
-        audioQueue.stop()
+        let stoppedQueue = audioQueue
+        stoppedQueue.stop()
         audioQueue = AudioQueue()
+        if voice.isStreaming(stoppedQueue) && !VoiceConversationService.shared.hasSession {
+            voice.stop()
+        }
     }
 
     // MARK: - Overlap heuristic (testable in isolation)

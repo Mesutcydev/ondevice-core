@@ -11,22 +11,37 @@ nonisolated struct ToolCall: Equatable {
 
 /// Shared text-tool parser. The host normalizes model-specific reasoning markers first.
 nonisolated enum AssistantToolCallParser {
+    private static let toolFenceRegex = try! NSRegularExpression(pattern: #"```tool(?![A-Za-z0-9_])\s*([\s\S]*?)\s*```"#)
+    private static let nativeCallSpanRegex = try! NSRegularExpression(pattern: #"<tool_call>[\s\S]*?</tool_call>|<function=[\s\S]*?</function>"#)
+
     static func extractCall(from reply: String, extraToolNames: Set<String> = []) -> ToolCall? {
         let allowedToolNames = knownToolNames.union(extraToolNames)
         // Reasoning may draft or weigh a call; only the answer after it acts.
+        // Ignore `<think>` / `</think>` appearing inside code fences or inline backticks.
         let normalized = reply
         let text: String
-        if let close = normalized.range(of: "</think>", options: .backwards) {
+        if let close = AssistantOutputSanitizer.rangeOutsideCode("</think>", in: normalized, options: .backwards) {
             text = String(normalized[close.upperBound...])
-        } else if normalized.contains("<think>") {
+        } else if AssistantOutputSanitizer.rangeOutsideCode("<think>", in: normalized) != nil {
             return nil
         } else {
             text = normalized
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var fallbackText = text
         if trimmed.contains("<function=") {
-            guard let call = LFM3ToolProtocol.parse(trimmed, allowedNames: allowedToolNames) else { return nil }
-            return ToolCall(name: call.name, args: call.arguments)
+            if let call = LFM3ToolProtocol.parse(trimmed, allowedNames: allowedToolNames) {
+                return ToolCall(name: call.name, args: call.arguments)
+            }
+            // Strip native `<tool_call>`/`<function=>` blocks before falling through
+            // so JSON inside native arguments is never executed as a second call,
+            // while a prose mention of `<function=` does not block real JSON/tool fences.
+            let nsText = text as NSString
+            fallbackText = nativeCallSpanRegex.stringByReplacingMatches(
+                in: text,
+                range: NSRange(location: 0, length: nsText.length),
+                withTemplate: ""
+            )
         }
         // Tolerate the closing fence on the same line as the JSON, and the JSON
         // on the same line as the opener — small models routinely emit
@@ -39,20 +54,17 @@ nonisolated enum AssistantToolCallParser {
         // echoes a tool_result block before emitting its next tool call had the
         // tool_result matched first (capturing "_result\n{…}", which fails JSON
         // parse) and the real chained call was silently dropped.
-        let pattern = #"```tool(?![A-Za-z0-9_])\s*([\s\S]*?)\s*```"#
-        if let regex = try? NSRegularExpression(pattern: pattern) {
-            let range = NSRange(text.startIndex..., in: text)
-            if let match = regex.firstMatch(in: text, range: range),
-               match.numberOfRanges >= 2,
-               let r = Range(match.range(at: 1), in: text),
-               let call = parseCallJSON(String(text[r]), allowedToolNames: allowedToolNames) {
-                return call
-            }
+        let range = NSRange(fallbackText.startIndex..., in: fallbackText)
+        if let match = toolFenceRegex.firstMatch(in: fallbackText, range: range),
+           match.numberOfRanges >= 2,
+           let r = Range(match.range(at: 1), in: fallbackText),
+           let call = parseCallJSON(String(fallbackText[r]), allowedToolNames: allowedToolNames) {
+            return call
         }
 
         // Balanced-object scanning avoids greedy regex failures with nested
         // argument dictionaries and tolerates reasoning text around the JSON.
-        for data in candidateJSONObjects(in: text) {
+        for data in candidateJSONObjects(in: fallbackText) {
             if let call = parseCallJSON(data, allowedToolNames: allowedToolNames) { return call }
         }
         return nil

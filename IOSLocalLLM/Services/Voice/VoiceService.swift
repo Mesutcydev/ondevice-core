@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import Foundation
+import UIKit
 
 // MARK: - VoiceService
 // Main orchestrator for all text-to-speech operations.
@@ -107,6 +108,8 @@ final class VoiceService: ObservableObject {
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                guard UIApplication.shared.applicationState == .active,
+                      !DeviceSafetyMonitor.shared.shouldStopHeavyWork else { return }
                 let preferred = VoiceEngineKind(rawValue: self.settings.voiceEngine) ?? .appleSystem
                 // It loads on first use instead (with an Apple Voice fallback).
                 guard !self.lacksMemory(for: preferred) else { return }
@@ -410,6 +413,7 @@ final class VoiceService: ObservableObject {
                 } catch is CancellationError {
                     break
                 } catch {
+                    guard !Task.isCancelled && self.streamGeneration == myGeneration else { return }
                     // KittenTTS/Kokoro can fail on some inputs — fall back
                     // to AVSpeechSynthesizer for the rest of the utterance.
                     Diagnostics.shared.error("synthesis error: \(error)", category: "voiceservice")
@@ -496,6 +500,13 @@ final class VoiceService: ObservableObject {
 
     private weak var activeStreamSession: AudioQueue?
 
+    /// True when this service is actively draining `queue`. Lets external
+    /// callers (e.g. `LensVoiceNarrator`) stop only playback they own without
+    /// clobbering an active Voice Mode stream.
+    func isStreaming(_ queue: AudioQueue) -> Bool {
+        activeStreamSession === queue
+    }
+
     /// Drains `queue` until it's marked finished, synthesising each
     /// utterance with the user's preferred engine (falling back to
     /// system on the same per-chunk error as `speak()`). The audio
@@ -512,7 +523,6 @@ final class VoiceService: ObservableObject {
         activeStreamSession = nil
         playbackService.stop()
         systemEngine.stop()
-        isPlaying = false
         SpeechPlaybackCoordinator.shared.cancelActivePlayback(markInterrupted: false)
 
         prepareSessionForPlayback()
@@ -665,6 +675,7 @@ final class VoiceService: ObservableObject {
                     } catch is CancellationError {
                         return
                     } catch {
+                        guard !Task.isCancelled && self.streamGeneration == myGeneration else { return }
                         // Synthesis error on the resolved engine — fall back
                         // to system TTS. The fallback is now STICKY for the
                         // rest of the utterance (see fellBackHard comment in

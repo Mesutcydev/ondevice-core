@@ -70,7 +70,9 @@ struct IOSLocalLLMApp: App {
         }
         .task {
             await BackgroundModelDownloadRecovery.restore()
-            if settings.localAPIEnabled && !AgeAssuranceManager.shared.isBlockedUnder13 {
+            if settings.localAPIEnabled
+                && !AgeAssuranceManager.shared.isBlockedUnder13
+                && !LegalAcceptanceManager.shared.needsAnyAcceptance {
                 await LocalAPIManager.shared.start()
             }
             // Subscribe to MetricKit (crash + perf reports stay on-device).

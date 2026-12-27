@@ -44,7 +44,7 @@ final class MCPRecoveryTests: XCTestCase {
         try store.acceptConsent(for: server.id, fingerprint: XCTUnwrap(store.server(server.id)).privacyFingerprint)
         let workspace = MCPWorkspaceService(
             store: store,
-            oauth: MCPOAuthManager(configuration: MCPReviewURLProtocol.configuration()),
+            oauth: MCPOAuthManager(configuration: MCPReviewURLProtocol.configuration(), skipDNSLookup: true),
             sessionConfiguration: MCPReviewURLProtocol.configuration()
         )
         workspace.setServerSelected(server.id, selected: true)

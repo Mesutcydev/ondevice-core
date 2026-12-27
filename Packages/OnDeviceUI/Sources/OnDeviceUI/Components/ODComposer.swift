@@ -424,7 +424,7 @@ public struct ODModelMenuLabel: View {
                         .foregroundStyle(ODPalette.text).lineLimit(1)
                 }
                 HStack(spacing: ODLayout.unit) {
-                    Text(odKey: hasModel ? face.title : "Select model")
+                    (hasModel ? Text(verbatim: face.title) : Text("Select model", bundle: .module))
                         .lineLimit(1).truncationMode(.tail)
                     if conversationTitle != nil, let size = face.size {
                         Text(size).lineLimit(1).layoutPriority(1)

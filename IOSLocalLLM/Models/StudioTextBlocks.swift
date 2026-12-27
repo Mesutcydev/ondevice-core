@@ -13,10 +13,20 @@ enum StudioTextBlocks {
         var blocks: [Block] = []
         var remaining = source[...]
         while !remaining.isEmpty {
-            let candidates = ["```", "<think>", "$$"].compactMap { marker in
-                remaining.range(of: marker).map { (marker, $0) }
+            let fenceMatch = nextFenceOpener(in: remaining)
+            let thinkRange = nextMarkerOutsideInlineCode("<think>", in: remaining)
+            let mathRange = nextMarkerOutsideInlineCode("$$", in: remaining)
+            var best: (kind: String, range: Range<Substring.Index>, fenceChar: Character?, fenceLen: Int)?
+            if let f = fenceMatch {
+                best = ("fence", f.range, f.char, f.length)
             }
-            guard let (marker, range) = candidates.min(by: { $0.1.lowerBound < $1.1.lowerBound }) else {
+            if let t = thinkRange, best == nil || t.lowerBound < best!.range.lowerBound {
+                best = ("<think>", t, nil, 0)
+            }
+            if let m = mathRange, best == nil || m.lowerBound < best!.range.lowerBound {
+                best = ("$$", m, nil, 0)
+            }
+            guard let (marker, range, fenceChar, fenceLen) = best else {
                 blocks.append(.text(String(remaining)))
                 break
             }
@@ -24,7 +34,7 @@ enum StudioTextBlocks {
                 blocks.append(.text(String(remaining[..<range.lowerBound])))
             }
             remaining = remaining[range.upperBound...]
-            if marker == "```" {
+            if marker == "fence", let ch = fenceChar {
                 guard let newline = remaining.firstIndex(of: "\n") else {
                     // Mount the card as soon as its opening fence arrives. A
                     // fence followed by prose ("wrap it in ``` fences") is text.
@@ -33,13 +43,13 @@ enum StudioTextBlocks {
                        remaining.first?.isWhitespace != true {
                         blocks.append(.code(language, ""))
                     } else {
-                        blocks.append(.text("```" + remaining))
+                        blocks.append(.text(String(repeating: String(ch), count: fenceLen) + remaining))
                     }
                     break
                 }
                 let language = String(remaining[..<newline]).trimmingCharacters(in: .whitespaces)
                 remaining = remaining[remaining.index(after: newline)...]
-                if let end = remaining.range(of: "```") {
+                if let end = closingFence(in: remaining, char: ch, minLength: fenceLen) {
                     blocks.append(.code(language, String(remaining[..<end.lowerBound])))
                     remaining = remaining[end.upperBound...]
                 } else {
@@ -48,7 +58,7 @@ enum StudioTextBlocks {
                 }
             } else {
                 let closing = marker == "<think>" ? "</think>" : "$$"
-                if let end = remaining.range(of: closing) {
+                if let end = nextMarkerOutsideInlineCode(closing, in: remaining) {
                     let body = String(remaining[..<end.lowerBound])
                     blocks.append(marker == "<think>" ? .thinking(body, false) : .math(body))
                     remaining = remaining[end.upperBound...]
@@ -59,6 +69,117 @@ enum StudioTextBlocks {
             }
         }
         return blocks
+    }
+
+    private static func nextFenceOpener(in text: Substring) -> (range: Range<Substring.Index>, char: Character, length: Int)? {
+        var index = text.startIndex
+        var atLineStart = true
+        while index < text.endIndex {
+            let ch = text[index]
+            if (ch == "`" || ch == "~"), atLineStart || ch == "`" {
+                let start = index
+                var end = index
+                while end < text.endIndex, text[end] == ch {
+                    end = text.index(after: end)
+                }
+                let len = text.distance(from: start, to: end)
+                if len >= 3 {
+                    // Only treat `~` fences as openers at line start; ` ``` ` is supported inline-or-line-start.
+                    if atLineStart || ch == "`" {
+                        return (start..<end, ch, len)
+                    }
+                }
+                index = end
+                atLineStart = false
+                continue
+            }
+            if ch == "\n" { atLineStart = true }
+            else if ch != " " && ch != "\t" { atLineStart = false }
+            index = text.index(after: index)
+        }
+        return nil
+    }
+
+    private static func closingFence(in text: Substring, char: Character, minLength: Int) -> Range<Substring.Index>? {
+        var index = text.startIndex
+        var atLineStart = true
+        while index < text.endIndex {
+            let ch = text[index]
+            if ch == char, atLineStart {
+                let start = index
+                var end = index
+                while end < text.endIndex, text[end] == char {
+                    end = text.index(after: end)
+                }
+                let len = text.distance(from: start, to: end)
+                if len >= minLength {
+                    let lineEnd = text[end...].firstIndex(of: "\n") ?? text.endIndex
+                    if text[end..<lineEnd].allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\r" }) {
+                        return start..<end
+                    }
+                }
+                index = end
+                atLineStart = false
+                continue
+            } else if ch == char && char == "`" && minLength == 3 {
+                // Allow same-line closing ``` when the opening fence was a standard 3-backtick fence
+                // (preserves compact single-line fenced blocks from small models).
+                let start = index
+                var end = index
+                while end < text.endIndex, text[end] == "`" {
+                    end = text.index(after: end)
+                }
+                if text.distance(from: start, to: end) == 3 {
+                    return start..<end
+                }
+                index = end
+                atLineStart = false
+                continue
+            }
+            if ch == "\n" { atLineStart = true }
+            else if ch != " " && ch != "\t" { atLineStart = false }
+            index = text.index(after: index)
+        }
+        return nil
+    }
+
+    private static func nextMarkerOutsideInlineCode(_ marker: String, in text: Substring) -> Range<Substring.Index>? {
+        var index = text.startIndex
+        while index < text.endIndex {
+            if text[index] == "`" {
+                let runStart = index
+                var runEnd = index
+                while runEnd < text.endIndex, text[runEnd] == "`" {
+                    runEnd = text.index(after: runEnd)
+                }
+                let count = text.distance(from: runStart, to: runEnd)
+                let delim = String(repeating: "`", count: count)
+                var search = runEnd
+                var matchedClose: Range<Substring.Index>?
+                while search < text.endIndex,
+                      let close = text.range(of: delim, range: search..<text.endIndex) {
+                    let beforeOK = close.lowerBound == runEnd || text[text.index(before: close.lowerBound)] != "`"
+                    let afterOK = close.upperBound == text.endIndex || text[close.upperBound] != "`"
+                    if beforeOK && afterOK {
+                        matchedClose = close
+                        break
+                    }
+                    search = close.upperBound
+                }
+                if let close = matchedClose {
+                    index = close.upperBound
+                    continue
+                }
+                index = runEnd
+                continue
+            }
+            if text[index...].hasPrefix(marker) {
+                let end = text.index(index, offsetBy: marker.count)
+                return index..<end
+            }
+            index = text.index(after: index)
+        }
+        return nil
     }
 }
 

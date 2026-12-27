@@ -3,6 +3,7 @@ import CoreImage
 import CoreML
 import UIKit
 import Combine
+import os
 
 // MARK: - AnalysisService
 // Two honest analysis paths:
@@ -28,6 +29,8 @@ final class AnalysisService: ObservableObject {
     private var requestSettings: [UUID: (modelID: String, prompt: String)] = [:]
     private var selectedImageBuffer: CVPixelBuffer?
 
+    private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
+
     /// Review owns an immutable, upright snapshot. Analysis consumes this exact
     /// buffer even if the device rotates or the live camera delivers more frames.
     func captureForReview() {
@@ -37,7 +40,7 @@ final class AnalysisService: ObservableObject {
             return
         }
         let frame = CIImage(cvPixelBuffer: copy).oriented(Self.cgOrientation(for: UIDevice.current.orientation))
-        guard let cg = CIContext().createCGImage(frame, from: frame.extent) else { return }
+        guard let cg = Self.sharedCIContext.createCGImage(frame, from: frame.extent) else { return }
         selectImageForReview(UIImage(cgImage: cg))
     }
 
@@ -137,7 +140,7 @@ final class AnalysisService: ObservableObject {
     private func sampleLiveFrames(seconds: Int) async -> [CGImage] {
         var frames: [CGImage] = []
         let orientation = Self.cgOrientation(for: UIDevice.current.orientation)
-        let context = CIContext()
+        let context = Self.sharedCIContext
         for _ in 0..<(seconds * 2) {
             guard !Task.isCancelled else { break }
             if let live = latestPixelBuffer, let copy = Self.deepCopyPixelBuffer(live) {
@@ -279,6 +282,7 @@ final class AnalysisService: ObservableObject {
         dismissActiveResult()
         selectedImageBuffer = buffer
         selectedImage = upright
+        latestPixelBuffer = nil
         camera.stop()
     }
 
@@ -320,6 +324,8 @@ final class AnalysisService: ObservableObject {
     private let ocr = OCRService()
     private let camera: CameraService
     private var fastVLMStatusCancellable: AnyCancellable?
+    private var cameraRunningCancellable: AnyCancellable?
+    private var memoryWarningObserver: NSObjectProtocol?
     private var analysisTask: Task<Void, Never>?
     private var cancelledResultIDs: Set<UUID> = []
 
@@ -336,8 +342,10 @@ final class AnalysisService: ObservableObject {
     // Latest frame for manual capture
     private var latestPixelBuffer: CVPixelBuffer?
     private var latestFrameIndex: Int = 0
+    // Drop-when-busy gate so queued MainActor hops never pile up pooled buffers.
+    private let frameHopInFlight = OSAllocatedUnfairLock<Bool>(initialState: false)
 
-    // MARK: - Init
+    // MARK: - Init / Deinit
 
     init(camera: CameraService) {
         self.camera = camera
@@ -346,6 +354,52 @@ final class AnalysisService: ObservableObject {
                 self?.fastVLMStatus = status
                 self?.fastVLMLoaded = status.canGenerate
             }
+        cameraRunningCancellable = camera.$isRunning
+            .sink { [weak self] running in
+                if !running {
+                    self?.latestPixelBuffer = nil
+                }
+            }
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleMemoryWarning()
+            }
+        }
+    }
+
+    deinit {
+        if let token = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+
+    private func handleMemoryWarning() {
+        latestPixelBuffer = nil
+        let activeID = activeResult?.id
+        for idx in analysisResults.indices {
+            let r = analysisResults[idx]
+            guard r.id != activeID, r.ciImage != nil else { continue }
+            var stripped = AnalysisResult(
+                id: r.id,
+                detection: r.detection,
+                extractedCode: r.extractedCode,
+                reviewMarkdown: r.reviewMarkdown,
+                mode: r.mode,
+                ocrFallback: r.ocrFallback,
+                fallbackReason: r.fallbackReason,
+                timestamp: r.timestamp,
+                thumbnail: r.thumbnail,
+                ciImage: nil,
+                isStreaming: r.isStreaming,
+                questionAnswers: r.questionAnswers
+            )
+            stripped.suggestedAction = r.suggestedAction
+            analysisResults[idx] = stripped
+        }
     }
 
     // MARK: - Setup
@@ -473,7 +527,7 @@ final class AnalysisService: ObservableObject {
     /// several pool buffers at once starves the pool and stalls live capture.
     /// Copying once at capture time releases the pool buffer back immediately
     /// while everything downstream runs against memory we own.
-    static func deepCopyPixelBuffer(_ src: CVPixelBuffer) -> CVPixelBuffer? {
+    nonisolated static func deepCopyPixelBuffer(_ src: CVPixelBuffer) -> CVPixelBuffer? {
         let width = CVPixelBufferGetWidth(src)
         let height = CVPixelBufferGetHeight(src)
         let format = CVPixelBufferGetPixelFormatType(src)
@@ -984,8 +1038,14 @@ final class AnalysisService: ObservableObject {
         let exchange = AnalysisResult.QAExchange(question: question, answer: "", isStreaming: true)
         appendExchange(exchange, to: result.id)
 
-        Task { [weak self] in
+        analysisTask?.cancel()
+        analysisTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                if !Task.isCancelled {
+                    self.analysisTask = nil
+                }
+            }
 
             // Convert CIImage back to a CVPixelBuffer FastVLM can consume
             let pixelBuffer = self.makePixelBuffer(from: ciImage) ?? CVPixelBuffer?.none
@@ -1012,6 +1072,7 @@ final class AnalysisService: ObservableObject {
                     settings: genSettings
                 )
                 for try await chunk in stream {
+                    if Task.isCancelled { break }
                     streamed += chunk
                     let snapshot = streamed
                     await MainActor.run {
@@ -1022,6 +1083,12 @@ final class AnalysisService: ObservableObject {
                 await MainActor.run {
                     self.updateExchange(id: exchange.id, in: result.id,
                                         answer: streamed, isStreaming: false)
+                }
+            } catch is CancellationError {
+                await MainActor.run {
+                    self.completeExchange(id: exchange.id, in: result.id,
+                                          finalText: "Cancelled.",
+                                          isStreaming: false)
                 }
             } catch {
                 await MainActor.run {
@@ -1127,8 +1194,7 @@ final class AnalysisService: ObservableObject {
         CVPixelBufferCreate(kCFAllocatorDefault, width, height,
                             kCVPixelFormatType_32BGRA, attrs as CFDictionary, &out)
         guard let pb = out else { return nil }
-        let ctx = CIContext(options: [.useSoftwareRenderer: false])
-        ctx.render(ciImage, to: pb)
+        Self.sharedCIContext.render(ciImage, to: pb)
         return pb
     }
 
@@ -1138,8 +1204,7 @@ final class AnalysisService: ObservableObject {
         guard extent.width > 0, extent.height > 0 else { return nil }
         let scale = min(maxDim / extent.width, maxDim / extent.height, 1.0)
         let scaled = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let ctx = CIContext(options: [.useSoftwareRenderer: false])
-        guard let cg = ctx.createCGImage(scaled, from: scaled.extent) else { return nil }
+        guard let cg = sharedCIContext.createCGImage(scaled, from: scaled.extent) else { return nil }
         return UIImage(cgImage: cg)
     }
 
@@ -1224,18 +1289,32 @@ extension AnalysisService {
 
 extension AnalysisService: CameraServiceDelegate {
     nonisolated func cameraService(_ service: CameraService, didOutput pixelBuffer: CVPixelBuffer, frameIndex: Int) {
-        // No per-frame text-region detection anymore: Code Mode is tap-to-
-        // capture and Visual mode reads the whole frame, so nothing consumes
-        // detections. We just keep the latest frame + FPS up to date.
+        // Drop-when-busy so at most one frame is ever in flight to MainActor,
+        // avoiding pooled CVPixelBuffer pile-ups when MainActor is busy.
+        let acquired = frameHopInFlight.withLock { busy -> Bool in
+            if busy { return false }
+            busy = true
+            return true
+        }
+        guard acquired else { return }
+
+        // Deep-copy out of the capture pool before hopping asynchronously to
+        // MainActor so AVFoundation can immediately recycle the pooled buffer.
+        guard let copied = Self.deepCopyPixelBuffer(pixelBuffer) else {
+            frameHopInFlight.withLock { $0 = false }
+            return
+        }
+
         Task { @MainActor [weak self] in
+            defer { self?.frameHopInFlight.withLock { $0 = false } }
             guard let self else { return }
-            self.latestPixelBuffer = pixelBuffer
+            self.latestPixelBuffer = copied
             self.latestFrameIndex = frameIndex
             self.updateFPS()
             // Live OCR is an opt-in overlay (toolbar toggle, off by default).
             // process() no-ops immediately when disabled and self-throttles when
             // on, so this is effectively free unless the user turned it on.
-            LiveOCRService.shared.process(pixelBuffer: pixelBuffer)
+            LiveOCRService.shared.process(pixelBuffer: copied)
         }
     }
 
@@ -1368,9 +1447,8 @@ extension AnalysisService: CameraServiceDelegate {
                     : .up
             }
         }()
-        let renderCtx = CIContext()
         let oriented = (cgOrient == .up) ? ciImage : ciImage.oriented(cgOrient)
-        guard let cg = renderCtx.createCGImage(oriented, from: oriented.extent) else {
+        guard let cg = Self.sharedCIContext.createCGImage(oriented, from: oriented.extent) else {
             return false
         }
         let uiImage = UIImage(cgImage: cg)
@@ -1499,9 +1577,8 @@ extension AnalysisService: CameraServiceDelegate {
                     : .up
             }
         }()
-        let renderCtx = CIContext()
         let oriented = (cgOrient == .up) ? ciImage : ciImage.oriented(cgOrient)
-        guard let cg = renderCtx.createCGImage(oriented, from: oriented.extent) else {
+        guard let cg = Self.sharedCIContext.createCGImage(oriented, from: oriented.extent) else {
             return false
         }
         let uiImage = UIImage(cgImage: cg)

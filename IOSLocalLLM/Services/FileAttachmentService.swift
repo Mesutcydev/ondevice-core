@@ -101,7 +101,10 @@ public enum FileAttachmentService {
     // MARK: - PDF
 
     private nonisolated static func readPDF(at url: URL) throws -> Attachment {
-        let fileBytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let fileBytes = Self.measureFileSize(at: url)
+        guard let fileBytes else {
+            throw AttachmentError.readFailed("Couldn't determine PDF size.")
+        }
         guard fileBytes <= maxPDFBytes else {
             throw AttachmentError.readFailed(
                 "PDF is \(fileBytes / 1_048_576) MB; the on-device limit is "
@@ -203,20 +206,15 @@ public enum FileAttachmentService {
     // MARK: - Text / code
 
     private nonisolated static func readText(at url: URL) throws -> Attachment {
-        // Bounded read. The cap applies to what the model sees; there is no
-        // reason to hold the rest of a multi-gigabyte log in memory to
-        // produce 64 KB of it.
-        let fileBytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        // Bounded read. Always stream through FileHandle so a missing or stale
+        // `fileSizeKey` can never fall back to an unbounded Data(contentsOf:).
+        let fileBytes = Self.measureFileSize(at: url)
         let limit = perFileByteCap + readSlackBytes
         let data: Data
         do {
-            if fileBytes > limit {
-                let handle = try FileHandle(forReadingFrom: url)
-                defer { try? handle.close() }
-                data = try handle.read(upToCount: limit) ?? Data()
-            } else {
-                data = try Data(contentsOf: url, options: .mappedIfSafe)
-            }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            data = try handle.read(upToCount: limit) ?? Data()
         } catch {
             throw AttachmentError.readFailed(error.localizedDescription)
         }
@@ -232,7 +230,8 @@ public enum FileAttachmentService {
             throw AttachmentError.binaryFile
         }
 
-        let raw = String(data: data, encoding: .utf8)
+        let utf8Data = data.count == limit ? Self.trimTrailingIncompleteUTF8(data) : data
+        let raw = String(data: utf8Data, encoding: .utf8)
             ?? String(data: data, encoding: .isoLatin1)
             ?? ""
         guard !raw.isEmpty else {
@@ -243,9 +242,11 @@ public enum FileAttachmentService {
         let kind = inferKind(filename: url.lastPathComponent)
         var warning: String?
         if didTruncate {
-            warning = fileBytes > limit
-                ? "Truncated to \(perFileByteCap / 1024) KB of \(fileBytes / 1024) KB"
-                : "Truncated to \(perFileByteCap / 1024) KB"
+            if let fileBytes, fileBytes > limit {
+                warning = "Truncated to \(perFileByteCap / 1024) KB of \(fileBytes / 1024) KB"
+            } else {
+                warning = "Truncated to \(perFileByteCap / 1024) KB"
+            }
         }
         return Attachment(
             id: UUID(), url: url,
@@ -255,6 +256,51 @@ public enum FileAttachmentService {
             kind: kind,
             warning: warning
         )
+    }
+
+    private nonisolated static func measureFileSize(at url: URL) -> Int? {
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+            return size
+        }
+        if let attr = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue {
+            return attr
+        }
+        if let handle = try? FileHandle(forReadingFrom: url) {
+            defer { try? handle.close() }
+            if let end = try? handle.seekToEnd() {
+                return Int(clamping: end)
+            }
+        }
+        return nil
+    }
+
+    /// Trims up to 3 trailing bytes belonging to an incomplete UTF-8 sequence
+    /// split by a fixed-size `FileHandle` read.
+    nonisolated static func trimTrailingIncompleteUTF8(_ data: Data) -> Data {
+        guard !data.isEmpty else { return data }
+        var count = 0
+        var idx = data.endIndex
+        while count < 3, idx > data.startIndex {
+            idx = data.index(before: idx)
+            let byte = data[idx]
+            if byte < 0x80 {
+                // Trailing byte is complete ASCII; nothing to trim.
+                return data
+            } else if byte & 0b1100_0000 == 0b1000_0000 {
+                count += 1
+                continue
+            } else {
+                // Found lead byte; check whether all expected bytes are present.
+                let expectedLength: Int
+                if byte & 0b1110_0000 == 0b1100_0000 { expectedLength = 2 }
+                else if byte & 0b1111_0000 == 0b1110_0000 { expectedLength = 3 }
+                else if byte & 0b1111_1000 == 0b1111_0000 { expectedLength = 4 }
+                else { return data }
+                let available = count + 1
+                return available < expectedLength ? data[..<idx] : data
+            }
+        }
+        return data
     }
 
     /// UTF-8 byte-safe trimming in one pass. The previous implementation

@@ -1055,12 +1055,16 @@ final class NativeUIFlows: XCTestCase {
 
     @MainActor func testRedesignedLibraryFiltersAndStorage() {
         let app = XCUIApplication()
-        app.launchArguments = ["-screen", "models", "-dark", "-action-probe"]
+        app.launchArguments = ["-screen", "models", "-dark", "-action-probe", "-review-language", "en"]
         app.launch()
         let model = app.buttons["model.row.local/local_Ornith-1.5-9B-Q5_K_M"]
         XCTAssertTrue(model.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["models.import"].exists)
         XCTAssertTrue(app.buttons["models.downloads"].exists)
+        let scanFiles = app.buttons["models.scanFiles"]
+        XCTAssertTrue(scanFiles.exists)
+        scanFiles.tap()
+        XCTAssertTrue(app.staticTexts["fixture.action"].label.contains("scanLocalModels"))
         capture("redesign-models-dark")
         // Capabilities are one-tap chips now, not a menu.
         let imageChip = app.buttons["models.capability.image"]

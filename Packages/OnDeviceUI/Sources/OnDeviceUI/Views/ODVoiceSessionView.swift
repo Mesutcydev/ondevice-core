@@ -105,7 +105,7 @@ public struct ODVoiceSessionView: View {
 
     private var identity: some View {
         VStack(spacing: ODLayout.elementGap) {
-            Text(odKey: store.selectedVoice?.name ?? "Voice")
+            (store.selectedVoice.map { Text(verbatim: $0.name) } ?? Text("Voice", bundle: .module))
                 .font(.largeTitle.weight(.semibold))
                 .foregroundStyle(ODPalette.text)
                 .multilineTextAlignment(.center)
@@ -171,10 +171,17 @@ public struct ODVoiceSessionView: View {
                 Text(odKey: statusTitle)
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(ODPalette.text)
-                Text(odKey: statusSubtitle)
-                    .font(.body)
-                    .foregroundStyle(ODPalette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if case .failed(let message) = store.voicePhase, !(store.voicePhase == .listening && !store.microphoneEnabled) {
+                    Text(verbatim: message)
+                        .font(.body)
+                        .foregroundStyle(ODPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(odKey: statusSubtitle)
+                        .font(.body)
+                        .foregroundStyle(ODPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .multilineTextAlignment(.center)
             .accessibilityElement(children: .combine)

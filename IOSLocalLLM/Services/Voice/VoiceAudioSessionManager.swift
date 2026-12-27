@@ -69,6 +69,7 @@ final class VoiceAudioSessionManager: ObservableObject {
     @Published private(set) var lastRouteChangeReason: String = ""
 
     private var observers: [NSObjectProtocol] = []
+    private var observerLeases: Set<UUID> = []
 
     // Each actual audio user holds a lease. Releasing voice must not deactivate
     // an independent dictation or playback operation that still owns the session.
@@ -112,8 +113,11 @@ final class VoiceAudioSessionManager: ObservableObject {
         }
     }
 
-    func startObserving() {
-        stopObserving()
+    @discardableResult
+    func startObserving() -> UUID {
+        let token = UUID()
+        observerLeases.insert(token)
+        guard observers.isEmpty else { return token }
         refreshRoute()
         let center = NotificationCenter.default
         let session = AVAudioSession.sharedInstance()
@@ -145,9 +149,21 @@ final class VoiceAudioSessionManager: ObservableObject {
         #if DEBUG
         VoiceDiagnosticsCenter.shared.noteObservers(observers.count)
         #endif
+        return token
+    }
+
+    func stopObserving(token: UUID) {
+        observerLeases.remove(token)
+        guard observerLeases.isEmpty else { return }
+        removeObservers()
     }
 
     func stopObserving() {
+        observerLeases.removeAll()
+        removeObservers()
+    }
+
+    private func removeObservers() {
         let center = NotificationCenter.default
         for token in observers { center.removeObserver(token) }
         observers.removeAll()

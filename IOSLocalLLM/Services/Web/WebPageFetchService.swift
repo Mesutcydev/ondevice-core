@@ -57,9 +57,22 @@ public actor WebPageFetchService {
 
         let started = Date()
         let (bytes, response) = try await session.bytes(for: req)
+        defer { bytes.task.cancel() }
+
+        if let blockedReason = delegate.consumeBlockedReason(for: bytes.task.taskIdentifier) {
+            throw WebToolError.blockedByURLValidator(reason: blockedReason)
+        }
 
         guard let http = response as? HTTPURLResponse else {
             throw WebToolError.parsingFailed(reason: "non-HTTP response")
+        }
+
+        // Re-validate the final URL's host/IPs BEFORE reading the response body
+        // to reject any redirect target or DNS rebinding immediately.
+        let finalURL = http.url ?? url
+        let preBodyFinalVerdict = await validator.validateStable(finalURL)
+        if !preBodyFinalVerdict.isSafe {
+            throw WebToolError.blockedByURLValidator(reason: "final URL blocked: \(preBodyFinalVerdict.reason)")
         }
 
         // 4. Status / content-type gating.
@@ -86,11 +99,11 @@ public actor WebPageFetchService {
         }
         var data = Data()
         for try await byte in bytes {
+            try Task.checkCancellation()
             if data.count >= limit { throw WebToolError.tooLarge(bytes: data.count + 1) }
             data.append(byte)
         }
 
-        let finalURL = http.url ?? url
         let finalVerdict = await validator.validateStable(finalURL)
         if !finalVerdict.isSafe {
             throw WebToolError.blockedByURLValidator(reason: "final URL blocked: \(finalVerdict.reason)")
@@ -111,15 +124,20 @@ public actor WebPageFetchService {
 // Intercepts EVERY 3xx hop so a malicious server can't 302 us into a private
 // network. Implements `URLSessionTaskDelegate.willPerformHTTPRedirection`.
 
-private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
+private final class RedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 
     private let validator: URLSafetyValidator
     private let lock = NSLock()
     private var hopsByTask: [Int: Int] = [:]
+    private var blockedReasonByTask: [Int: String] = [:]
     private static let maxRedirects = 5
 
     init(validator: URLSafetyValidator) {
         self.validator = validator
+    }
+
+    func consumeBlockedReason(for taskIdentifier: Int) -> String? {
+        lock.withLock { blockedReasonByTask.removeValue(forKey: taskIdentifier) }
     }
 
     func urlSession(_ session: URLSession,
@@ -128,6 +146,7 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
                     newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
         guard let nextURL = request.url else {
+            lock.withLock { blockedReasonByTask[task.taskIdentifier] = "redirect missing URL" }
             completionHandler(nil)
             return
         }
@@ -137,16 +156,25 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
             return next
         }
         guard hops <= Self.maxRedirects else {
+            lock.withLock { blockedReasonByTask[task.taskIdentifier] = "too many redirects" }
             completionHandler(nil)
             return
         }
         Task {
             let verdict = await validator.validateStable(nextURL)
+            if !verdict.isSafe {
+                lock.withLock { blockedReasonByTask[task.taskIdentifier] = "redirect blocked: \(verdict.reason)" }
+            }
             completionHandler(verdict.isSafe ? request : nil)
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        lock.withLock { _ = hopsByTask.removeValue(forKey: task.taskIdentifier) }
+        lock.withLock {
+            _ = hopsByTask.removeValue(forKey: task.taskIdentifier)
+            if error != nil {
+                _ = blockedReasonByTask.removeValue(forKey: task.taskIdentifier)
+            }
+        }
     }
 }

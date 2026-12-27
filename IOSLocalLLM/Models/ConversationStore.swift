@@ -23,6 +23,7 @@ final class ConversationStore: ObservableObject {
 
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
+    private let persistQueue = DispatchQueue(label: "studio.conversations.persistence", qos: .utility)
     private var saveTask: Task<Void, Never>?
     private var persistRetryCount = 0
     private var unlockObservers: [NSObjectProtocol] = []
@@ -36,10 +37,19 @@ final class ConversationStore: ObservableObject {
     /// It isn't empty, so nothing may replace it. Guarded by `writeLock`.
     private var fileIsUnreadable = false
 
+    nonisolated private static let maxBackupFileBytes = 50 * 1024 * 1024
+    nonisolated private static let maxBackupImages = 200
+    nonisolated private static let maxBackupSingleImageBytes = 10 * 1024 * 1024
+    nonisolated private static let maxBackupTotalImageBytes = 50 * 1024 * 1024
+    nonisolated private static let maxDraftPDFPagesBytes = 64 * 1024
+
     static var defaultDirectoryURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        var dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Conversations", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? dir.setResourceValues(values)
         return dir
     }
 
@@ -107,8 +117,12 @@ final class ConversationStore: ObservableObject {
     }
 
     func delete(id: UUID) {
+        let deletedMessageIDs = conversations.first(where: { $0.id == id })?.messages.map(\.id) ?? []
         conversations.removeAll { $0.id == id }
         try? FileManager.default.removeItem(at: imageFolder(for: id))
+        for messageID in deletedMessageIDs {
+            AnswerComponent.clearChecklists(forMessageID: messageID.uuidString)
+        }
         scheduleSave()
         lastDeletedID = id
     }
@@ -160,18 +174,27 @@ final class ConversationStore: ObservableObject {
             ? message.imageThumbnailData.map { [ChatMessage.ImageAttachment(data: $0)] } ?? []
             : message.imageThumbnails
         guard !images.isEmpty else { return nil }
+        let folder = imageFolder(for: id)
         do {
-            try FileManager.default.createDirectory(at: imageFolder(for: id), withIntermediateDirectories: true)
-            for (index, image) in images.enumerated() {
-                try image.data.write(to: imageURL(index, of: message.id, in: id),
-                                     options: [.atomic, .completeFileProtectionUnlessOpen])
-            }
-            return images.map { StoredMessage.Image(caption: $0.caption) }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
-            Diagnostics.shared.error("chat image save failed: \(error.localizedDescription)",
+            Diagnostics.shared.error("chat image directory creation failed: \(error.localizedDescription)",
                                      category: "conversations")
             return nil
         }
+        var written: [StoredMessage.Image] = []
+        for image in images {
+            let nextIndex = written.count
+            do {
+                try image.data.write(to: imageURL(nextIndex, of: message.id, in: id),
+                                     options: [.atomic, .completeFileProtectionUnlessOpen])
+                written.append(StoredMessage.Image(caption: image.caption))
+            } catch {
+                Diagnostics.shared.error("chat image save failed (index \(nextIndex)): \(error.localizedDescription)",
+                                         category: "conversations")
+            }
+        }
+        return written.isEmpty ? nil : written
     }
 
     private func restored(_ stored: StoredMessage, in id: UUID) -> ChatMessage {
@@ -223,7 +246,17 @@ final class ConversationStore: ObservableObject {
         let (found, new) = try await Task.detached(priority: .userInitiated) { [self] in
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let data = try Data(contentsOf: url)
+            let resourceSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            let attrSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue
+            if let fileSize = resourceSize ?? attrSize, fileSize > Self.maxBackupFileBytes {
+                throw CocoaError(.fileReadTooLarge)
+            }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount: Self.maxBackupFileBytes + 1) ?? Data()
+            guard data.count <= Self.maxBackupFileBytes else {
+                throw CocoaError(.fileReadTooLarge)
+            }
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             // Earlier versions exported one chat, not a list.
@@ -231,7 +264,11 @@ final class ConversationStore: ObservableObject {
                 ?? [decoder.decode(StoredConversation.self, from: data)]
             guard !chats.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
             var seen = known
-            let new = try chats.filter { seen.insert($0.id).inserted }.map { try unpackImages(of: $0.portable) }
+            var unpackedCount = 0
+            var unpackedBytes = 0
+            let new = try chats.filter { seen.insert($0.id).inserted }.map {
+                try unpackImages(of: $0.portable, count: &unpackedCount, totalBytes: &unpackedBytes)
+            }
             return (chats.count, new)
         }.value
         // The list may have changed while the file was read.
@@ -241,19 +278,29 @@ final class ConversationStore: ObservableObject {
         return (added.count, found - added.count)
     }
 
-    private func unpackImages(of chat: StoredConversation) throws -> StoredConversation {
+    private func unpackImages(of chat: StoredConversation, count: inout Int, totalBytes: inout Int) throws -> StoredConversation {
         var chat = chat
         for m in chat.messages.indices {
             guard let images = chat.messages[m].images else { continue }
-            let kept = images.filter { $0.data != nil }
-            if !kept.isEmpty {
-                try FileManager.default.createDirectory(at: imageFolder(for: chat.id), withIntermediateDirectories: true)
+            var kept: [StoredMessage.Image] = []
+            for image in images {
+                guard let data = image.data else { continue }
+                guard count < Self.maxBackupImages,
+                      data.count <= Self.maxBackupSingleImageBytes,
+                      totalBytes + data.count <= Self.maxBackupTotalImageBytes else {
+                    Diagnostics.shared.error("backup image skipped due to size/count cap", category: "conversations")
+                    continue
+                }
+                if kept.isEmpty {
+                    try FileManager.default.createDirectory(at: imageFolder(for: chat.id), withIntermediateDirectories: true)
+                }
+                try data.write(to: imageURL(kept.count, of: chat.messages[m].id, in: chat.id),
+                               options: [.atomic, .completeFileProtectionUnlessOpen])
+                kept.append(.init(caption: image.caption))
+                count += 1
+                totalBytes += data.count
             }
-            for (i, image) in kept.enumerated() {
-                try image.data?.write(to: imageURL(i, of: chat.messages[m].id, in: chat.id),
-                                      options: [.atomic, .completeFileProtectionUnlessOpen])
-            }
-            chat.messages[m].images = kept.isEmpty ? nil : kept.map { .init(caption: $0.caption) }
+            chat.messages[m].images = kept.isEmpty ? nil : kept
         }
         return chat
     }
@@ -308,9 +355,18 @@ final class ConversationStore: ObservableObject {
 
     func preserveUnsentDraft(id: UUID, draft: ConversationPresentation) {
         guard draft.hasDraft, let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        var bounded = draft
+        bounded.files = bounded.files.map { attachment in
+            guard let pages = attachment.pdfPages else { return attachment }
+            let pagesBytes = pages.reduce(0) { $0 + $1.text.utf8.count }
+            guard pagesBytes > Self.maxDraftPDFPagesBytes else { return attachment }
+            var copy = attachment
+            copy.pdfPages = nil
+            return copy
+        }
         var drafts = conversations[index].unsentDrafts ?? []
-        guard !drafts.contains(draft) else { return }
-        drafts.append(draft)
+        guard !drafts.contains(bounded) else { return }
+        drafts.append(bounded)
         // ponytail: newest five only. Each draft carries its attachments and
         // the whole store is re-encoded on every save; raise if users miss older ones.
         if drafts.count > 5 { drafts.removeFirst(drafts.count - 5) }
@@ -463,20 +519,24 @@ final class ConversationStore: ObservableObject {
     }
 
     private func scheduleSave() {
-        saveTask?.cancel()
         // Snapshot NOW, on the caller (the main actor, where every create/
         // update/delete/setTitle mutation happens). The debounced write then
-        // encodes this immutable copy off-main instead of reading the live
-        // @Published `conversations` array — which previously raced concurrent
-        // main-actor mutations (a non-Sendable Array read+write data race that
-        // can corrupt the COW buffer / crash). Each new mutation re-snapshots
-        // and cancels the prior task, so the latest state still wins.
+        // encodes this immutable copy off-main on `persistQueue` instead of
+        // inheriting @MainActor or reading the live @Published array.
         let snapshot = conversations
-        let generation = writeLock.withLock { writeGeneration }
-        saveTask = Task { [weak self] in
+        let generation = writeLock.withLock { () -> Int in
+            saveTask?.cancel()
+            return writeGeneration
+        }
+        let task = Task.detached(priority: .utility) { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled else { return }
-            self?.persist(snapshot, generation: generation)
+            guard !Task.isCancelled, let self else { return }
+            self.persistQueue.sync {
+                self.persist(snapshot, generation: generation)
+            }
+        }
+        writeLock.withLock {
+            saveTask = task
         }
     }
 
@@ -486,33 +546,57 @@ final class ConversationStore: ObservableObject {
 
     private func persist(_ snapshot: [StoredConversation], generation: Int) {
         do {
-            let data = try encoder.encode(snapshot)
+            let localEncoder = JSONEncoder()
+            localEncoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            localEncoder.dateEncodingStrategy = .iso8601
+            let data = try localEncoder.encode(snapshot)
             // At-rest encryption: `completeUnlessOpen` lets a locked device
             // create the file, but reopening it needs an unlocked device;
             // `load()` defers until then instead of starting empty.
             let written = try writeLock.withLock { () throws -> Bool in
                 // A wipe, or a file not yet readable, outranks this snapshot.
                 guard generation == writeGeneration, !fileIsUnreadable else { return false }
+                var dir = fileURL.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try? dir.setResourceValues(values)
                 try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUnlessOpen])
+                persistRetryCount = 0
                 return true
             }
             guard written else { return }
-            persistRetryCount = 0
             SpotlightIndexer.reindexAll(snapshot) { [weak self] in self?.isCurrent(generation) ?? false }
         } catch {
             Diagnostics.shared.error(
                 "conversation persist failed: \(error.localizedDescription)",
                 category: "conversations"
             )
-            if persistRetryCount < 2 {
-                persistRetryCount += 1
-                saveTask = Task { [weak self] in
+            let shouldRetry = writeLock.withLock { () -> Bool in
+                guard generation == writeGeneration else { return false }
+                if persistRetryCount < 2 {
+                    persistRetryCount += 1
+                    return true
+                }
+                persistRetryCount = 0
+                return false
+            }
+            if shouldRetry {
+                let retryTask = Task.detached(priority: .utility) { [weak self] in
                     try? await Task.sleep(for: .milliseconds(750))
-                    guard !Task.isCancelled else { return }
-                    self?.persist(snapshot, generation: generation)
+                    guard !Task.isCancelled, let self else { return }
+                    self.persistQueue.sync {
+                        self.persist(snapshot, generation: generation)
+                    }
+                }
+                writeLock.withLock {
+                    if generation == writeGeneration {
+                        saveTask = retryTask
+                    } else {
+                        retryTask.cancel()
+                    }
                 }
             } else {
-                persistRetryCount = 0
                 DispatchQueue.main.async {
                     ToastCenter.shared.error(
                         "Couldn't save conversations",
@@ -527,8 +611,15 @@ final class ConversationStore: ObservableObject {
     /// background so the user's most recent turn isn't lost if the app is
     /// suspended/terminated within the 500 ms save window.
     func flush() {
-        saveTask?.cancel()
-        persist(conversations, generation: writeLock.withLock { writeGeneration })
+        let snapshot = conversations
+        let generation = writeLock.withLock { () -> Int in
+            saveTask?.cancel()
+            saveTask = nil
+            return writeGeneration
+        }
+        persistQueue.sync {
+            persist(snapshot, generation: generation)
+        }
     }
 
     /// Clear all in-memory conversations for a privacy wipe. Call before
@@ -536,9 +627,10 @@ final class ConversationStore: ObservableObject {
     /// retires every earlier snapshot, so no save or Spotlight reindex can
     /// restore wiped chats afterwards.
     func clearAllForWipe() {
-        saveTask?.cancel()
-        saveTask = nil
         writeLock.withLock {
+            saveTask?.cancel()
+            saveTask = nil
+            persistRetryCount = 0
             writeGeneration += 1
             fileIsUnreadable = false
         }
@@ -585,19 +677,25 @@ final class ConversationStore: ObservableObject {
     /// a flag indicating whether older messages exist. Use to lazy-load long
     /// chat histories instead of loading 500+ messages on conversation open.
     func recentMessages(for id: UUID, pageSize: Int = 200) -> (messages: [ChatMessage], hasMore: Bool) {
-        let all = messages(for: id)
-        if all.count <= pageSize { return (all, false) }
-        return (Array(all.suffix(pageSize)), true)
+        guard let stored = conversations.first(where: { $0.id == id })?.messages else {
+            return ([], false)
+        }
+        if stored.count <= pageSize {
+            return (stored.map { restored($0, in: id) }, false)
+        }
+        return (stored.suffix(pageSize).map { restored($0, in: id) }, true)
     }
 
     /// Returns the next-older window of messages for incremental scroll-back.
     /// `before` is the index from the end of the conversation (so callers
     /// can paginate without keeping cursors).
     func olderMessages(for id: UUID, before: Int, pageSize: Int = 200) -> [ChatMessage] {
-        let all = messages(for: id)
-        let endIdx = Swift.max(0, all.count - before)
+        guard let stored = conversations.first(where: { $0.id == id })?.messages else {
+            return []
+        }
+        let endIdx = Swift.max(0, stored.count - before)
         let startIdx = Swift.max(0, endIdx - pageSize)
-        return Array(all[startIdx..<endIdx])
+        return stored[startIdx..<endIdx].map { restored($0, in: id) }
     }
 }
 
@@ -643,7 +741,7 @@ struct StoredConversation: Identifiable, Codable {
         df.dateStyle = .medium; df.timeStyle = .short
         out += "_Created \(df.string(from: createdAt)) · "
         out += "Last updated \(df.string(from: updatedAt))_\n\n---\n\n"
-        for m in messages where m.role != "system" {
+        for m in messages where m.role != "system" && m.role != "tool" {
             let heading = m.role == "user" ? "### You" : "### Assistant"
             let body = m.role == "assistant" ? AnswerComponents.markdown(m.content) : m.content
             out += "\(heading)\n\n\(body)\n\n"

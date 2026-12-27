@@ -45,6 +45,7 @@ final class ODBridge: ObservableObject {
         var openModelPicker: () -> Void = {}
         var openDiscovery: () -> Void = {}
         var importModel: () -> Void = {}
+        var scanLocalModels: () -> Void = {}
         var showModelDownloads: () -> Void = {}
         var openCoreAIPacks: () -> Void = {}
         var manageStorage: () -> Void = {}
@@ -136,6 +137,26 @@ final class ODBridge: ObservableObject {
                     ($0.role == "user" || $0.role == "assistant") && $0.content.localizedCaseInsensitiveContains(query)
                 }
             }.map(\.id.uuidString))
+        }
+        store.transcriptMatchesAsync = { query in
+            let snapshot: [(id: String, contents: [String])] = ConversationStore.shared.conversations.map { conversation in
+                (
+                    id: conversation.id.uuidString,
+                    contents: conversation.messages.compactMap {
+                        ($0.role == "user" || $0.role == "assistant") ? $0.content : nil
+                    }
+                )
+            }
+            return await Task.detached(priority: .userInitiated) {
+                var matches = Set<String>()
+                for item in snapshot {
+                    if Task.isCancelled { return [] }
+                    if item.contents.contains(where: { $0.localizedCaseInsensitiveContains(query) }) {
+                        matches.insert(item.id)
+                    }
+                }
+                return matches
+            }.value
         }
         observeServices()
         refresh()
@@ -255,7 +276,7 @@ final class ODBridge: ObservableObject {
             .joined(separator: "|") + "#" + coreAIDownloads
             .map { "\($0.id):\($0.state):\($0.progress)" }.joined(separator: "|")
             + "#" + ClassifierModelStore.shared.installedIDs.sorted().joined(separator: "|")
-            + "#\(assistant.activeSelectionID)#\(AppSettings.shared.assistantModelID)#\(assistant.canGenerateSelectedTarget)"
+            + "#\(assistant.activeSelectionID)#\(assistant.activeModelName)#\(assistant.activeExecutionLocation)#\(assistant.selectedAPITarget?.provider.endpointHost ?? "")#\(AppSettings.shared.assistantModelID)#\(assistant.canGenerateSelectedTarget)"
             + "#" + ImageGenerationService.catalog
             .map { "\($0.id):\(installedImageIDs.contains($0.id)):\(imageService.directDownloadProgress[$0.id] ?? -1):\(imageService.directDownloadErrors[$0.id] ?? "")" }
             .joined(separator: "|")
@@ -318,6 +339,7 @@ final class ODBridge: ObservableObject {
                     estimatedMemoryBytes: model.approxRAMBytes.flatMap { $0 > 0 ? $0 : nil },
                     isDownloadPaused: model.state == .paused || interrupted
                         || (model.downloader?.isPreparingModel == true && !model.state.isActive),
+                    isDownloadFailed: failed,
                     summary: model.longDescription ?? Self.modelSummary(for: model),
                     vendor: model.vendor.rawValue,
                     badges: Self.modelBadges(for: model),
@@ -700,6 +722,33 @@ final class ODBridge: ObservableObject {
         }
     }
 
+    /// Shared thinking persistence used by both the chat composer and Settings.
+    /// A saved per-model profile or publisher-default model stores an override;
+    /// otherwise updates the app-wide preference.
+    static func setThinkingEnabled(_ enabled: Bool) {
+        let assistant = CodingAssistantService.shared
+        let repoID = assistant.activeModel.repoID
+        let supportsThinking = assistant.activeThinkingSwitch
+        if var profile = AssistantModelSettingsStore.shared.settings(for: repoID) {
+            profile.thinkingEnabled = enabled
+            AssistantModelSettingsStore.shared.save(
+                profile, for: repoID, supportsThinking: supportsThinking
+            )
+        } else if var publisher = AssistantModelGenerationSettings.publisherDefaults(
+            for: repoID,
+            from: AppSettings.shared,
+            supportsThinking: supportsThinking
+        ) {
+            publisher.thinkingEnabled = enabled
+            AssistantModelSettingsStore.shared.save(
+                publisher, for: repoID, supportsThinking: supportsThinking
+            )
+        } else {
+            AppSettings.shared.assistantThinking = enabled
+        }
+        assistant.refreshGGUFSystemPrewarmIfIdle()
+    }
+
     private func handle(_ action: ODAction) {
         switch action {
         case .setConversationPinned(let id, let pinned):
@@ -727,6 +776,9 @@ final class ODBridge: ObservableObject {
         case .importModel:
             routes.importModel()
 
+        case .scanLocalModels:
+            routes.scanLocalModels()
+
         case .showModelDownloads:
             routes.showModelDownloads()
 
@@ -745,30 +797,7 @@ final class ODBridge: ObservableObject {
             refresh()
 
         case .setThinking(let enabled):
-            // Same persistence as the model settings sheet: a saved per-model
-            // profile or publisher-default model stores an override; otherwise
-            // update the app-wide preference.
-            let assistant = CodingAssistantService.shared
-            let repoID = assistant.activeModel.repoID
-            let supportsThinking = assistant.activeThinkingSwitch
-            if var profile = AssistantModelSettingsStore.shared.settings(for: repoID) {
-                profile.thinkingEnabled = enabled
-                AssistantModelSettingsStore.shared.save(
-                    profile, for: repoID, supportsThinking: supportsThinking
-                )
-            } else if var publisher = AssistantModelGenerationSettings.publisherDefaults(
-                for: repoID,
-                from: AppSettings.shared,
-                supportsThinking: supportsThinking
-            ) {
-                publisher.thinkingEnabled = enabled
-                AssistantModelSettingsStore.shared.save(
-                    publisher, for: repoID, supportsThinking: supportsThinking
-                )
-            } else {
-                AppSettings.shared.assistantThinking = enabled
-            }
-            assistant.refreshGGUFSystemPrewarmIfIdle()
+            Self.setThinkingEnabled(enabled)
             refresh()
 
         case .loadModelInWorkspace(let id, let kind):

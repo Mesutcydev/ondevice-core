@@ -40,8 +40,8 @@ final class CodingWorkspaceController: ObservableObject {
         guard !isBusy, !workspace.isRunning, let draft = workspace.draft,
               scope == CodingWorkspaceText.scopeKey(draft) else { return }
         if let receipt = workspace.lastReceipt, receipt != appliedReceipt {
-            appliedReceipt = receipt
-            await resolveConflicts()
+            let resolved = await resolveConflicts()
+            if resolved { appliedReceipt = receipt }
             return
         }
         var next = state
@@ -118,8 +118,11 @@ final class CodingWorkspaceController: ObservableObject {
         }
     }
 
-    func open(_ path: String) async {
-        if state.files.contains(where: { $0.path == path }) { select(path); return }
+    func open(_ path: String, selectActive: Bool = true) async {
+        if state.files.contains(where: { $0.path == path }) {
+            if selectActive { select(path) }
+            return
+        }
         guard !isBusy, !commit.isEmpty, let scope, !restoredBlocked else { return }
         let request = operation
         isBusy = true; error = nil
@@ -129,9 +132,11 @@ final class CodingWorkspaceController: ObservableObject {
             let file = try await performRequest { [workspace] in try await workspace.workspaceFile(path: path, commit: pinnedCommit) }
             try Task.checkCancellation()
             guard current(scope), request == operation else { return }
-            var candidate = state; candidate.files.append(file); candidate.activePath = path
+            var candidate = state; candidate.files.append(file)
+            if selectActive { candidate.activePath = path }
             _ = try candidate.validated(); state = candidate
-            updateOutline(); scheduleSave()
+            if selectActive { updateOutline() }
+            scheduleSave()
         } catch { if current(scope), request == operation { self.error = GitHubError.safeMessage(error) } }
     }
 
@@ -206,9 +211,12 @@ final class CodingWorkspaceController: ObservableObject {
         } catch { if current(scope), request == operation { self.error = GitHubError.safeMessage(error) } }
     }
 
-    func resolveConflicts() async {
-        guard !isBusy, let scope else { return }
-        guard await checkpoint() else { return }
+    @discardableResult
+    func resolveConflicts() async -> Bool {
+        guard !isBusy, let scope else { return false }
+        if hasUnsavedEdits {
+            guard await checkpoint() else { return false }
+        }
         isBusy = true; error = nil
         let request = operation
         defer { if request == operation { isBusy = false } }
@@ -220,20 +228,20 @@ final class CodingWorkspaceController: ObservableObject {
                     keepLocal: Set(choices.filter { $0.value }.keys),
                     useRemote: Set(choices.filter { !$0.value }.keys), editorFiles: editorFiles)
             }
-            guard current(scope), request == operation else { return }
+            guard current(scope), request == operation else { return false }
             conflicts = pending
             if pending.isEmpty {
                 conflictChoices = [:]
                 let listing = try await performRequest { [workspace] in try await workspace.workspaceListing() }
-                guard current(scope), request == operation else { return }
+                guard current(scope), request == operation else { return false }
                 entries = listing.entries; commit = listing.commit
                 var refreshed: [CodingWorkspaceFile] = []
                 for old in state.files {
                     let fresh: CodingWorkspaceFile?
                     let pinnedCommit = commit
                     do { fresh = try await performRequest { [workspace] in try await workspace.workspaceFile(path: old.path, commit: pinnedCommit) } }
-                    catch GitHubError.notFound { fresh = nil }
-                    guard current(scope), request == operation else { return }
+                    catch GitHubError.notFound, GitHubError.unsupportedFile { fresh = nil }
+                    guard current(scope), request == operation else { return false }
                     if choices[old.path] == false || !old.hasUnstagedChanges {
                         if var fresh {
                             fresh.selectedLocation = old.selectedLocation; fresh.firstVisibleLine = old.firstVisibleLine
@@ -249,8 +257,13 @@ final class CodingWorkspaceController: ObservableObject {
                 if !refreshed.contains(where: { $0.path == state.activePath }) { state.activePath = refreshed.first?.path }
                 notice = "Updated to the current branch. Review the refreshed changes before publishing."
                 filterEntries(); updateOutline(); scheduleSave()
+                return true
             }
-        } catch { if current(scope), request == operation { self.error = GitHubError.safeMessage(error) } }
+            return false
+        } catch {
+            if current(scope), request == operation { self.error = GitHubError.safeMessage(error) }
+            return false
+        }
     }
 
     func setOffline(_ enabled: Bool) {
@@ -278,18 +291,27 @@ final class CodingWorkspaceController: ObservableObject {
             // Read before creating the recovery point: that point may evict the
             // oldest checkpoint, including the one being restored.
             guard let restored = try await vault.load(scope: scope, checkpoint: checkpoint.id), current(scope) else { return }
+            // Reattach draft metadata and validate before creating a backup checkpoint
+            // or replacing live editor state.
+            var candidate = restored
+            for index in candidate.files.indices {
+                let change = workspace.draft?.changes.first { $0.path == candidate.files[index].path }
+                candidate.files[index].stagedText = change?.updatedText
+                if let change, let commit = workspace.draft?.baseSHA {
+                    candidate.files[index].base = change.originalText; candidate.files[index].commit = commit
+                }
+            }
+            do {
+                _ = try candidate.validated()
+            } catch {
+                self.error = "This checkpoint exceeds the workspace size limit after combining with staged GitHub edits."
+                return
+            }
             // Preserve the current editor state before replacing it.
             guard await self.checkpoint() else { return }
             guard current(scope) else { return }
-            let checkpoints = state.checkpoints
-            state = restored; state.checkpoints = checkpoints
-            for index in state.files.indices {
-                let change = workspace.draft?.changes.first { $0.path == state.files[index].path }
-                state.files[index].stagedText = change?.updatedText
-                if let change, let commit = workspace.draft?.baseSHA {
-                    state.files[index].base = change.originalText; state.files[index].commit = commit
-                }
-            }
+            candidate.checkpoints = state.checkpoints
+            state = candidate
             updateOutline(); scheduleSave()
             notice = "Checkpoint restored to the editor. Staged GitHub changes have not been published or replaced."
             filterEntries()
@@ -321,19 +343,28 @@ final class CodingWorkspaceController: ObservableObject {
     func makeQuestion(action: CodingWorkspaceText.Action, maximumCharacters: Int) async -> String? {
         let originalScope = scope
         let request = operation
-        let originalPath = state.activePath
-        defer { if scope == originalScope, let originalPath { select(originalPath) } }
         var paths = state.pinnedPaths
         if let active = state.activePath, !paths.contains(active) { paths.insert(active, at: 0) }
         // Mentions resolve only inside the currently selected repository and bounded tree.
         let mentions = CodingWorkspaceText.mentions(in: question)
+        var missingMentions: [String] = []
         for clean in mentions {
-            for entry in entries where !entry.isDirectory && (entry.path == clean || entry.path.hasPrefix(clean + "/")) {
+            let matching = entries.filter { !$0.isDirectory && ($0.path == clean || $0.path.hasPrefix(clean + "/")) }
+            if matching.isEmpty {
+                missingMentions.append(clean)
+                continue
+            }
+            for entry in matching {
                 guard paths.count < 10 else { break }
-                if !state.files.contains(where: { $0.path == entry.path }) { await open(entry.path) }
+                if !state.files.contains(where: { $0.path == entry.path }) {
+                    await open(entry.path, selectActive: false)
+                }
                 guard scope == originalScope, request == operation else { return nil }
                 if !paths.contains(entry.path) { paths.append(entry.path) }
             }
+        }
+        if !missingMentions.isEmpty {
+            notice = "Couldn't find mentioned path(s): " + missingMentions.joined(separator: ", ")
         }
         guard !paths.isEmpty, paths.contains(where: { path in state.files.contains { $0.path == path } }) else {
             error = "Open a file or attach a file with @path before asking about code."; return nil

@@ -72,4 +72,36 @@ final class TextChunkerSanitizerTests: XCTestCase {
         let joined = chunks.joined(separator: " ")
         XCTAssertTrue(joined.contains("🎉"))
     }
+
+    // MARK: - Output sanitizer & text block boundary fixes
+
+    func test_sanitizerPreservesCamelCaseFilenamesURLsAndCodeSpans() {
+        let input = "Check viewModel and isSet in file.Txt using std::Vector or `foo:Bar` at https://example.com/Path:One."
+        XCTAssertEqual(AssistantOutputSanitizer.preservingLineBreaksForMarkdown(input), input)
+    }
+
+    func test_sanitizerIgnoresThinkTagInsideCodeSpans() {
+        let input = "Write `</think>` to close a reasoning block."
+        XCTAssertEqual(AssistantOutputSanitizer.normalizeReasoningMarkup(input), input)
+    }
+
+    func test_sanitizerDoesNotTruncateOnSingleBareCapitalizedRoleLine() {
+        let input = "Roles include:\nUser\nThis line explains what the user does."
+        XCTAssertEqual(AssistantOutputSanitizer.clean(input), input)
+    }
+
+    func test_studioTextBlocksTracksFenceLengthAndIgnoresInlineMarkers() {
+        let nested = "````md\n```swift\nlet x = 1\n```\n````"
+        let blocks = StudioTextBlocks.parse(nested)
+        XCTAssertEqual(blocks.count, 1)
+        if case .code(let lang, let body) = blocks[0] {
+            XCTAssertEqual(lang, "md")
+            XCTAssertTrue(body.contains("```swift"))
+        } else {
+            XCTFail("Expected single outer code block")
+        }
+
+        let inlineThink = "Use `<think>` and `$$` literally."
+        XCTAssertEqual(StudioTextBlocks.parse(inlineThink), [.text(inlineThink)])
+    }
 }

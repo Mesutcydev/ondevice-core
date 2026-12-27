@@ -12,14 +12,23 @@ nonisolated enum RepositorySecretScanner {
         let redacted: String
     }
 
+    private static let prefixedKeyPattern = #"\b(?:gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_[A-Za-z0-9_]{20,255}|sk-(?:proj-)?[A-Za-z0-9_-]{20,255}|AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|hf_[A-Za-z0-9]{20,255}|odl_[A-Za-z0-9_-]{16,255}|AIza[0-9A-Za-z_-]{35}|gsk_[A-Za-z0-9]{20,255}|xai-[A-Za-z0-9]{20,255}|xox[baprs]-[A-Za-z0-9-]{10,255})\b"#
+    private static let privateKeyPattern = #"-----BEGIN (?:(?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----[\s\S]*?-----END (?:(?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----"#
+    private static let quotedAssignmentPattern = #"(?im)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|client[_-]?secret|private[_-]?key)\s*[:=]\s*[\"']([^\"'\r\n]{4,512})[\"']"#
+    private static let unquotedAssignmentPattern = #"(?im)\b(?:[A-Z0-9_]*?(?:API[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET))\s*[:=]\s*([^\s\"'`#,;]{12,512})"#
+
     static func scan(_ text: String) -> Scan {
         let source = text as NSString
         var replacements: [(NSRange, String, String)] = []
         var known: [String: String] = [:]
-        func add(_ range: NSRange, replacement: String, kind: String, remember: Bool = false) {
+        func add(_ range: NSRange, replacement: String, kind: String, remember: Bool = false, highConfidence: Bool = false) {
             guard range.location != NSNotFound, range.length > 0 else { return }
             let value = source.substring(with: range)
-            guard !placeholder(value) else { return }
+            if highConfidence {
+                guard !value.isEmpty else { return }
+            } else {
+                guard !placeholder(value) else { return }
+            }
             let lineBreaks = value.filter { $0 == "\n" }.count
             replacements.append((range, replacement + String(repeating: "\n", count: lineBreaks), kind))
             if remember, value.count >= 4 { known[value] = replacement }
@@ -51,13 +60,16 @@ nonisolated enum RepositorySecretScanner {
             add(match.range(at: 1), replacement: "YOUR_USER", kind: "URL credential", remember: true)
             add(match.range(at: 2), replacement: "YOUR_PASS", kind: "URL credential", remember: true)
         }
-        for match in matches(#"\b(?:gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_[A-Za-z0-9_]{20,255}|sk-(?:proj-)?[A-Za-z0-9_-]{20,255}|AKIA[A-Z0-9]{16})\b"#) {
-            add(match.range, replacement: "YOUR_TOKEN", kind: "Access key", remember: true)
+        for match in matches(prefixedKeyPattern) {
+            add(match.range, replacement: "YOUR_TOKEN", kind: "Access key", remember: true, highConfidence: true)
         }
-        for match in matches(#"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"#) {
-            add(match.range, replacement: "[PRIVATE KEY REMOVED]", kind: "Private key")
+        for match in matches(privateKeyPattern) {
+            add(match.range, replacement: "[PRIVATE KEY REMOVED]", kind: "Private key", highConfidence: true)
         }
-        for match in matches(#"(?im)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|client[_-]?secret)\s*[:=]\s*[\"']([^\"'\r\n]{4,512})[\"']"#) {
+        for match in matches(quotedAssignmentPattern) {
+            add(match.range(at: 1), replacement: "YOUR_SECRET", kind: "Credential assignment", remember: true)
+        }
+        for match in matches(unquotedAssignmentPattern) {
             add(match.range(at: 1), replacement: "YOUR_SECRET", kind: "Credential assignment", remember: true)
         }
         // Repeated copies in prose/examples are removed without asking the

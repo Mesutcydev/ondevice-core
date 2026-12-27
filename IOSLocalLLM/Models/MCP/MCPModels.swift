@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - Protocol Versions
@@ -1491,6 +1492,75 @@ nonisolated enum MCPValidation {
         case "http": return 80
         default: return nil
         }
+    }
+
+    /// Validates a server-supplied OAuth URL (discovery, authorization, token,
+    /// or dynamic registration). For remote (non-private-host) MCP servers,
+    /// requires `https://` and runs `URLSafetyValidator` to block SSRF to
+    /// private, loopback, or link-local IP addresses.
+    /// `skipDNSLookup` is intended only for mocked `URLProtocol` unit tests
+    /// against non-resolvable synthetic hostnames (e.g. `*.example.com`);
+    /// syntactic, scheme, private-host, and IP-literal checks still execute.
+    static func validatedOAuthURL(
+        _ raw: String,
+        allowPrivateHost: Bool,
+        skipDNSLookup: Bool = false,
+        validator: URLSafetyValidator = URLSafetyValidator()
+    ) async throws -> URL {
+        let url = try validatedExternalURL(raw)
+        if !allowPrivateHost {
+            guard url.scheme?.lowercased() == "https",
+                  let host = url.host, !host.isEmpty,
+                  !isPrivateHost(host) else {
+                throw MCPError.invalidURL
+            }
+            let lowerHost = host.lowercased()
+            if lowerHost == "localhost"
+                || lowerHost.hasSuffix(".local")
+                || lowerHost.hasSuffix(".internal")
+                || ["169.254.169.254", "metadata.google.internal", "metadata.aws.internal"].contains(lowerHost) {
+                throw MCPError.invalidURL
+            }
+            let unbracketed = (lowerHost.hasPrefix("[") && lowerHost.hasSuffix("]"))
+                ? String(lowerHost.dropFirst().dropLast())
+                : lowerHost
+            var v4 = in_addr()
+            var v6 = in6_addr()
+            if unbracketed.withCString({ inet_pton(AF_INET, $0, &v4) == 1 || inet_pton(AF_INET6, $0, &v6) == 1 }),
+               URLSafetyValidator.isPrivateOrReserved(unbracketed) {
+                throw MCPError.invalidURL
+            }
+            if !skipDNSLookup {
+                let verdict = await validator.validate(url)
+                guard verdict.isSafe else {
+                    throw MCPError.invalidURL
+                }
+            }
+        }
+        return url
+    }
+
+    /// RFC 8414 §3.3 issuer validation: `metadata.issuer` must match the
+    /// expected `issuerURL` (allowing only standard trailing-slash normalization
+    /// on the path; rejecting different scheme, host, port, query, or fragment).
+    static func issuersMatch(_ metadataIssuer: String, expected issuerURL: URL) -> Bool {
+        let trimmed = metadataIssuer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let actual = URLComponents(string: trimmed),
+              let expected = URLComponents(url: issuerURL, resolvingAgainstBaseURL: false),
+              actual.user == nil, actual.password == nil,
+              actual.query == nil, actual.fragment == nil,
+              expected.user == nil, expected.password == nil,
+              expected.query == nil, expected.fragment == nil,
+              let actualURL = actual.url,
+              let expectedURL = expected.url,
+              isSameOrigin(actualURL, expectedURL) else {
+            return false
+        }
+        func normalizedPath(_ path: String) -> String {
+            path.hasSuffix("/") ? String(path.dropLast()) : path
+        }
+        return normalizedPath(actual.path) == normalizedPath(expected.path)
     }
 }
 

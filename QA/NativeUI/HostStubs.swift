@@ -101,6 +101,15 @@ final class ModelDownloadCenter: ObservableObject {
     static let shared = ModelDownloadCenter()
     var totalStorageUsed: Int64 = 7_350_000_000
 }
+final class BackgroundDownloadCoordinator {
+    struct Job {
+        enum State { case transferring, verifying, idle }
+        let id: String
+        let state: State
+    }
+    static let shared = BackgroundDownloadCoordinator()
+    var jobs: [String: Job] = [:]
+}
 final class CodingAssistantService: ObservableObject {
     enum State { case unloaded, loading(String), ready, generating, failed(String) }
     static let shared = CodingAssistantService()
@@ -142,7 +151,7 @@ final class AppSettings: ObservableObject {
     @Published var localAPIEnabled = false
     @Published var localAPIPort = 11434
     @Published var localAPIKeepScreenAwake = false
-    @Published var localAPIIncludePeerToPeer = true
+    @Published var localAPIIncludePeerToPeer = false
 }
 final class LocalAPIManager: ObservableObject {
     enum State { case stopped, starting, running(UInt16), failed(String) }

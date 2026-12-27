@@ -32,6 +32,8 @@ final class ShareViewController: UIViewController {
     /// Bound decoded image memory inside the extension. A 2,048² BGRA
     /// thumbnail is ~16 MB versus ~190 MB for a decoded 48 MP source.
     private static let sharedImageMaxPixelSize = 2_048
+    /// Cap staged text shares to match `AppBridge.handleIncomingTextFile`.
+    private static let maxSharedTextBytes = 512 * 1024
     /// Failed/abandoned hand-offs should not leave private content in the
     /// shared container indefinitely.
     private static let stagedFileMaxAge: TimeInterval = 24 * 60 * 60
@@ -67,7 +69,10 @@ final class ShareViewController: UIViewController {
                                                            ext: "jpg")
                         do {
                             let openURL = try imageOpenURL(for: stagedURL)
-                            await saveForMainApp(with: openURL)
+                            let saved = await saveForMainApp(with: openURL)
+                            if !saved {
+                                try? FileManager.default.removeItem(at: stagedURL)
+                            }
                         } catch {
                             try? FileManager.default.removeItem(at: stagedURL)
                             throw error
@@ -105,15 +110,16 @@ final class ShareViewController: UIViewController {
 
     private func loadImageData(from attachment: NSItemProvider) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
-            // Request the encoded representation instead of `loadItem`, which
-            // commonly returns a full-resolution UIImage and eagerly decodes
-            // hundreds of MB inside the extension's ~120 MB memory budget.
-            attachment.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, error in
+            // Use `loadFileRepresentation` + `CGImageSourceCreateWithURL` so
+            // large ProRAW/TIFF/HEIC/GIF images are downsampled from disk
+            // instead of buffering the entire encoded file into the ~120 MB
+            // extension heap.
+            attachment.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { fileURL, error in
                 if let error {
                     continuation.resume(throwing: error)
                     return
                 }
-                guard let data else {
+                guard let fileURL else {
                     continuation.resume(throwing: Self.shareError(
                         code: -2,
                         description: "Couldn't read image"
@@ -121,7 +127,9 @@ final class ShareViewController: UIViewController {
                     return
                 }
                 do {
-                    continuation.resume(returning: try Self.downsampledJPEG(from: data))
+                    // Process synchronously before this handler returns; the OS
+                    // may delete `fileURL` immediately afterward.
+                    continuation.resume(returning: try Self.downsampledJPEG(from: fileURL))
                 } catch {
                     continuation.resume(throwing: error)
                 }
@@ -129,8 +137,12 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    private static func downsampledJPEG(from sourceData: Data) throws -> Data {
-        guard let source = CGImageSourceCreateWithData(sourceData as CFData, nil) else {
+    private static func downsampledJPEG(from fileURL: URL) throws -> Data {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(
+            fileURL as CFURL,
+            sourceOptions as CFDictionary
+        ) else {
             throw shareError(code: -2, description: "Couldn't decode image")
         }
         let options: [CFString: Any] = [
@@ -202,11 +214,12 @@ final class ShareViewController: UIViewController {
         do {
             if trimmed.count <= Self.inlineTextLimit {
                 let url = try handOffURL(queryName: "text", value: trimmed)
-                await saveForMainApp(with: url)
+                _ = await saveForMainApp(with: url)
                 return
             }
-            // Long text stays in the protected App Group staging directory.
-            let data = Data(trimmed.utf8)
+            // Long text stays in the protected App Group staging directory,
+            // capped to match AppBridge.handleIncomingTextFile's read limit.
+            let data = Self.cappedUTF8Data(from: trimmed)
             let stagedURL = try writeToAppGroup(data,
                                                 subdir: "SharedText",
                                                 ext: "txt")
@@ -215,7 +228,10 @@ final class ShareViewController: UIViewController {
                     queryName: "textfile",
                     value: stagedURL.lastPathComponent
                 )
-                await saveForMainApp(with: openURL)
+                let saved = await saveForMainApp(with: openURL)
+                if !saved {
+                    try? FileManager.default.removeItem(at: stagedURL)
+                }
             } catch {
                 try? FileManager.default.removeItem(at: stagedURL)
                 throw error
@@ -225,10 +241,22 @@ final class ShareViewController: UIViewController {
         }
     }
 
+    private static func cappedUTF8Data(from text: String, maxBytes: Int = maxSharedTextBytes) -> Data {
+        let utf8 = text.utf8
+        guard utf8.count > maxBytes else { return Data(utf8) }
+        // Walk back to a valid Unicode scalar boundary so a multi-byte
+        // character isn't split at the byte cap.
+        var endIndex = utf8.index(utf8.startIndex, offsetBy: maxBytes)
+        while endIndex > utf8.startIndex && endIndex.samePosition(in: text.unicodeScalars) == nil {
+            endIndex = utf8.index(before: endIndex)
+        }
+        return Data(utf8[..<endIndex])
+    }
+
     private func handOffURL(_ url: URL) async {
         do {
             let openURL = try handOffURL(queryName: "url", value: url.absoluteString)
-            await saveForMainApp(with: openURL)
+            _ = await saveForMainApp(with: openURL)
         } catch {
             await dismiss(success: false, error: "Couldn't save this link.")
         }
@@ -296,18 +324,21 @@ final class ShareViewController: UIViewController {
     }
 
     @MainActor
-    private func saveForMainApp(with url: URL) async {
+    @discardableResult
+    private func saveForMainApp(with url: URL) async -> Bool {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: Self.appGroupID
         ) else {
             await dismiss(success: false, error: "Couldn't access Token AI's shared storage.")
-            return
+            return false
         }
         do {
             try ShareInbox.enqueue(url, in: container)
             await dismiss(success: true, error: nil)
+            return true
         } catch {
             await dismiss(success: false, error: "Couldn't save this item to Token AI.")
+            return false
         }
     }
 

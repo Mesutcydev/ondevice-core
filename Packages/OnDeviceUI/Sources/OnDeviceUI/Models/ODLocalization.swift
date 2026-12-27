@@ -93,9 +93,19 @@ public enum ODLocalization {
         guard selection == .system else { return selection }
         for identifier in preferredLanguages ?? Locale.preferredLanguages {
             let code = identifier.replacingOccurrences(of: "_", with: "-").lowercased()
+            if code.hasPrefix("zh") {
+                if code == "zh-hans" || code.hasPrefix("zh-hans-")
+                    || code == "zh-cn" || code.hasPrefix("zh-cn-")
+                    || code == "zh-sg" || code.hasPrefix("zh-sg-") {
+                    return .chinese
+                }
+                continue
+            }
             if let match = supportedLanguages.first(where: {
-                code == $0.rawValue.lowercased()
-                    || code.split(separator: "-").first == $0.rawValue.lowercased().split(separator: "-").first
+                $0 != .chinese && (
+                    code == $0.rawValue.lowercased()
+                        || code.split(separator: "-").first == $0.rawValue.lowercased().split(separator: "-").first
+                )
             }) { return match }
         }
         return .english

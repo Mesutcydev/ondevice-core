@@ -396,7 +396,7 @@ final class MCPClientContractTests: XCTestCase {
         let server = MCPServerConfiguration(name: "Auth Server", endpointURL: "https://mcp.example.com/mcp", authMode: .oauth21)
         try store.save(server)
 
-        let manager = MCPOAuthManager(configuration: MCPReviewURLProtocol.configuration())
+        let manager = MCPOAuthManager(configuration: MCPReviewURLProtocol.configuration(), skipDNSLookup: true)
         let authorizer = MockOAuthAuthorizer()
         let bundle = try await manager.authorize(server: server, challenge: nil, store: store, authorizer: authorizer)
         XCTAssertEqual(bundle.accessToken, "mcp-test-access-001")

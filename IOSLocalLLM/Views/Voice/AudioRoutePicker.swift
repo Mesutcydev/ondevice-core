@@ -25,6 +25,7 @@ struct AudioRoutePicker: UIViewRepresentable {
 struct VoiceRouteControl: View {
     @ObservedObject var sessionManager: VoiceAudioSessionManager
     @Environment(\.koduTheme) private var T
+    @State private var observerToken: UUID?
 
     var body: some View {
         HStack(spacing: StudioSpacing.xs) {
@@ -49,7 +50,16 @@ struct VoiceRouteControl: View {
         )
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Audio output: \(sessionManager.route.displayName)")
-        .onAppear { sessionManager.startObserving() }
-        .onDisappear { sessionManager.stopObserving() }
+        .onAppear {
+            if observerToken == nil {
+                observerToken = sessionManager.startObserving()
+            }
+        }
+        .onDisappear {
+            if let token = observerToken {
+                sessionManager.stopObserving(token: token)
+                observerToken = nil
+            }
+        }
     }
 }

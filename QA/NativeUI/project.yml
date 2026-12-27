@@ -63,6 +63,7 @@ targets:
       - path: ../../IOSLocalLLM/Models/MCP/MCPCapabilityModels.swift
       - path: ../../IOSLocalLLM/Services/MCP/MCPCredentialStore.swift
       - path: ../../IOSLocalLLM/Services/MCP/MCPOAuthManager.swift
+      - path: ../../IOSLocalLLM/Services/Web/URLSafetyValidator.swift
       - path: ../../IOSLocalLLM/Services/MCP/MCPTransport.swift
       - path: ../../IOSLocalLLM/Services/MCP/MCPClientSession.swift
       - path: ../../IOSLocalLLM/Services/MCP/MCPWorkspaceService.swift

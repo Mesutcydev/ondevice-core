@@ -315,7 +315,7 @@ struct ODChatView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text("Model", bundle: .module))
-        .accessibilityValue(Text(odKey: store.selectedModel?.name ?? "None selected"))
+        .accessibilityValue(store.selectedModel.map { Text(verbatim: $0.name) } ?? Text("None selected", bundle: .module))
         .accessibilityHint(Text("Choose or load an assistant model, pick a persona, or inspect details", bundle: .module))
         .accessibilityIdentifier("chat.modelPicker")
     }
@@ -325,15 +325,19 @@ struct ODChatView: View {
         case .preparing(let step):
             HStack(alignment: .firstTextBaseline, spacing: ODLayout.elementGap) {
                 ODBrandMark(height: ODLayout.liveMarkHeight, motion: .live).alignmentGuide(.firstTextBaseline) { $0[.bottom] }
-                Text(step.isEmpty ? ODLocalizedString("Preparing \(store.selectedModel?.name ?? "model")…") : ODLocalizedString(key: step))
+                (step.isEmpty ? Text("Preparing \(store.selectedModel?.name ?? "model")…", bundle: .module) : Text(verbatim: step))
                     .font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
         case .failed(let message):
             VStack(alignment: .leading, spacing: ODLayout.unit) {
-                Label(ODLocalizedString(key: message), systemImage: "exclamationmark.circle")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                Label {
+                    Text(verbatim: message)
+                } icon: {
+                    Image(systemName: "exclamationmark.circle")
+                }
+                .font(.subheadline).foregroundStyle(.secondary)
                 if let model = store.selectedModel, model.isInstalled {
                     Button(ODLocalizedString("Try loading again")) { store.send(.loadModel(model.id)) }
                         .font(.subheadline).frame(minHeight: ODLayout.minimumHit)
@@ -345,20 +349,6 @@ struct ODChatView: View {
         }
     }
 
-    private func sendMessage() {
-        guard canSend else { return }
-        followsLatestMessage = true
-        let text = store.composerText
-        let attachmentIDs = store.draftAttachments.map(\.id)
-        if attachmentIDs.isEmpty {
-            store.send(.sendMessage(text))
-        } else {
-            store.send(.sendMessageWithAttachments(text: text, attachmentIDs: attachmentIDs))
-        }
-        // Preserve the exact draft, including code indentation. Both values above are
-        // immutable snapshots. The host resolves IDs and clears
-        // the draft and attachment metadata only after accepting this submission.
-    }
 }
 
 private struct ODTranscriptMessage: View {

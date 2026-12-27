@@ -136,6 +136,9 @@ final class SpeechDictationService: ObservableObject {
 
     private var task: SFSpeechRecognitionTask?
     private var onTranscript: ((String, Bool) -> Void)?
+    private var recordingGeneration: UInt64 = 0
+    private var configChangeObserver: NSObjectProtocol?
+    private var mediaResetObserver: NSObjectProtocol?
     /// When true: rotate recognition requests on `isFinal` instead of
     /// cleaning up; cleanup leaves the audio session active for the caller.
     private var continuous: Bool = false
@@ -220,15 +223,68 @@ final class SpeechDictationService: ObservableObject {
     }
 
     deinit {
-        // Stop engine + clear tap synchronously so we don't leak the audio
-        // graph if the service is recreated.
-        if audioEngine.isRunning { audioEngine.stop() }
-        audioEngine.inputNode.removeTap(onBus: 0)
+        if let token = configChangeObserver { NotificationCenter.default.removeObserver(token) }
+        if let token = mediaResetObserver { NotificationCenter.default.removeObserver(token) }
         task?.cancel()
         requestLock.lock()
         _request?.endAudio()
         _request = nil
         requestLock.unlock()
+        // Stop engine + clear tap on the main thread rather than an arbitrary
+        // deallocating thread.
+        let engine = audioEngine
+        if Thread.isMainThread {
+            if engine.isRunning { engine.stop() }
+            engine.inputNode.removeTap(onBus: 0)
+        } else {
+            DispatchQueue.main.async {
+                if engine.isRunning { engine.stop() }
+                engine.inputNode.removeTap(onBus: 0)
+            }
+        }
+    }
+
+    private func installEngineObservers() {
+        removeEngineObservers()
+        let center = NotificationCenter.default
+        configChangeObserver = center.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: audioEngine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRecording, !self.continuous else { return }
+                let callback = self.onTranscript
+                self.lastError = "Audio route changed during dictation."
+                self.cleanup()
+                callback?("", true)
+            }
+        }
+        mediaResetObserver = center.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRecording else { return }
+                let callback = self.onTranscript
+                self.lastError = "Audio system was reset during dictation."
+                self.cleanup()
+                callback?("", true)
+            }
+        }
+    }
+
+    private func removeEngineObservers() {
+        let center = NotificationCenter.default
+        if let token = configChangeObserver {
+            center.removeObserver(token)
+            configChangeObserver = nil
+        }
+        if let token = mediaResetObserver {
+            center.removeObserver(token)
+            mediaResetObserver = nil
+        }
     }
 
     // MARK: - Authorization
@@ -439,7 +495,21 @@ final class SpeechDictationService: ObservableObject {
         }
 
         audioEngine.prepare()
-        try audioEngine.start()
+        do {
+            try audioEngine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            try? inputNode.setVoiceProcessingEnabled(false)
+            captureVADFrames = false
+            captureTurnAudio = false
+            vadFrameLock.lock(); vadFrames.removeAll(keepingCapacity: true); vadFrameLock.unlock()
+            _ = takeTurnAudio()
+            self.onTranscript = nil
+            throw error
+        }
+
+        recordingGeneration &+= 1
+        installEngineObservers()
 
         // Spin up the first recognition request. In continuous mode every
         // `isFinal` rotates instead of tearing down.
@@ -554,7 +624,7 @@ final class SpeechDictationService: ObservableObject {
         // path: invalidate callbacks, end the request, tear down locally
         // (do not wait for isFinal — that used to race into cleanup twice).
         recognitionGeneration &+= 1
-        if whisperBuffer != nil {
+        if hasWhisperBuffer {
             finalizeWhisperSession()
         } else {
             request?.endAudio()
@@ -672,7 +742,9 @@ final class SpeechDictationService: ObservableObject {
     }
 
     private func cleanup() {
-        audioEngine.stop()
+        recordingGeneration &+= 1
+        removeEngineObservers()
+        if audioEngine.isRunning { audioEngine.stop() }
         audioEngine.inputNode.removeTap(onBus: 0)
         // Reset voice processing so the next single-shot dictation
         // session starts from a clean input node (the setting persists
@@ -681,12 +753,14 @@ final class SpeechDictationService: ObservableObject {
         task?.cancel()
         task = nil
         request = nil
+        onTranscript = nil
         isRecording = false
         levelMeter = 0
         inputPaused = false
         captureVADFrames = false
         captureTurnAudio = false
         vadFrameLock.lock(); vadFrames.removeAll(keepingCapacity: true); vadFrameLock.unlock()
+        whisperAudioLock.lock(); _whisperBuffer = nil; whisperAudioLock.unlock()
         // Continuous mode: the VoiceConversationService owns the session.
         // It needs to stay active so the very next TTS utterance plays
         // immediately. Deactivating here was the root cause of "voice mode
@@ -739,14 +813,39 @@ final class SpeechDictationService: ObservableObject {
     // for stop() to fire the transcription.
 
     /// Accumulated Float32 mono 16 kHz samples for the active Whisper
-    /// dictation session. Nil outside an active session.
-    private var whisperBuffer: [Float]?
+    /// dictation session. Nil outside an active session. Guarded by
+    /// `whisperAudioLock` so the audio tap accumulates without per-buffer
+    /// MainActor Task hops.
+    private let whisperAudioLock = NSLock()
+    private nonisolated(unsafe) var _whisperBuffer: [Float]?
+
+    private var hasWhisperBuffer: Bool {
+        whisperAudioLock.lock(); defer { whisperAudioLock.unlock() }
+        return _whisperBuffer != nil
+    }
+
+    private nonisolated func appendWhisperSamples(_ samples: [Float]) {
+        let cap = 960_000 // 60 s @ 16 kHz, matching turnAudio
+        whisperAudioLock.lock()
+        if var buf = _whisperBuffer, buf.count < cap {
+            let remaining = cap - buf.count
+            buf.append(contentsOf: samples.prefix(remaining))
+            _whisperBuffer = buf
+        }
+        whisperAudioLock.unlock()
+    }
+
+    private func drainWhisperBuffer() -> [Float] {
+        whisperAudioLock.lock()
+        defer { _whisperBuffer = nil; whisperAudioLock.unlock() }
+        return _whisperBuffer ?? []
+    }
 
     private func startWhisperSingleShot(_ onTranscript: @escaping (String, Bool) -> Void) throws {
         self.onTranscript = onTranscript
         self.continuous = false
         self.inputPaused = false
-        self.whisperBuffer = []
+        whisperAudioLock.lock(); _whisperBuffer = []; whisperAudioLock.unlock()
         lastError = nil
 
         let session = AVAudioSession.sharedInstance()
@@ -774,24 +873,27 @@ final class SpeechDictationService: ObservableObject {
                 let normalised = min(1.0, max(0.0, rms * 8))
                 Task { @MainActor [weak self] in self?.levelMeter = normalised }
             }
-            // Append resampled samples to the running buffer. Resampling
+            // Append resampled samples directly under lock. Resampling
             // per-buffer (vs. once at the end) keeps memory bounded and
-            // makes a long dictation degrade linearly rather than spiking
-            // at stop time.
-            guard let samples = WhisperContext.resampleTo16kMonoFloat(buffer) else { return }
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let cap = 960_000 // 60 s @ 16 kHz, matching turnAudio
-                guard var buf = self.whisperBuffer, buf.count < cap else { return }
-                let remaining = cap - buf.count
-                buf.append(contentsOf: samples.prefix(remaining))
-                self.whisperBuffer = buf
-            }
+            // avoids spawning a MainActor Task for every audio callback.
+            guard let samples = WhisperContext.resampleTo16kMonoFloat(buffer),
+                  !samples.isEmpty else { return }
+            self.appendWhisperSamples(samples)
         }
 
         audioEngine.prepare()
-        try audioEngine.start()
+        do {
+            try audioEngine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            try? inputNode.setVoiceProcessingEnabled(false)
+            whisperAudioLock.lock(); _whisperBuffer = nil; whisperAudioLock.unlock()
+            self.onTranscript = nil
+            throw error
+        }
 
+        recordingGeneration &+= 1
+        installEngineObservers()
         isRecording = true
         HapticManager.impact(.medium)
     }
@@ -807,48 +909,52 @@ final class SpeechDictationService: ObservableObject {
     /// 142 MB model resident across calls so the dictation tap-to-stop
     /// → text latency is dominated by inference, not model load.
     private func finalizeWhisperSession() {
-        let buffer = whisperBuffer ?? []
-        whisperBuffer = nil
+        let buffer = drainWhisperBuffer()
         let callback = onTranscript
+        // Capture generation after cleanup bumps it; if a new recording starts
+        // while transcription is in flight, its start bumps recordingGeneration
+        // again and stale results are dropped instead of racing onTranscript.
+        cleanup()
+        let gen = recordingGeneration
+        let deliver: @MainActor (String) -> Void = { [weak self] text in
+            guard let self, self.recordingGeneration == gen else { return }
+            callback?(text, true)
+        }
         guard !buffer.isEmpty else {
-            cleanup()
-            callback?("", true)
+            deliver("")
             return
         }
         #if LFM3_OMNI
         if Self.usesOmni {
-            cleanup()
             Task { @MainActor in
                 do {
                     let text = try await LlamaCppVLMService.shared.omniTranscribe(
                         samples: buffer, language: Locale.current.language.languageCode?.identifier)
-                    callback?(text, true)
+                    deliver(text)
                 } catch {
                     ToastCenter.shared.error("LFM3 Omni transcription failed", detail: error.localizedDescription)
-                    callback?("", true)
+                    deliver("")
                 }
             }
             return
         }
         #endif
         if Self.usesAnalyzer {
-            cleanup()
             Task { @MainActor in
                 do {
                     let text = try await AppleSpeechAnalyzerTranscriber.transcribe(samples: buffer) {
                         ToastCenter.shared.info("Downloading Apple's speech model",
                                                 detail: "iOS installs it once for this language.")
                     }
-                    callback?(text, true)
+                    deliver(text)
                 } catch {
                     ToastCenter.shared.error("Apple transcription failed", detail: error.localizedDescription)
-                    callback?("", true)
+                    deliver("")
                 }
             }
             return
         }
         if Self.usesParakeet, let directory = VoiceModelBundleValidator.parakeetDirectoryURL() {
-            cleanup()
             // ~700 MB once loaded, so it loads per dictation, behind the same
             // gates as the other heavy runtimes, and is freed right after.
             let needed = Int64(Double(VoiceModelBundleValidator.parakeetModelBytes) * MemoryAdvisor.loadSpikeMultiplier)
@@ -857,25 +963,24 @@ final class SpeechDictationService: ObservableObject {
                   MemoryAdvisor.availableMemoryForModel >= needed else {
                 ToastCenter.shared.error("Parakeet can't run right now",
                                          detail: "The phone is too warm or low on memory. Try again, or switch speech-to-text to System.")
-                callback?("", true)
+                deliver("")
                 return
             }
-            Task.detached(priority: .userInitiated) { [callback] in
+            Task.detached(priority: .userInitiated) {
                 do {
                     let text = try ParakeetTranscriber(directory: directory).transcribe(buffer)
-                    await MainActor.run { callback?(text, true) }
+                    await MainActor.run { deliver(text) }
                 } catch {
                     Diagnostics.shared.error("transcription failed: \(error)", category: "parakeet")
                     await MainActor.run {
                         ToastCenter.shared.error("Parakeet transcription failed", detail: error.localizedDescription)
-                        callback?("", true)
+                        deliver("")
                     }
                 }
             }
             return
         }
         if Self.usesNemotron, let directory = VoiceModelBundleValidator.nemotronDirectoryURL() {
-            cleanup()
             // Same per-dictation load and gates as Parakeet (~1.2 GB at peak).
             let needed = Int64(Double(VoiceModelBundleValidator.nemotronModelBytes) * MemoryAdvisor.loadSpikeMultiplier)
                 + MemoryAdvisor.loadHeadroomReserve
@@ -883,40 +988,38 @@ final class SpeechDictationService: ObservableObject {
                   MemoryAdvisor.availableMemoryForModel >= needed else {
                 ToastCenter.shared.error("Nemotron can't run right now",
                                          detail: "The phone is too warm or low on memory. Try again, or switch speech-to-text to System.")
-                callback?("", true)
+                deliver("")
                 return
             }
             // The language prompt follows the device locale (e.g. tr_TR); an
             // unknown one falls back to the model's automatic slot.
             let language = Locale.current.identifier
-            Task.detached(priority: .userInitiated) { [callback] in
+            Task.detached(priority: .userInitiated) {
                 do {
                     let text = try NemotronTranscriber(directory: directory).transcribe(buffer, language: language)
-                    await MainActor.run { callback?(text, true) }
+                    await MainActor.run { deliver(text) }
                 } catch {
                     Diagnostics.shared.error("transcription failed: \(error)", category: "nemotron")
                     await MainActor.run {
                         ToastCenter.shared.error("Nemotron transcription failed", detail: error.localizedDescription)
-                        callback?("", true)
+                        deliver("")
                     }
                 }
             }
             return
         }
         guard let modelPath = WhisperModelCatalog.installedModelPath() else {
-            cleanup()
             lastError = "No whisper model installed."
             ToastCenter.shared.error(
                 "Whisper model missing",
                 detail: "Download it in Voice settings, or switch STT back to System."
             )
-            callback?("", true)
+            deliver("")
             return
         }
         // Tear down the audio graph BEFORE running inference. Whisper
         // transcription can take ~1-2 seconds on A17 Pro; we don't want
         // the mic indicator to keep showing during that window.
-        cleanup()
         let fileBytes = (try? FileManager.default.attributesOfItem(atPath: modelPath)[.size] as? Int64) ?? 150_000_000
         let needed = Int64(Double(fileBytes) * MemoryAdvisor.loadSpikeMultiplier) + MemoryAdvisor.loadHeadroomReserve
         guard !DeviceSafetyMonitor.shared.shouldStopHeavyWork,
@@ -926,10 +1029,10 @@ final class SpeechDictationService: ObservableObject {
                 "Whisper can't run right now",
                 detail: "The phone is too warm, low on memory, or backgrounded. Try again, or switch speech-to-text to System."
             )
-            callback?("", true)
+            deliver("")
             return
         }
-        Task.detached(priority: .userInitiated) { [callback] in
+        Task.detached(priority: .userInitiated) {
             do {
                 // Serialized cached runtime — reuses a previously loaded
                 // context safely without racing whisper_full across calls.
@@ -938,7 +1041,7 @@ final class SpeechDictationService: ObservableObject {
                     samples: buffer,
                     language: "auto"
                 )
-                await MainActor.run { callback?(text, true) }
+                await MainActor.run { deliver(text) }
             } catch {
                 // Drop the cached context — if the failure was due to a
                 // corrupt or partially-written model file, the next try
@@ -957,7 +1060,7 @@ final class SpeechDictationService: ObservableObject {
                         "Whisper transcription failed",
                         detail: message
                     )
-                    callback?("", true)
+                    deliver("")
                 }
             }
         }

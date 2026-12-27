@@ -215,8 +215,16 @@ final class BridgeAgentClient: ObservableObject {
                 throw AgentClientError.macUnreachable("Mac pairing has no TLS certificate pin. Re-pair your Mac or allow legacy pairing in settings.")
             }
         }
+        guard BridgeManager.isLocalBridgeHost(target.host) else {
+            throw AgentClientError.malformedTarget
+        }
         let scheme = target.pinnedFingerprint != nil ? "https" : "http"
-        guard let url = URL(string: "\(scheme)://\(target.host):\(target.port)\(path)") else {
+        guard let url = BridgeManager.localBridgeURL(
+            scheme: scheme,
+            host: target.host,
+            port: target.port,
+            path: path
+        ) else {
             throw AgentClientError.malformedTarget
         }
         let body: Data
@@ -230,19 +238,16 @@ final class BridgeAgentClient: ObservableObject {
         req.setValue("Bearer \(target.bearer)", forHTTPHeaderField: "Authorization")
 
         let pinDelegate = target.pinnedFingerprint.map { BridgePinningDelegate(expectedFingerprint: $0) }
-        let session: URLSession = pinDelegate.map {
-            URLSession(configuration: .ephemeral, delegate: $0, delegateQueue: nil)
-        } ?? .shared
-        defer {
-            if pinDelegate != nil {
-                session.finishTasksAndInvalidate()
-            }
-        }
+        let delegate: URLSessionTaskDelegate = pinDelegate ?? BridgeNoRedirectDelegate()
+        let session = BridgeBoundedHTTP.makeEphemeralSession(delegate: delegate)
+        defer { session.finishTasksAndInvalidate() }
 
         let data: Data
         let resp: URLResponse
         do {
-            (data, resp) = try await session.data(for: req)
+            (data, resp) = try await BridgeBoundedHTTP.send(req, using: session, maxBytes: 8 * 1_024 * 1_024)
+        } catch BridgeBoundedHTTP.ReadError.responseTooLarge {
+            throw AgentClientError.decodeFailed("Mac response exceeded size limit")
         } catch {
             if pinDelegate?.pinFailed == true {
                 throw AgentClientError.macUnreachable("Mac TLS certificate changed since pairing — re-pair from the Mac tab.")

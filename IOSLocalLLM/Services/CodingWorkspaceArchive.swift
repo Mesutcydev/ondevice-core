@@ -5,7 +5,7 @@ nonisolated enum CodingWorkspaceArchive {
     static func make(files: [CodingWorkspaceFile]) throws -> Data {
         guard !files.isEmpty, files.count <= CodingWorkspaceLimits.files,
               files.reduce(0, { $0 + $1.text.utf8.count }) <= CodingWorkspaceLimits.totalBytes,
-              Set(files.map(\.path)).count == files.count else { throw GitHubError.tooLarge }
+              Set(files.map { $0.path.lowercased() }).count == files.count else { throw GitHubError.tooLarge }
         var output = Data(), directory = Data()
         for file in files {
             _ = try GitHubValidation.path(file.path)
@@ -34,11 +34,19 @@ nonisolated enum CodingWorkspaceArchive {
         output.zipInteger(UInt32(directory.count)); output.zipInteger(offset); output.zipInteger(UInt16(0))
         return output
     }
+    private static let crc32Table: [UInt32] = (0..<256).map { index in
+        var crc = UInt32(index)
+        for _ in 0..<8 {
+            crc = (crc >> 1) ^ ((crc & 1) == 0 ? 0 : 0xedb88320)
+        }
+        return crc
+    }
+
     static func crc32(_ data: Data) -> UInt32 {
         var crc: UInt32 = 0xffffffff
         for byte in data {
-            crc ^= UInt32(byte)
-            for _ in 0..<8 { crc = (crc >> 1) ^ ((crc & 1) == 0 ? 0 : 0xedb88320) }
+            let lookup = Int((crc ^ UInt32(byte)) & 0xff)
+            crc = (crc >> 8) ^ crc32Table[lookup]
         }
         return crc ^ 0xffffffff
     }

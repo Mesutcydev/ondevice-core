@@ -23,6 +23,10 @@ and intends to use semantic version tags for source releases.
   with system parental-control precedence, manual age-range check in Settings
   → Parental controls, and on-device Sensitive Content Analysis screening in
   Image Studio.
+- **Scan Files folder** button in Models → On device: finds models copied into
+  the app's Files folder (loose `.gguf` files, split GGUF shards,
+  `.aimodel`/`.aimodelc` packs and model folders, including `Documents/Inbox`)
+  and lists them as installed without duplicating multi-GB files.
 
 ### Changed
 
@@ -62,6 +66,35 @@ and intends to use semantic version tags for source releases.
 - Lens, video and omni replies stop when the device gets critically hot.
 - The local API screen, Mac connection states and app messages follow the
   chosen language.
+- App-wide audit hardening: Mac bridge pairing accepts only private, loopback,
+  link-local or `.local` hosts and blocks redirects; MCP sign-in rejects
+  metadata/issuer URLs outside the server's own origin and blocks private
+  addresses; web fetches stream with byte limits and log URLs without queries;
+  "Include peer-to-peer (AWDL)" is now off by default.
+- Age assurance fails closed in regulated regions, and the under-13 gate now
+  also covers deep links, headless Siri/App Intents requests and Share
+  Extension imports.
+- Wipe All Data now also clears bridge pairing, Local API keys, temporary
+  files, checklists, macros, recovery state and preferences; Keychain records
+  are removed completely.
+- Camera: fixed a capture-session race, recovers after interruptions, and
+  keeps Lens orientation correct. Voice: fixed audio-engine restarts,
+  transcription cancellation and playback watchdogs, and the orbs respect
+  Reduce Motion and stop holding the GPU when idle.
+- Chats save off the main thread, backup import is size-bounded, tool messages
+  stay out of Markdown exports, and pictures stay attached when a chat is
+  reopened.
+- Knowledge base and attachments: chunking always progresses, lexical search
+  is fair, imports are capped at 600k characters, and truncated attachments
+  never split a UTF-8 character.
+- Coding workspaces and GitHub: secret scanning catches unquoted secrets and
+  more token prefixes, file staging is locked, and checkpoints, conflict
+  resolution and previews are accurate.
+- Settings: removed inactive controls, unified the Thinking toggle, fixed the
+  Whisper speech-model picker fallback and the Voice Library filter reset.
+- Download Live Activities: started/ended updates are serialized and orphaned
+  activities are swept; the Downloads extension now supports iPad as well as
+  iPhone.
 
 ## [2.6.4] - 2026-12-20
 

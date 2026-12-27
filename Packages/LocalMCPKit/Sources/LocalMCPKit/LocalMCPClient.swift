@@ -1,7 +1,23 @@
 import Foundation
 
+/// Never follow redirects on local MCP requests so bearer tokens cannot leak
+/// to another origin or downgrade transport.
+private final class LocalMCPNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 /// App-Store-safe Streamable HTTP MCP client (`2025-11-25` / `2025-06-18`) for iOS 18+ and macOS 15+.
 public actor LocalMCPClient {
+    private static let maxResponseBytes = 16 * 1_024 * 1_024
+
     public let endpoint: MCPServerEndpoint
     public let bearerToken: String?
     public let clientName: String
@@ -29,10 +45,20 @@ public actor LocalMCPClient {
         self.clientVersion = clientVersion
         sessionConfiguration.requestCachePolicy = .reloadIgnoringLocalCacheData
         sessionConfiguration.urlCache = nil
+        sessionConfiguration.httpCookieStorage = nil
+        sessionConfiguration.httpShouldSetCookies = false
         if sessionConfiguration.timeoutIntervalForRequest <= 0 {
             sessionConfiguration.timeoutIntervalForRequest = 30
         }
-        self.session = URLSession(configuration: sessionConfiguration)
+        self.session = URLSession(
+            configuration: sessionConfiguration,
+            delegate: LocalMCPNoRedirectDelegate(),
+            delegateQueue: nil
+        )
+    }
+
+    deinit {
+        session.invalidateAndCancel()
     }
 
     public init(
@@ -131,7 +157,7 @@ public actor LocalMCPClient {
         let url = endpoint.baseURL.appendingPathComponent("api/v1/discovery")
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await fetchBounded(req)
         try validateHTTP(response, data: data)
         do {
             return try decoder.decode(MCPDiscoveryMetadata.self, from: data)
@@ -146,7 +172,7 @@ public actor LocalMCPClient {
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         applyAuth(to: &req)
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await fetchBounded(req)
         try validateHTTP(response, data: data)
         struct Payload: Decodable { let pending: [MCPPendingApproval] }
         do {
@@ -210,12 +236,30 @@ public actor LocalMCPClient {
         applyAuth(to: &req)
         req.httpBody = try encoder.encode(payload)
 
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await fetchBounded(req)
         let http = try validateHTTP(response, data: data)
         if let sid = http.value(forHTTPHeaderField: "Mcp-Session-Id"), !sid.isEmpty {
             sessionID = sid
         }
         return (data, http)
+    }
+
+    private func fetchBounded(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
+        if let http = response as? HTTPURLResponse,
+           http.expectedContentLength > Int64(Self.maxResponseBytes) {
+            throw MCPClientError.invalidResponse
+        }
+        var data = Data()
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            data.append(byte)
+            if data.count > Self.maxResponseBytes {
+                throw MCPClientError.invalidResponse
+            }
+        }
+        return (data, response)
     }
 
     private func applyAuth(to req: inout URLRequest) {

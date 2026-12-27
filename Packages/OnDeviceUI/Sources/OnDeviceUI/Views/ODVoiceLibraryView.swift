@@ -141,6 +141,14 @@ struct ODVoiceLibraryView: View {
         .onChange(of: store.voiceSessionPresented) { _, isPresented in
             if isPresented { stopPreviewIfNeeded() }
         }
+        .onChange(of: store.voices, initial: true) { _, voices in
+            if let language, !voices.contains(where: { $0.language == language }) {
+                self.language = nil
+            }
+            if source != .all, !voices.contains(where: \.isCloned) {
+                source = .all
+            }
+        }
         .onDisappear { stopPreviewIfNeeded() }
     }
 

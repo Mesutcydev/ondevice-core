@@ -13,6 +13,7 @@ struct MacroChainView: View {
 
     @State private var selectedMacroID: UUID?
     @State private var input: String = ""
+    @State private var runTask: Task<Void, Never>?
 
     private var selectedMacro: Macro? {
         store.macros.first { $0.id == selectedMacroID }
@@ -24,6 +25,9 @@ struct MacroChainView: View {
                     macroList
                     if let m = selectedMacro {
                         runCard(macro: m)
+                        if case .failed(let message) = runner.phase {
+                            failedCard(message: message)
+                        }
                         if !runner.intermediates.isEmpty {
                             intermediatesCard
                         }
@@ -45,6 +49,11 @@ struct MacroChainView: View {
             }
         }
         .onAppear { if selectedMacroID == nil { selectedMacroID = store.macros.first?.id } }
+        .onDisappear {
+            runTask?.cancel()
+            runTask = nil
+            runner.cancel()
+        }
     }
 
     private var header: some View {
@@ -152,7 +161,8 @@ struct MacroChainView: View {
         } else {
             let disabled = input.trimmingCharacters(in: .whitespaces).isEmpty
             Button {
-                Task { await runner.run(macro: macro, input: input) }
+                runTask?.cancel()
+                runTask = Task { await runner.run(macro: macro, input: input) }
                 HapticManager.impact(.medium)
             } label: {
                 HStack(spacing: StudioSpacing.xs) {
@@ -187,6 +197,22 @@ struct MacroChainView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            }
+            .padding(StudioSpacing.m)
+        }
+    }
+
+    @ViewBuilder
+    private func failedCard(message: String) -> some View {
+        KSection(title: "error") {
+            HStack(alignment: .top, spacing: StudioSpacing.s) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundColor(T.bad)
+                Text(message)
+                    .font(T.sans(12))
+                    .foregroundColor(T.bad)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(StudioSpacing.m)
         }

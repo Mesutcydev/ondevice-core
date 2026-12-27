@@ -12,7 +12,16 @@ struct CodingWorkspacePreview: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.odWorkspaceVisible) private var workspaceVisible
 
+    private static let previewExtensions: Set<String> = ["html", "htm", "css", "js", "mjs", "svg", "json"]
     private var file: CodingWorkspaceFile? { files.first { $0.path == activePath } }
+    private var previewContents: [String: String] {
+        Dictionary(
+            files
+                .filter { $0.path == activePath || Self.previewExtensions.contains($0.language) }
+                .map { ($0.path, $0.text) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -38,7 +47,7 @@ struct CodingWorkspacePreview: View {
                         let width = viewport == 1 ? 390.0 : viewport == 2 ? 768.0 : geometry.size.width
                         ScrollView(.horizontal) {
                             CodingPreviewWeb(
-                                contents: Dictionary(files.map { ($0.path, $0.text) }, uniquingKeysWith: { first, _ in first }),
+                                contents: previewContents,
                                 activePath: activePath,
                                 originHost: originHost
                             ) { message in
@@ -244,14 +253,28 @@ private struct CodingPreviewWeb: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: WKWebView, context: Context) {
-        guard context.coordinator.contents != contents || context.coordinator.activePath != activePath else { return }
-        context.coordinator.contents = contents; context.coordinator.activePath = activePath
-        context.coordinator.messageCount = 0
+        let pathChanged = context.coordinator.activePath != activePath
+        guard pathChanged || context.coordinator.contents != contents else { return }
+        context.coordinator.contents = contents
+        context.coordinator.activePath = activePath
         context.coordinator.scheme?.replace(contents)
-        context.coordinator.needsLoad = true
-        context.coordinator.loadIfReady()
+        context.coordinator.reloadTask?.cancel()
+        if pathChanged {
+            context.coordinator.messageCount = 0
+            context.coordinator.needsLoad = true
+            context.coordinator.loadIfReady()
+        } else {
+            context.coordinator.reloadTask = Task { @MainActor [weak coordinator = context.coordinator] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let coordinator else { return }
+                coordinator.messageCount = 0
+                coordinator.needsLoad = true
+                coordinator.loadIfReady()
+            }
+        }
     }
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.reloadTask?.cancel(); coordinator.reloadTask = nil
         uiView.stopLoading(); uiView.navigationDelegate = nil
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: "codeConsole")
         coordinator.webView = nil
@@ -266,6 +289,7 @@ private struct CodingPreviewWeb: UIViewRepresentable {
         var messageCount = 0
         var needsLoad = false
         var protectionReady = false
+        var reloadTask: Task<Void, Never>?
         init(originHost: String, onConsole: @escaping (String) -> Void) {
             self.originHost = originHost
             self.onConsole = onConsole
@@ -279,8 +303,16 @@ private struct CodingPreviewWeb: UIViewRepresentable {
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard messageCount <= 200 else { return }
             messageCount += 1
-            if messageCount == 201 { onConsole(String(localized: "Console paused after 200 messages. Edit or reload the preview to resume.")) }
-            else if let value = message.body as? String { onConsole(String(value.prefix(1_500))) }
+            if messageCount == 201 {
+                onConsole(String(localized: "Console paused after 200 messages. Edit or reload the preview to resume."))
+                return
+            }
+            guard let value = message.body as? String else { return }
+            if value.utf8.count > 1_500 {
+                onConsole(String(value.prefix(1_500)) + "… [truncated]")
+            } else {
+                onConsole(value)
+            }
         }
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

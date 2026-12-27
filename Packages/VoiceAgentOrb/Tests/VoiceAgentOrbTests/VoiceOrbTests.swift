@@ -461,3 +461,44 @@ struct VoiceOrbEnergyFieldTests {
         }
     }
 }
+
+// MARK: - Theme hashing & palette cache
+
+@Suite("Theme hashing and palette cache")
+struct VoiceOrbThemeHashTests {
+
+    @Test("Changing only a dark-mode color changes theme hash and invalidates cache")
+    func darkModeOnlyChangeInvalidatesCache() {
+        let themeA = VoiceAgentOrbTheme.default
+        var themeB = VoiceAgentOrbTheme.default
+        themeB.listening.energy.dark = .init(red: 0.99, green: 0.12, blue: 0.34)
+
+        #expect(themeA != themeB)
+        #expect(themeA.hashValue != themeB.hashValue)
+
+        var cache = VoiceOrbPaletteCache()
+        let first = cache.blend(
+            from: .listening, to: .listening, t: 1,
+            theme: themeA, colorScheme: .dark
+        )
+        let second = cache.blend(
+            from: .listening, to: .listening, t: 1,
+            theme: themeB, colorScheme: .dark
+        )
+        #expect(first.energy != second.energy)
+        // Confirm light variants stayed equal.
+        #expect(themeA.listening.energy.light == themeB.listening.energy.light)
+    }
+
+    @Test("Changing secondary palette fields updates hash")
+    func secondaryPaletteFieldsIncludedInHash() {
+        let base = VoiceAgentOrbTheme.default
+        var modified = base
+        modified.preparing.rim.dark = .init(red: 0.25, green: 0.75, blue: 0.45)
+        #expect(base.hashValue != modified.hashValue)
+
+        var labelModified = base
+        labelModified.labelColor = .init(.orange)
+        #expect(base.hashValue != labelModified.hashValue)
+    }
+}

@@ -14,8 +14,10 @@ struct AssistantStructuredAnswer: View {
     var body: some View {
         // Wrap bare component JSON once streaming settles so small models that
         // skip the ```cards fence still render native cards. Existing fences
-        // pass through verbatim.
-        let source = isStreaming ? content : AnswerComponents.fencingBareComponents(content)
+        // pass through verbatim; skip scanning when no `{` is present.
+        let source = (!isStreaming && content.contains("{"))
+            ? AnswerComponents.fencingBareComponents(content)
+            : content
         VStack(alignment: .leading, spacing: StudioSpacing.s) {
             ForEach(Array(StudioTextBlocks.parse(source).enumerated()), id: \.offset) { index, block in
                 switch block {

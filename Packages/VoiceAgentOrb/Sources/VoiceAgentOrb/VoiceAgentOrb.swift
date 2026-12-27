@@ -117,6 +117,7 @@ public struct VoiceAgentOrb: View {
         .onChange(of: reduceMotion) { _, flag in
             performancePolicy.reduceMotion = flag
             coordinator.setReducedMotion(flag, now: Self.clockNow())
+            updateRenderClock()
         }
         .onChange(of: scenePhase) { _, phase in
             performancePolicy.sceneIsActive = (phase == .active)
@@ -195,6 +196,7 @@ public struct VoiceAgentOrb: View {
         lastHandledKind = newState.kind
         VoiceOrbAccessibility.announceIfNeeded(for: newState)
         haptics.fire(for: newState.kind)
+        updateRenderClock()
     }
 
     private static func clockNow() -> Double {
@@ -202,10 +204,15 @@ public struct VoiceAgentOrb: View {
     }
 
     private func updateRenderClock() {
-        renderClock.configure(
-            interval: effectiveQuality.minimumFrameInterval ?? (1.0 / 30.0),
-            active: scenePhase == .active
-        )
+        let isStatic = reduceMotion || state.kind == .idle
+        if isStatic {
+            renderClock.renderOnceAndPause()
+        } else {
+            renderClock.configure(
+                interval: effectiveQuality.minimumFrameInterval ?? (1.0 / 30.0),
+                active: scenePhase == .active
+            )
+        }
     }
 }
 
@@ -243,11 +250,28 @@ private final class VoiceAgentOrbRenderClock: ObservableObject {
     #if os(macOS)
     nonisolated(unsafe) private var timer: Timer?
     #else
+    @MainActor
+    private final class DisplayLinkProxy: NSObject {
+        weak var owner: VoiceAgentOrbRenderClock?
+        init(owner: VoiceAgentOrbRenderClock) { self.owner = owner }
+
+        @objc func tick(_ link: CADisplayLink) {
+            owner?.tick(link)
+        }
+    }
+
     nonisolated(unsafe) private var displayLink: CADisplayLink?
+    private var displayLinkProxy: DisplayLinkProxy?
     #endif
     private var interval = 1.0 / 30.0
     private var isActive = false
     private var referenceTimeOffset = Date().timeIntervalSinceReferenceDate - CACurrentMediaTime()
+
+    func renderOnceAndPause() {
+        isActive = false
+        stopLink()
+        date = Date()
+    }
 
     func configure(interval: Double, active: Bool) {
         let intervalChanged = abs(self.interval - interval) > .ulpOfOne
@@ -275,8 +299,10 @@ private final class VoiceAgentOrbRenderClock: ObservableObject {
         #else
         referenceTimeOffset = Date().timeIntervalSinceReferenceDate - CACurrentMediaTime()
         if displayLink == nil {
-            let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            let proxy = DisplayLinkProxy(owner: self)
+            let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
             link.add(to: .main, forMode: .common)
+            displayLinkProxy = proxy
             displayLink = link
         }
         applyFrameRate()
@@ -306,22 +332,17 @@ private final class VoiceAgentOrbRenderClock: ObservableObject {
         #else
         displayLink?.invalidate()
         displayLink = nil
+        displayLinkProxy = nil
         #endif
     }
 
     #if !os(macOS)
-    @objc private func tick(_ link: CADisplayLink) {
+    private func tick(_ link: CADisplayLink) {
         guard isActive else { return }
         let frameDate = Date(
             timeIntervalSinceReferenceDate: link.targetTimestamp + referenceTimeOffset
         )
-        // Display-link callbacks can arrive inside SwiftUI's update pass.
-        // Yield once so publishing the next frame starts a fresh transaction.
-        Task { @MainActor [weak self] in
-            await Task.yield()
-            guard let self, self.isActive else { return }
-            self.date = frameDate
-        }
+        self.date = frameDate
     }
     #endif
 

@@ -26,6 +26,8 @@ struct AssistantModelPickerView: View {
     @State private var showLocalImport = false
     @State private var showApplePrivateCloudDisclosure = false
     @State private var isImporting = false
+    @State private var isScanningFiles = false
+    @State private var importError: String?
     @State private var isActivating = false
 
     init(downloadedOnly: Bool = false, allowsAPIProviders: Bool = true, allowsApplePrivateCloud: Bool = true) {
@@ -306,6 +308,11 @@ struct AssistantModelPickerView: View {
             .navigationTitle(downloadedOnly ? (allowsApplePrivateCloud ? "Chat model" : "Local model") : "Default model")
             .localModelImportFlow(isPresented: $showLocalImport) { urls in
                 Task { await importLocal(urls) }
+            }
+            .alert("Import failed", item: $importError) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { message in
+                Text(message)
             }
             .sheet(isPresented: $showApplePrivateCloudDisclosure) {
                 ApplePrivateCloudPrivacyDisclosureView {
@@ -919,40 +926,111 @@ struct AssistantModelPickerView: View {
 
     private var importSection: some View {
         KSection(title: "from_files") {
-            Button {
-                showLocalImport = true
-                HapticManager.impact(.light)
-            } label: {
-                HStack(spacing: StudioSpacing.m) {
-                    Image(systemName: "tray.and.arrow.down")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(T.good)
-                        .frame(width: 32, height: 32)
-                        .background(RoundedRectangle(cornerRadius: StudioRadius.panel)
-                            .fill(T.good.opacity(0.12)))
-                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
-                        Text("import from files")
-                            .font(T.mono(13, .semibold))
-                            .foregroundColor(T.ink)
-                        KMono(text: "load an mlx or core ai folder, or a gguf file",
-                               size: 10, color: T.ink3)
-                            .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 0) {
+                Button {
+                    showLocalImport = true
+                    HapticManager.impact(.light)
+                } label: {
+                    HStack(spacing: StudioSpacing.m) {
+                        Image(systemName: "tray.and.arrow.down")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(T.good)
+                            .frame(width: 32, height: 32)
+                            .background(RoundedRectangle(cornerRadius: StudioRadius.panel)
+                                .fill(T.good.opacity(0.12)))
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                            Text("import from files")
+                                .font(T.mono(13, .semibold))
+                                .foregroundColor(T.ink)
+                            KMono(text: "load an mlx or core ai folder, or a gguf file",
+                                   size: 10, color: T.ink3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        if isImporting {
+                            ProgressView().tint(T.good).scaleEffect(0.7)
+                        } else {
+                            Image(systemName: "chevron.right")
+                                .font(.system(.caption2))
+                                .foregroundColor(T.ink3)
+                        }
                     }
-                    Spacer()
-                    if isImporting {
-                        ProgressView().tint(T.good).scaleEffect(0.7)
-                    } else {
-                        Image(systemName: "chevron.right")
-                            .font(.system(.caption2))
-                            .foregroundColor(T.ink3)
-                    }
+                    .padding(.horizontal, StudioSpacing.m)
+                    .padding(.vertical, StudioSpacing.m)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, StudioSpacing.m)
-                .padding(.vertical, StudioSpacing.m)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .disabled(isImporting || isScanningFiles)
+
+                Divider()
+                    .padding(.horizontal, StudioSpacing.m)
+
+                Button {
+                    HapticManager.impact(.light)
+                    Task { await scanFilesFolder() }
+                } label: {
+                    HStack(spacing: StudioSpacing.m) {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(T.good)
+                            .frame(width: 32, height: 32)
+                            .background(RoundedRectangle(cornerRadius: StudioRadius.panel)
+                                .fill(T.good.opacity(0.12)))
+                        VStack(alignment: .leading, spacing: StudioSpacing.xs) {
+                            Text(isScanningFiles ? "scanning files…" : "scan files folder")
+                                .font(T.mono(13, .semibold))
+                                .foregroundColor(T.ink)
+                            KMono(text: isScanningFiles
+                                  ? "checking copied models on this device"
+                                  : "detect models copied into files",
+                                   size: 10, color: T.ink3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        if isScanningFiles {
+                            ProgressView().tint(T.good).scaleEffect(0.7)
+                        } else {
+                            Image(systemName: "chevron.right")
+                                .font(.system(.caption2))
+                                .foregroundColor(T.ink3)
+                        }
+                    }
+                    .padding(.horizontal, StudioSpacing.m)
+                    .padding(.vertical, StudioSpacing.m)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isImporting || isScanningFiles)
             }
-            .buttonStyle(.plain)
-            .disabled(isImporting)
+        }
+    }
+
+    private func scanFilesFolder() async {
+        guard !isScanningFiles && !isImporting else { return }
+        isScanningFiles = true
+        defer { isScanningFiles = false }
+        let result = await LocalModelImportService.shared.scanFilesFolder()
+        ODBridge.shared.refresh()
+        if result.totalAdded == 1 {
+            ToastCenter.shared.success("Found \(result.allAddedNames[0])",
+                                       detail: "Available under On device.")
+            HapticManager.impact(.medium)
+        } else if result.totalAdded > 1 {
+            let preview = result.allAddedNames.prefix(3).joined(separator: ", ")
+            ToastCenter.shared.success("Found \(result.totalAdded) models",
+                                       detail: preview)
+            HapticManager.impact(.medium)
+        }
+        if !result.failures.isEmpty {
+            importError = result.failures.count == 1
+                ? result.failures[0].reason
+                : result.failures.map { "• \($0.name): \($0.reason)" }.joined(separator: "\n")
+        } else if result.totalAdded == 0 {
+            let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Token AI"
+            ToastCenter.shared.info(
+                "No new models found",
+                detail: "Copy a model folder or .gguf file to Files › On My iPhone › \(appName), then scan again."
+            )
         }
     }
 

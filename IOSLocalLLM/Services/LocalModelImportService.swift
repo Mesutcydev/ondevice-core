@@ -21,12 +21,34 @@ final class LocalModelImportService: ObservableObject {
 
     private init() {}
 
+    /// Summary returned by an explicit "Scan Files folder" pass.
+    struct LocalModelScanResult: Equatable {
+        struct Failure: Equatable {
+            let name: String
+            let reason: String
+        }
+        var importedNames: [String] = []
+        var discoveredNames: [String] = []
+        var failures: [Failure] = []
+        var totalAdded: Int { importedNames.count + discoveredNames.count }
+        var allAddedNames: [String] { importedNames + discoveredNames }
+    }
+
     /// Documents subfolders the app manages itself. Never offered for import
     /// and never consumed after one.
     private static let managedDocumentsFolders: Set<String> = [
         "HFModels", "huggingface", "GGUFModels", "FastVLMModels", "LLMModels",
         "Edge0Models", "WhisperModels", "VoiceModels", "BundledVoiceModels"
     ]
+
+    private static let managedImportRoots: [String] = [
+        "HFModels", "LLMModels", "GGUFModels"
+    ]
+
+    private static func isBareCoreAIArtifact(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        return ext == "aimodel" || ext == "aimodelc"
+    }
 
     private static func sanitizeImportFolderName(_ raw: String) -> String {
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
@@ -46,40 +68,122 @@ final class LocalModelImportService: ObservableObject {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
 
-    /// Model folders and GGUF files the user placed in On My iPhone ›
-    /// TokenAI (or that arrived in its Inbox). Importing these needs no
+    /// Model folders and GGUF/Core AI files the user placed in On My iPhone ›
+    /// Token AI (or that arrived in its Inbox). Importing these needs no
     /// document picker, so it keeps working on re-signed sideload installs
     /// where Files silently refuses open-in-place folder access.
-    static func documentsCandidates() -> [URL] {
+    static func documentsCandidates(in baseDocuments: URL? = nil) -> [URL] {
         let fm = FileManager.default
-        let docs = documentsDirectory
+        let docs = baseDocuments ?? documentsDirectory
         let roots = [docs, docs.appendingPathComponent("Inbox", isDirectory: true)]
         func entries(of dir: URL) -> [URL] {
             (try? fm.contentsOfDirectory(
-                at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles
+                at: dir,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                options: .skipsHiddenFiles
             )) ?? []
         }
         func isDirectory(_ url: URL) -> Bool {
             (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
         }
+        func isSymbolicLink(_ url: URL) -> Bool {
+            (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+        }
         var results: [URL] = []
-        // List model roots themselves, one level into a wrapper folder, so each
-        // model in a "Models" folder is its own choice.
+        // List model roots themselves, up to two levels into wrapper folders,
+        // so each model in a nested folder is its own choice.
         func consider(_ dir: URL, depth: Int) {
-            if isModelRoot(dir) || (try? CoreAIModelStore.resolvePackRoot(from: dir)) != nil {
+            if isSymbolicLink(dir) { return }
+            if isBareCoreAIArtifact(dir)
+                || isModelRoot(dir)
+                || (try? CoreAIModelStore.resolvePackRoot(from: dir)) != nil {
                 results.append(dir)
             } else if depth > 0 {
-                entries(of: dir).filter(isDirectory).forEach { consider($0, depth: depth - 1) }
+                for child in entries(of: dir) where !isIgnoredImportEntry(child.lastPathComponent)
+                    && !isSymbolicLink(child) {
+                    if isDirectory(child) {
+                        consider(child, depth: depth - 1)
+                    } else if child.pathExtension.lowercased() == "gguf",
+                              GGUFFileClassifier.isValidStandaloneLLM(child) {
+                        results.append(child)
+                    } else if isBareCoreAIArtifact(child) {
+                        results.append(child)
+                    }
+                }
             }
         }
         for root in roots {
             for entry in entries(of: root) where !managedDocumentsFolders.contains(entry.lastPathComponent)
                 && entry.lastPathComponent != "Inbox"
-                && !isIgnoredImportEntry(entry.lastPathComponent) {
+                && !isIgnoredImportEntry(entry.lastPathComponent)
+                && !isSymbolicLink(entry) {
                 if isDirectory(entry) {
-                    consider(entry, depth: 1)
+                    consider(entry, depth: 2)
                 } else if entry.pathExtension.lowercased() == "gguf",
                           GGUFFileClassifier.isValidStandaloneLLM(entry) {
+                    results.append(entry)
+                } else if isBareCoreAIArtifact(entry) {
+                    results.append(entry)
+                }
+            }
+        }
+        return results.sorted {
+            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        }
+    }
+
+    /// Loose model files copied directly into `HFModels/`, `LLMModels/`, or
+    /// `GGUFModels/`, plus unregistered model folders placed in `GGUFModels/`
+    /// (which runtime loaders do not probe directly).
+    static func managedLooseImportCandidates(in baseDocuments: URL? = nil) -> [URL] {
+        let fm = FileManager.default
+        let docs = baseDocuments ?? documentsDirectory
+        func entries(of dir: URL) -> [URL] {
+            (try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                options: .skipsHiddenFiles
+            )) ?? []
+        }
+        func isDirectory(_ url: URL) -> Bool {
+            (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }
+        func isSymbolicLink(_ url: URL) -> Bool {
+            (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+        }
+        var results: [URL] = []
+        for rootName in managedImportRoots {
+            let root = docs.appendingPathComponent(rootName, isDirectory: true)
+            for entry in entries(of: root) where !isIgnoredImportEntry(entry.lastPathComponent)
+                && !isSymbolicLink(entry) {
+                if isDirectory(entry) {
+                    if isBareCoreAIArtifact(entry) {
+                        results.append(entry)
+                    } else if rootName == "GGUFModels" {
+                        if isModelRoot(entry)
+                            || (try? CoreAIModelStore.resolvePackRoot(from: entry)) != nil {
+                            results.append(entry)
+                        } else {
+                            for child in entries(of: entry) where !isIgnoredImportEntry(child.lastPathComponent)
+                                && !isSymbolicLink(child) {
+                                if isDirectory(child),
+                                   isBareCoreAIArtifact(child)
+                                    || isModelRoot(child)
+                                    || (try? CoreAIModelStore.resolvePackRoot(from: child)) != nil {
+                                    results.append(child)
+                                } else if !isDirectory(child),
+                                          (child.pathExtension.lowercased() == "gguf"
+                                              && GGUFFileClassifier.isValidStandaloneLLM(child))
+                                              || isBareCoreAIArtifact(child) {
+                                    results.append(child)
+                                }
+                            }
+                        }
+                    }
+                } else if entry.pathExtension.lowercased() == "gguf",
+                          GGUFFileClassifier.isValidStandaloneLLM(entry) {
+                    results.append(entry)
+                } else if isBareCoreAIArtifact(entry) {
                     results.append(entry)
                 }
             }
@@ -90,18 +194,29 @@ final class LocalModelImportService: ObservableObject {
     }
 
     /// True for sources that are already app-owned copies: the system
-    /// picker's temporary copy, or an item in the app's Documents outside the
-    /// managed model folders. When an import uses the whole source, it is
+    /// picker's temporary copy, an item in the app's Documents outside the
+    /// managed model folders, a loose `.gguf`/`.aimodel`/`.aimodelc` artifact
+    /// directly inside `HFModels`/`LLMModels`/`GGUFModels`, or any entry
+    /// inside `GGUFModels`. When an import uses the whole source, it is
     /// removed afterwards so a multi-GB model isn't kept twice (the in-sandbox
     /// copy is an APFS clone).
-    private static func ownsSource(_ url: URL) -> Bool {
+    static func ownsSource(_ url: URL, baseDocuments: URL? = nil) -> Bool {
         let path = url.resolvingSymlinksInPath().standardizedFileURL.path
         let tmp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL.path
         if path.hasPrefix(tmp + "/") { return true }
-        let docs = documentsDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        let docs = (baseDocuments ?? documentsDirectory).resolvingSymlinksInPath().standardizedFileURL.path
         guard path.hasPrefix(docs + "/") else { return false }
-        let top = path.dropFirst(docs.count + 1).split(separator: "/").first.map(String.init) ?? ""
-        return !managedDocumentsFolders.contains(top)
+        let relative = String(path.dropFirst(docs.count + 1))
+        let components = relative.split(separator: "/").map(String.init)
+        guard let top = components.first else { return false }
+        if !managedDocumentsFolders.contains(top) { return true }
+        if top == "GGUFModels" && components.count >= 2 { return true }
+        if managedImportRoots.contains(top) && components.count == 2 {
+            let ext = url.pathExtension.lowercased()
+            if ext == "aimodel" || ext == "aimodelc" { return true }
+            if ext == "gguf" && !isLikelyDirectory(url) { return true }
+        }
+        return false
     }
 
     /// Imports a folder or file chosen from Files or `documentsCandidates()`.
@@ -112,7 +227,7 @@ final class LocalModelImportService: ObservableObject {
     /// Copy-mode multi-selection supplies one temporary URL per file. Flat
     /// MLX/Edge0 folders can be rebuilt without an open-in-place folder grant.
     /// Returns a local id, a curated Edge0 preset id, or a Core AI selection id.
-    func importModel(from urls: [URL]) async throws -> String {
+    func importModel(from urls: [URL], suppressToast: Bool = false) async throws -> String {
         guard !urls.isEmpty else {
             throw Self.importError("Choose at least one model file.", code: -5)
         }
@@ -166,16 +281,33 @@ final class LocalModelImportService: ObservableObject {
             usableURLs = urls
         }
 
-        let first = usableURLs[0]
-        let multipleFiles = usableURLs.count > 1
-        let ownsSource = !multipleFiles && Self.ownsSource(first)
+        var first = usableURLs[0]
+        var effectiveURLs = usableURLs
+        var autoGatheredShards = false
+        if usableURLs.count == 1,
+           !Self.isLikelyDirectory(first),
+           first.pathExtension.lowercased() == "gguf",
+           Self.ownsSource(first),
+           let splitInfo = GGUFFileClassifier.splitInfo(for: first.lastPathComponent) {
+            let shards = LocalModelFileValidator.ggufShards(for: first)
+            if shards.count > 1 {
+                effectiveURLs = shards
+                first = shards[0]
+                autoGatheredShards = true
+            }
+            _ = splitInfo
+        }
+        let multipleFiles = effectiveURLs.count > 1
+        let ownsSource = autoGatheredShards || (!multipleFiles && Self.ownsSource(first))
 
         // Destination under Documents/HFModels/local_<name>. Detect directories
         // without truncating dotted folder names (e.g. "Qwen3.5-9B",
         // "Bonsai-2.5") even before a File Provider materializes the folder.
         let sourceIsDirectory = !multipleFiles && Self.isLikelyDirectory(first)
-        let rawName = multipleFiles
-            ? (Self.metadataName(forFiles: usableURLs) ?? "Imported-model")
+        let rawName = autoGatheredShards
+            ? (GGUFFileClassifier.splitInfo(for: first.lastPathComponent)?.stem ?? first.deletingPathExtension().lastPathComponent)
+            : multipleFiles
+            ? (Self.metadataName(forFiles: effectiveURLs) ?? "Imported-model")
             : sourceIsDirectory
             ? first.lastPathComponent
             : first.deletingPathExtension().lastPathComponent
@@ -198,7 +330,7 @@ final class LocalModelImportService: ObservableObject {
         // external USB-C drives and File Providers materialize cleanly without
         // blocking the UI.
         if multipleFiles {
-            try await copySelectedFiles(usableURLs, cleanedName: cleaned, to: dest)
+            try await copySelectedFiles(effectiveURLs, cleanedName: cleaned, to: dest)
         } else {
             let source = first
             let destination = dest
@@ -250,21 +382,36 @@ final class LocalModelImportService: ObservableObject {
             }
         }
 
-        // Core AI packs install through their own store, not HFModels.
-        if let packRoot = try? CoreAIModelStore.resolvePackRoot(from: dest) {
+        // Core AI packs (and bare .aimodel/.aimodelc artifacts) install through
+        // their own store, not HFModels.
+        let singleBareCoreAI = usableURLs.count == 1 && Self.isBareCoreAIArtifact(usableURLs[0])
+        let resolvedCoreAIRoot = try? CoreAIModelStore.resolvePackRoot(from: dest)
+        if resolvedCoreAIRoot != nil || singleBareCoreAI {
             defer { try? FileManager.default.removeItem(at: dest) }
-            let manifest = try CoreAIModelStore.shared.importModel(from: dest)
-            if ownsSource, packRoot.standardizedFileURL == dest.standardizedFileURL {
-                try? FileManager.default.removeItem(at: first)
+            let importTarget: URL
+            if singleBareCoreAI && !sourceIsDirectory {
+                importTarget = dest.appendingPathComponent(first.lastPathComponent)
+            } else {
+                importTarget = dest
             }
-            ToastCenter.shared.success("Imported \(manifest.displayName)",
-                                        detail: "Available in Models.")
+            let manifest = try CoreAIModelStore.shared.importModel(from: importTarget)
+            if ownsSource {
+                Self.cleanupImportedCoreAISource(
+                    original: first,
+                    dest: dest,
+                    resolvedPackRoot: resolvedCoreAIRoot
+                )
+            }
+            if !suppressToast {
+                ToastCenter.shared.success("Imported \(manifest.displayName)",
+                                            detail: "Available in Models.")
+            }
             return CoreAIInstalledModel.assistantSelectionID(for: manifest.id)
         }
 
         // Only a source that is itself the model root is fully consumed;
         // a wrapper may hold other models the user still wants.
-        let consumesSource = ownsSource && Self.isModelRoot(dest)
+        let consumesSource = ownsSource && (autoGatheredShards || Self.isModelRoot(dest))
 
         // Users often share a model as a folder that contains the actual
         // model directory one level down (e.g. AirDrop / zip re-wrapping adds
@@ -293,9 +440,15 @@ final class LocalModelImportService: ObservableObject {
                 let presetID = try await adoptValidatedEdge0(
                     at: dest, family: family, previousRepoID: nil
                 )
-                if consumesSource { try? FileManager.default.removeItem(at: first) }
-                ToastCenter.shared.success("Imported \(family.displayName)",
-                                            detail: "Available in Assistant.")
+                if consumesSource {
+                    for src in (autoGatheredShards ? effectiveURLs : [first]) where Self.ownsSource(src) {
+                        try? FileManager.default.removeItem(at: src)
+                    }
+                }
+                if !suppressToast {
+                    ToastCenter.shared.success("Imported \(family.displayName)",
+                                                detail: "Available in Assistant.")
+                }
                 return presetID
             } catch {
                 try? FileManager.default.removeItem(at: dest)
@@ -377,14 +530,133 @@ final class LocalModelImportService: ObservableObject {
            record.validationState.isActivatable {
             InstalledModelRegistry.shared.register(record)
         }
-        if consumesSource { try? FileManager.default.removeItem(at: first) }
+        if consumesSource {
+            for src in (autoGatheredShards ? effectiveURLs : [first]) where Self.ownsSource(src) {
+                try? FileManager.default.removeItem(at: src)
+            }
+        }
 
-        ToastCenter.shared.success("Imported \(cleaned)",
-                                    detail: "Available in the model picker.")
+        if !suppressToast {
+            ToastCenter.shared.success("Imported \(cleaned)",
+                                        detail: "Available in the model picker.")
+        }
         return repoID
     }
 
+    /// Scans the app's Files folder (`Documents/`, `Documents/Inbox/`) and
+    /// managed roots (`HFModels/`, `LLMModels/`, `GGUFModels/`), imports any
+    /// newly copied models, rescans local storage, and reports what was added.
+    func scanFilesFolder() async -> LocalModelScanResult {
+        var result = LocalModelScanResult()
+        let beforeReadyIDs = Set(
+            ModelDownloadCenter.shared.models.filter(\.isReady).map(\.id)
+                + CoreAIModelStore.shared.installations.map(\.assistantSelectionID)
+        )
+
+        var seenPaths = Set<String>()
+        let candidates = (Self.documentsCandidates() + Self.managedLooseImportCandidates()).filter {
+            seenPaths.insert(ModelStoragePaths.normalizedComparisonPath($0.path)).inserted
+        }
+
+        var importedIDs = Set<String>()
+        for candidate in candidates {
+            do {
+                let id = try await importModel(from: [candidate], suppressToast: true)
+                importedIDs.insert(id)
+                let displayName =
+                    CoreAIModelStore.shared.installedModel(id: id)?.manifest.displayName
+                    ?? ModelDownloadCenter.shared.models.first {
+                        $0.id == id || $0.sourceRepoID == id
+                    }?.displayName
+                    ?? candidate.deletingPathExtension().lastPathComponent
+                result.importedNames.append(displayName)
+            } catch {
+                result.failures.append(
+                    .init(name: candidate.lastPathComponent, reason: error.localizedDescription)
+                )
+            }
+        }
+
+        await ModelDownloadCenter.shared.rescanLocalStorage()
+        CoreAIModelStore.shared.refresh()
+
+        let currentReadyModels = ModelDownloadCenter.shared.models.filter(\.isReady)
+        for model in currentReadyModels where !beforeReadyIDs.contains(model.id) && !importedIDs.contains(model.id) {
+            result.discoveredNames.append(model.displayName)
+        }
+        for pack in CoreAIModelStore.shared.installations {
+            let selectionID = pack.assistantSelectionID
+            if !beforeReadyIDs.contains(selectionID) && !importedIDs.contains(selectionID) {
+                result.discoveredNames.append(pack.manifest.displayName)
+            }
+        }
+
+        LocalModelRegistry.invalidateMemoryMetadataCache()
+        MemoryAdvisor.invalidateFootprintCache()
+        return result
+    }
+
     // MARK: - Helpers
+
+    /// Removes the app-owned source of a Core AI import once installed.
+    /// Deletes the wrapper folder too when it holds only this pack (for
+    /// example `MyPack/ios/...` or `MyPack/resources/...`) so subsequent scans
+    /// do not re-import it; otherwise removes just the consumed pack subtree.
+    private static func cleanupImportedCoreAISource(
+        original: URL,
+        dest: URL,
+        resolvedPackRoot: URL?
+    ) {
+        let fm = FileManager.default
+        guard let packRoot = resolvedPackRoot else {
+            try? fm.removeItem(at: original)
+            return
+        }
+        let stdDest = dest.standardizedFileURL.path
+        let stdPack = packRoot.standardizedFileURL.path
+        if stdPack == stdDest {
+            try? fm.removeItem(at: original)
+            return
+        }
+        guard stdPack.hasPrefix(stdDest + "/") else { return }
+        let relative = String(stdPack.dropFirst(stdDest.count + 1))
+        let originalPackURL = original.appendingPathComponent(relative, isDirectory: true)
+        let originalPackPath = originalPackURL.standardizedFileURL.path
+
+        // Check whether any other model root exists inside `original` outside
+        // `originalPackURL`. If none exists, delete the whole wrapper folder.
+        var hasOtherModel = false
+        if let enumerator = fm.enumerator(
+            at: original,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let item as URL in enumerator {
+                let itemPath = item.standardizedFileURL.path
+                if itemPath == originalPackPath || itemPath.hasPrefix(originalPackPath + "/") {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if vals?.isSymbolicLink == true { continue }
+                if vals?.isDirectory == true {
+                    if isBareCoreAIArtifact(item) || isModelRoot(item) {
+                        hasOtherModel = true
+                        break
+                    }
+                } else if isBareCoreAIArtifact(item)
+                    || (item.pathExtension.lowercased() == "gguf" && GGUFFileClassifier.isValidStandaloneLLM(item)) {
+                    hasOtherModel = true
+                    break
+                }
+            }
+        }
+        if hasOtherModel {
+            try? fm.removeItem(at: originalPackURL)
+        } else {
+            try? fm.removeItem(at: original)
+        }
+    }
 
     nonisolated static func importError(_ message: String, code: Int) -> NSError {
         NSError(domain: "LocalImport", code: code,

@@ -154,21 +154,40 @@ final class HFTokenStore: ObservableObject {
     // decide whether to save based on the result.
 
     /// Validate `token` against the HF API. Returns username on
-    /// success, nil otherwise. 10-second timeout.
+    /// success, nil otherwise. 10-second timeout. Uses an ephemeral,
+    /// non-redirecting session so the bearer token cannot leak cross-origin.
     func validate(_ token: String) async -> String? {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let url = URL(string: "https://huggingface.co/api/whoami-v2") else {
             return nil
         }
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.httpMethod = "GET"
         req.setValue("Bearer \(trimmed)", forHTTPHeaderField: "Authorization")
-        req.timeoutInterval = 10
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.urlCache = nil
+        cfg.httpCookieStorage = nil
+        cfg.httpShouldSetCookies = false
+        cfg.timeoutIntervalForRequest = 10
+        cfg.timeoutIntervalForResource = 15
+        let session = URLSession(configuration: cfg, delegate: HFNoRedirectDelegate(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (bytes, resp) = try await session.bytes(for: req)
+            defer { bytes.task.cancel() }
             guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
                 return nil
+            }
+            let maxBytes = 1_048_576
+            if http.expectedContentLength > Int64(maxBytes) { return nil }
+            var data = Data()
+            for try await byte in bytes {
+                try Task.checkCancellation()
+                data.append(byte)
+                if data.count > maxBytes { return nil }
             }
             let json: [String: Any]
             do {
@@ -304,5 +323,17 @@ enum HFAuthError: LocalizedError {
         case .tokenRejected(let r):
             return "Your Hugging Face token doesn't have access to \(r). Check the token or visit the repo to accept terms."
         }
+    }
+}
+
+/// Refuses HTTP redirects during token validation so the Hugging Face bearer
+/// token cannot be forwarded to another host.
+private final class HFNoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession,
+                    task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

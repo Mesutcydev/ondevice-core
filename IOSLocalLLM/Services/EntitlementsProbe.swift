@@ -345,30 +345,40 @@ enum EntitlementsProbe {
               let data = try? Data(contentsOf: executable, options: .mappedIfSafe) else {
             return [:]
         }
+        return extractEntitlements(from: data)
+    }
 
-        // Code-signing blobs are big-endian; some producers have been seen
-        // writing the reversed order, so both are tried. Search the mapped
-        // Data directly via `range(of:in:)` to avoid copying tens of MB of
-        // executable pages into a dirty heap `[UInt8]` buffer.
-        for magic in [Data([0xfa, 0xde, 0x71, 0x71]), Data([0x71, 0x71, 0xde, 0xfa])] {
-            var searchStart = data.startIndex
-            while let match = data.range(of: magic, options: [], in: searchStart..<data.endIndex) {
-                let headerEnd = data.index(match.lowerBound, offsetBy: 8, limitedBy: data.endIndex)
-                guard let headerEnd else { break }
+    /// Reads the `CS_ENTITLEMENTS` blob from a Mach-O or fat binary. Prefers
+    /// the current CPU architecture slice when parsing universal binaries, and
+    /// decodes the blob length using the endianness matching the matched magic.
+    static func extractEntitlements(from data: Data) -> [String: Any] {
+        if let slice = preferredFatSliceRange(in: data),
+           let plist = extractEntitlements(in: data[slice]) {
+            return plist
+        }
+        return extractEntitlements(in: data[data.startIndex..<data.endIndex]) ?? [:]
+    }
 
-                let lenOffset = match.upperBound
-                let length = Int(
-                    UInt32(data[lenOffset]) << 24
-                    | UInt32(data[data.index(lenOffset, offsetBy: 1)]) << 16
-                    | UInt32(data[data.index(lenOffset, offsetBy: 2)]) << 8
-                    | UInt32(data[data.index(lenOffset, offsetBy: 3)])
-                )
+    private static func extractEntitlements(in slice: Data.SubSequence) -> [String: Any]? {
+        // Code-signing blobs are big-endian (`0xfade7171`); reversed magic
+        // (`0x7171defa`) carries a little-endian length.
+        let magics: [(bytes: Data, bigEndian: Bool)] = [
+            (Data([0xfa, 0xde, 0x71, 0x71]), true),
+            (Data([0x71, 0x71, 0xde, 0xfa]), false),
+        ]
+        for (magic, bigEndian) in magics {
+            var searchStart = slice.startIndex
+            while let match = slice.range(of: magic, options: [], in: searchStart..<slice.endIndex) {
+                guard let headerEnd = slice.index(match.lowerBound, offsetBy: 8, limitedBy: slice.endIndex) else {
+                    break
+                }
+                let rawLength = readUInt32(slice, at: match.upperBound, bigEndian: bigEndian)
+                let length = Int(rawLength)
 
-                // Blob length includes the 8-byte header; sanity-bound it before
-                // slicing.
+                // Blob length includes the 8-byte header; sanity-bound it before slicing.
                 if length > 8, length <= 1 << 20,
-                   let blobEnd = data.index(match.lowerBound, offsetBy: length, limitedBy: data.endIndex) {
-                    let payload = data[headerEnd..<blobEnd]
+                   let blobEnd = slice.index(match.lowerBound, offsetBy: length, limitedBy: slice.endIndex) {
+                    let payload = slice[headerEnd..<blobEnd]
                     if let plist = try? PropertyListSerialization.propertyList(
                         from: payload, options: [], format: nil
                     ) as? [String: Any], !plist.isEmpty {
@@ -378,6 +388,73 @@ enum EntitlementsProbe {
                 searchStart = match.upperBound
             }
         }
-        return [:]
+        return nil
+    }
+
+    /// Locates the current architecture's slice in a Mach-O universal binary.
+    private static func preferredFatSliceRange(in data: Data) -> Range<Data.Index>? {
+        guard data.count >= 8 else { return nil }
+        let headerMagic = readUInt32(data[data.startIndex..<data.endIndex], at: data.startIndex, bigEndian: true)
+        let isFat32 = headerMagic == 0xcafebabe
+        let isFat64 = headerMagic == 0xcafebabf
+        guard isFat32 || isFat64 else { return nil }
+
+        let nfatArch = Int(readUInt32(data[data.startIndex..<data.endIndex], at: data.index(data.startIndex, offsetBy: 4), bigEndian: true))
+        guard nfatArch > 0, nfatArch <= 16 else { return nil }
+
+        #if arch(arm64)
+        let preferredCPUType: UInt32 = 0x0100_000c // CPU_TYPE_ARM64
+        #elseif arch(x86_64)
+        let preferredCPUType: UInt32 = 0x0100_0007 // CPU_TYPE_X86_64
+        #else
+        let preferredCPUType: UInt32 = 0x0100_000c
+        #endif
+
+        let entrySize = isFat64 ? 32 : 20
+        var fallback: Range<Data.Index>?
+        for i in 0..<nfatArch {
+            let entryStartOffset = 8 + i * entrySize
+            guard entryStartOffset + entrySize <= data.count else { break }
+            let entryStart = data.index(data.startIndex, offsetBy: entryStartOffset)
+            let cpuType = readUInt32(data[data.startIndex..<data.endIndex], at: entryStart, bigEndian: true)
+            let sliceOffset: UInt64
+            let sliceSize: UInt64
+            if isFat64 {
+                sliceOffset = readUInt64(data, at: data.index(entryStart, offsetBy: 8), bigEndian: true)
+                sliceSize = readUInt64(data, at: data.index(entryStart, offsetBy: 16), bigEndian: true)
+            } else {
+                sliceOffset = UInt64(readUInt32(data[data.startIndex..<data.endIndex], at: data.index(entryStart, offsetBy: 8), bigEndian: true))
+                sliceSize = UInt64(readUInt32(data[data.startIndex..<data.endIndex], at: data.index(entryStart, offsetBy: 12), bigEndian: true))
+            }
+            guard sliceSize > 0,
+                  sliceOffset <= UInt64(data.count),
+                  sliceSize <= UInt64(data.count) - sliceOffset else { continue }
+            let start = data.index(data.startIndex, offsetBy: Int(sliceOffset))
+            let end = data.index(start, offsetBy: Int(sliceSize))
+            let range = start..<end
+            if cpuType == preferredCPUType {
+                return range
+            }
+            if fallback == nil {
+                fallback = range
+            }
+        }
+        return fallback
+    }
+
+    private static func readUInt32(_ bytes: Data.SubSequence, at offset: Data.Index, bigEndian: Bool) -> UInt32 {
+        let b0 = UInt32(bytes[offset])
+        let b1 = UInt32(bytes[bytes.index(offset, offsetBy: 1)])
+        let b2 = UInt32(bytes[bytes.index(offset, offsetBy: 2)])
+        let b3 = UInt32(bytes[bytes.index(offset, offsetBy: 3)])
+        return bigEndian
+            ? (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+            : b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    }
+
+    private static func readUInt64(_ bytes: Data, at offset: Data.Index, bigEndian: Bool) -> UInt64 {
+        let hi = UInt64(readUInt32(bytes[bytes.startIndex..<bytes.endIndex], at: offset, bigEndian: bigEndian))
+        let lo = UInt64(readUInt32(bytes[bytes.startIndex..<bytes.endIndex], at: bytes.index(offset, offsetBy: 4), bigEndian: bigEndian))
+        return bigEndian ? (hi << 32) | lo : hi | (lo << 32)
     }
 }

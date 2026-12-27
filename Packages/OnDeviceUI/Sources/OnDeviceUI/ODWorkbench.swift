@@ -538,7 +538,7 @@ private struct ODPrimaryWorkspace: View {
                         ODWorkspaceBottomBar { EmptyView() }
                     }
                 }
-                .environment(\.odWorkspaceVisible, store.selectedTab == destination && !store.conversationsPresented && !store.voiceSessionPresented && !store.lensResultPresented && store.secondaryRoute == nil)
+                .environment(\.odWorkspaceVisible, store.selectedTab == destination && !store.conversationsPresented && !store.voiceSessionPresented && !store.lensResultPresented && store.secondaryRoute == nil && !store.voiceSessionReturnPending)
                 .animation(ODMotion.resolve(ODMotion.fade, reduceMotion: reduceMotion)) { $0.opacity(store.selectedTab == destination ? 1 : 0) }
                 .allowsHitTesting(store.selectedTab == destination)
                 .accessibilityHidden(store.selectedTab != destination)

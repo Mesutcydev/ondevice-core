@@ -46,6 +46,14 @@ final class BridgeIdentity {
         guard identity != nil else { throw BridgeIdentityError.identityNotFound }
     }
 
+    /// Removes the bridge TLS certificate and private key from Keychain and
+    /// clears the cached in-memory identity and fingerprint.
+    func resetIdentity() {
+        purge()
+        identity = nil
+        fingerprint = ""
+    }
+
     // MARK: - Key Generation
 
     private func generatePrivateKey() throws -> SecKey {

@@ -16,6 +16,7 @@ struct VoiceConversationView: View {
     @State private var showVoiceValidation = false
     @State private var standalonePlayback = false
     @State private var playbackWait: Task<Void, Never>?
+    @State private var routeObserverToken: UUID?
     private let playback = SpeechPlaybackCoordinator.shared
 
     private var canReplay: Bool {
@@ -27,9 +28,15 @@ struct VoiceConversationView: View {
             .task {
                 if startOnAppear { _ = await conv.start() }
                 bridge.refresh()
-                routeManager.startObserving()
+                if routeObserverToken == nil {
+                    routeObserverToken = routeManager.startObserving()
+                }
             }
             .onDisappear {
+                if let token = routeObserverToken {
+                    routeManager.stopObserving(token: token)
+                    routeObserverToken = nil
+                }
                 playbackWait?.cancel()
                 // A replay temporarily owns the audio route. Release it before
                 // the view goes away, including when the session is minimized.

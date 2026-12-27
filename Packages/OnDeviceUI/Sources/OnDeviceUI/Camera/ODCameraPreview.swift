@@ -19,7 +19,9 @@ public struct ODCameraPreview: UIViewRepresentable {
         view.previewLayer.videoGravity = .resizeAspectFill
         view.previewLayer.session = session
         view.isAccessibilityElement = true
-        view.accessibilityLabel = "Camera preview"
+        var label = ODLocalizedString("Camera preview")
+        label.locale = context.environment.locale
+        view.accessibilityLabel = String(localized: label)
         return view
     }
 
@@ -27,6 +29,9 @@ public struct ODCameraPreview: UIViewRepresentable {
         if uiView.previewLayer.session !== session {
             uiView.previewLayer.session = session
         }
+        var label = ODLocalizedString("Camera preview")
+        label.locale = context.environment.locale
+        uiView.accessibilityLabel = String(localized: label)
     }
 
     public static func dismantleUIView(_ uiView: PreviewSurface, coordinator: ()) {

@@ -8,21 +8,10 @@ import Combine
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
-    // Camera / YOLO
-    @AppStorage("yoloConfidenceThreshold") var yoloConfidenceThreshold: Double = 0.75
-    @AppStorage("autoCaptureEnabled")      var autoCaptureEnabled: Bool = true
-    @AppStorage("maxDetections")           var maxDetections: Int = 3
-
     // Models
     @AppStorage("fastVLMEnabled")          var fastVLMEnabled: Bool = true
 
     // MARK: - Smart / adjustable model handling
-    /// When ON (default), model loads predicted to exceed this device's
-    /// memory are refused up-front to prevent OOM crashes. When OFF, the
-    /// conservative physical-RAM heuristic is relaxed (the app still blocks
-    /// loads that exceed the hard per-process ceiling, since those are a
-    /// near-certain crash). Lets power users try borderline models.
-    @AppStorage("strictMemoryGate")        var strictMemoryGate: Bool = true
     /// Edge / developer mode for model suggestions and loading. OFF by default:
     /// a normal user only ever sees models that comfortably fit this device
     /// (full load-spike reserve kept), so they can't hit an OOM crash or an
@@ -40,11 +29,6 @@ final class AppSettings: ObservableObject {
     /// rotating/recurrent, vision, Core AI, GGUF, and Edge0 paths are unchanged.
     @AppStorage(MLXAssistantKVCachePolicy.preferenceKey)
     var assistantTurboQuantEnabled: Bool = false
-    /// Max total seconds a model load may run before the watchdog auto-cancels
-    /// it (reusing the same safe path as the Stop button). 0 disables the
-    /// watchdog. Default 10 minutes — long enough for a multi-GB cold download
-    /// on a slow connection, short enough to recover from a truly stuck load.
-    @AppStorage("modelLoadTimeoutSeconds") var modelLoadTimeoutSeconds: Int = 600
 
     // Assistant
     @AppStorage("assistantThinking")       var assistantThinking: Bool = false  // Qwen3 /think mode
@@ -92,14 +76,7 @@ final class AppSettings: ObservableObject {
     /// When ON, the generate() pipeline collects per-token log probabilities
     /// and attaches them to the assistant message.
     @AppStorage("logprobsEnabled")         var logprobsEnabled: Bool = false
-    /// Number of top alternative tokens to return per position.
-    @AppStorage("logprobsTopK")            var logprobsTopK: Int = 3
 
-    // MARK: - Context Window (Feature #5)
-    /// Show the context-window usage bar above the chat.
-    @AppStorage("showContextWindowBar")    var showContextWindowBar: Bool = true
-    /// Warn when input exceeds this fraction of the context window.
-    @AppStorage("contextWindowWarnFraction") var contextWindowWarnFraction: Double = 0.75
     /// User-selected default assistant model ID. New conversations and cold
     /// launches start here; an individual conversation may temporarily use a
     /// different model without overwriting this preference.
@@ -166,9 +143,9 @@ final class AppSettings: ObservableObject {
     @AppStorage("localAPIEnabled") var localAPIEnabled: Bool = false
     @AppStorage("localAPIPort") var localAPIPort: Int = 11434
     @AppStorage("localAPIKeepScreenAwake") var localAPIKeepScreenAwake: Bool = true
-    /// AWDL / peer-to-peer advertisement. Main previously hardcoded this
-    /// on; keep that default so existing LAN clients still find the API.
-    @AppStorage("localAPIIncludePeerToPeer") var localAPIIncludePeerToPeer: Bool = true
+    /// AWDL / peer-to-peer advertisement. Default OFF so the LAN API stays
+    /// scoped to infrastructure Wi-Fi unless the user explicitly opts in.
+    @AppStorage("localAPIIncludePeerToPeer") var localAPIIncludePeerToPeer: Bool = false
     /// Comma-separated browser origins allowed to read API responses.
     /// Empty keeps CORS off (terminal / native clients only).
     @AppStorage("localAPICORSOrigins") var localAPICORSOrigins: String = ""
@@ -205,10 +182,6 @@ final class AppSettings: ObservableObject {
     /// Until then `DeviceTierAdvisor.applyDefaultVisualModelIfNeeded()` is
     /// allowed to set a tier-appropriate SmolVLM on each cold launch.
     @AppStorage("hasPickedCameraVisualModel") var hasPickedCameraVisualModel: Bool = false
-
-    /// Auto-caption follow-up interval (ms) while the live caption overlay is
-    /// up in visual mode. Clamped to [6000, 30000] when read by the loop.
-    @AppStorage("smolVLMIntervalMS")       var smolVLMIntervalMS: Int = 6000
 
     /// Active LensPromptPreset (raw value). Shapes the prompt sent to the
     /// VLM in visual mode. Defaults to `.describe`.
@@ -256,11 +229,6 @@ final class AppSettings: ObservableObject {
     /// Live-switchable via LocalizationService — see Settings → INTERFACE
     /// → language picker.
     @AppStorage("uiLanguage")              var uiLanguage: String = "system"
-    /// Lens debug overlay: shows a thumbnail of the EXACT image MLX
-    /// receives (post-orientation, post-resize) so we can verify the
-    /// preprocessing pipeline visually instead of guessing why captions
-    /// are off. Off by default; toggle in Settings → INTERFACE.
-    @AppStorage("showModelInputDebug")     var showModelInputDebug: Bool = false
 
     // Voice / TTS
     /// Compatibility proxies. VoiceSettingsStore owns persistence and migration.
@@ -326,16 +294,8 @@ final class AppSettings: ObservableObject {
     @AppStorage("voiceProcessingEnabled")  var voiceProcessingEnabled: Bool = false
 
     // MARK: - Voice Improvements (Feature #10)
-    /// Whether to allow the user to interrupt the assistant mid-speech (barge-in).
-    @AppStorage("bargeInEnabled")         var bargeInEnabled: Bool = true
     /// Auto-save raw transcript so user can tap-to-edit before sending.
     @AppStorage("transcriptEditingEnabled") var transcriptEditingEnabled: Bool = true
     /// Voice profile per persona: map of personaID → voiceID for persona-specific voices.
     @AppStorage("personaVoiceProfileJSON")  var personaVoiceProfileJSON: String = ""
-
-    // MARK: - Benchmark Expansion (Feature #12)
-    /// Whether to record throughput-over-time data during benchmarks.
-    @AppStorage("benchmarkRecordThroughput") var benchmarkRecordThroughput: Bool = true
-    /// Whether to export benchmark results as shareable CSV.
-    @AppStorage("benchmarkExportCSV")       var benchmarkExportCSV: Bool = false
 }

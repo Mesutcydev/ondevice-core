@@ -14,6 +14,14 @@ struct LocalizationTests {
         #expect(ODLocalization.resolvedLanguage(.system, preferredLanguages: ["nl-NL"]) == .english)
         #expect(ODLocalization.resolvedLanguage(.system, preferredLanguages: []) == .english)
         #expect(ODLocalization.resolvedLanguage(.turkish, preferredLanguages: ["en-US"]) == .turkish)
+        #expect(ODLocalization.resolvedLanguage(.system, preferredLanguages: ["zh-Hans"]) == .chinese)
+        #expect(ODLocalization.resolvedLanguage(.system, preferredLanguages: ["zh-CN"]) == .chinese)
+        #expect(ODLocalization.resolvedLanguage(.system, preferredLanguages: ["zh-SG"]) == .chinese)
+        #expect(ODLocalization.resolvedLanguage(.system, preferredLanguages: ["zh-Hant"]) == .english)
+        #expect(ODLocalization.resolvedLanguage(.system, preferredLanguages: ["zh-TW"]) == .english)
+        #expect(ODLocalization.resolvedLanguage(.system, preferredLanguages: ["zh-HK"]) == .english)
+        #expect(ODLocalization.resolvedLanguage(.system, preferredLanguages: ["zh-MO"]) == .english)
+        #expect(ODLocalization.resolvedLanguage(.system, preferredLanguages: ["zh-Hant", "de-DE"]) == .german)
     }
 
     @Test func requestedLanguagesHaveRealBundleTranslations() {

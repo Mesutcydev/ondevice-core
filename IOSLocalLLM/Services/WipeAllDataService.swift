@@ -77,16 +77,41 @@ enum WipeAllDataService {
         }
 
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        Diagnostics.shared.clear()
-        for sub in ["KnowledgeBase", "Registry", CodingWorkspaceVault.directoryName, "ClassifierModels", "Diagnostics"] {
+        // Clear in-memory crash state and synchronously drain Diagnostics' diskQueue
+        // BEFORE removing Application Support/Diagnostics so no async log write
+        // can race and recreate the directory.
+        CrashReporter.shared.clearInMemoryCrash()
+        Diagnostics.shared.clearSync()
+        WebActivityLogger.shared.clear()
+        for sub in ["KnowledgeBase", "Registry", CodingWorkspaceVault.directoryName,
+                    "ClassifierModels", "Diagnostics", "Recovery", "WebActivity"] {
             let url = support.appendingPathComponent(sub, isDirectory: true)
             if fm.fileExists(atPath: url.path) {
                 r.bytesFreed += dirSize(at: url)
                 try? fm.removeItem(at: url)
             }
         }
+        let pendingIndexQueue = support
+            .appendingPathComponent("LocalAI", isDirectory: true)
+            .appendingPathComponent("PendingIndexQueue.json")
+        if fm.fileExists(atPath: pendingIndexQueue.path) {
+            if let size = (try? fm.attributesOfItem(atPath: pendingIndexQueue.path)[.size]) as? Int64 {
+                r.bytesFreed += size
+            }
+            try? fm.removeItem(at: pendingIndexQueue)
+        }
         KnowledgeBaseService.shared.wipeFromDisk()
         try? fm.removeItem(at: fm.temporaryDirectory.appendingPathComponent("CodingExports", isDirectory: true))
+        // Remove exported conversation backup JSONs staged in tmp/ (e.g.
+        // "Token AI chats.json", "conversations-backup*.json", or single-chat "<title>.json").
+        if let tmpEntries = try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: [.fileSizeKey]) {
+            for item in tmpEntries where item.pathExtension.lowercased() == "json" {
+                if let size = (try? item.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) {
+                    r.bytesFreed += size
+                }
+                try? fm.removeItem(at: item)
+            }
+        }
         // Generated images are user content even though they live in Caches.
         let generatedImages = caches.appendingPathComponent("OnDeviceGeneratedImages", isDirectory: true)
         r.bytesFreed += dirSize(at: generatedImages)
@@ -119,9 +144,6 @@ enum WipeAllDataService {
                 try? fm.removeItem(at: dir.appendingPathComponent(name))
             }
         }
-        // The open chat keeps its transcript in view state; without this it is
-        // re-saved on the next background transition and survives the wipe.
-        NotificationCenter.default.post(name: .onDeviceDataWiped, object: nil)
 
         // 4. Snippets, memory, benchmark history, metrickit entries
         let defaults = UserDefaults.standard
@@ -140,6 +162,16 @@ enum WipeAllDataService {
             // StudioComposer, which hold the literal, so it stays a literal
             // here too — kept adjacent to the other keys for reviewability.
             "recentPromptsBlob",
+            "ioslocalllm.webtool.settings.v1",
+            "ioslocalllm.webtool.activity.v1",
+            "lensCustomPrompt",
+            "jsonSchemaHint",
+            "chat.lastConversationID",
+            "ioslocalllm.macros.v1",
+            "ioslocalllm.qualityeval.history.v1",
+            "lora.adapters.v1",
+            "lora.activeAdapterID",
+            "lora.activeAdapterIDs",
         ]
         // Snippet / memory counts (best-effort)
         if let snipData = defaults.data(forKey: SnippetStore.storageKey),
@@ -157,11 +189,16 @@ enum WipeAllDataService {
         SnippetStore.shared.resetToStarter()
         BenchmarkService.shared.clearHistory()
         WebActivityLogger.shared.clear()
+        WebToolService.shared.resetForWipe()
         SecurityScopedBookmarkStore.shared.removeAll()
         for k in keysToWipe { defaults.removeObject(forKey: k) }
+        // Remove all dynamic answer-card checklist state keys.
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("answer.cards.checklist.") {
+            defaults.removeObject(forKey: key)
+        }
 
-        // 5. Reset onboarding + model-pick flags so the next launch feels
-        //    like a fresh install.
+        // 5. Reset onboarding + model-pick + network/consent flags so the next
+        //    launch feels like a fresh install.
         let settingsKeys = [
             "hasSeenOnboarding",
             "hasPickedAssistantModel",
@@ -173,6 +210,11 @@ enum WipeAllDataService {
             "userPersonas.v1",
             "activePersonaID",
             "knowledgeBase.enabled",
+            "localAPIEnabled",
+            "localAPICORSOrigins",
+            "localAPIIncludePeerToPeer",
+            "allowInsecureBridgePairing",
+            "applePCCPrivacyConsentVersion",
         ]
         for k in settingsKeys { defaults.removeObject(forKey: k) }
         r.settingsCleared = true
@@ -194,14 +236,17 @@ enum WipeAllDataService {
             }
         }
 
-        // 8. Keychain credentials — HF token, web search API keys, Mac Bridge
-        //    bearer tokens. These survive a file-only wipe unless cleared here.
+        // 8. Keychain credentials — HF token, web search API keys, Local API
+        //    bearer key, Mac Bridge pairing tokens & TLS identity. These
+        //    survive a file-only wipe unless cleared here.
         if HFTokenStore.shared.clear() { r.keychainItemsCleared += 1 }
-        let webKeysBefore = ["brave.apiKey", "tavily.apiKey", "exa.apiKey"]
+        let webKeysBefore = ["brave.apiKey", "tavily.apiKey", "exa.apiKey", LocalAPIKeyStore.account]
             .filter { KeychainStore.has(account: $0) }.count
         KeychainStore.deleteAll()
+        // Stop Local API and clear its bearer key without writing a fresh key
+        // back to Keychain; a new key is generated lazily when re-enabled.
+        LocalAPIManager.shared.clearKeyForWipe()
         Task { await LocalAPIManager.shared.stop() }
-        LocalAPIManager.shared.rotateKey()
         r.keychainItemsCleared += webKeysBefore
         let apiKeysBefore = APIProviderStore.shared.providers.filter { APIProviderStore.shared.hasKey(for: $0.id) }.count
         do {
@@ -211,6 +256,7 @@ enum WipeAllDataService {
             ToastCenter.shared.error("API keys could not be cleared", detail: "Try clearing app data again while the device is unlocked.")
         }
         let bridgeClients = BridgePairingStore.shared.clients().count
+        let hadBridgeIdentity = BridgeIdentity.shared.identity != nil || !BridgeIdentity.shared.fingerprint.isEmpty
         do { try GitHubDraftProtection.deleteKey() }
         catch { ToastCenter.shared.error("Repository encryption key could not be cleared", detail: "Try clearing app data again while the device is unlocked.") }
         let hadGitHubConnection = GitHubConnectionStore.shared.account != nil
@@ -228,7 +274,13 @@ enum WipeAllDataService {
             ToastCenter.shared.error("MCP credentials could not be cleared", detail: "Try clearing app data again while the device is unlocked.")
         }
         BridgePairingStore.shared.deleteAll()
-        r.keychainItemsCleared += bridgeClients
+        BridgeIdentity.shared.resetIdentity()
+        BridgeManager.shared.resetForWipe()
+        r.keychainItemsCleared += bridgeClients + (hadBridgeIdentity ? 1 : 0)
+
+        // Notify views and stores (chat, MacroStore, ModelQualityEval, etc.)
+        // after persistence has been wiped so they discard in-memory copies.
+        NotificationCenter.default.post(name: .onDeviceDataWiped, object: nil)
 
         // Refresh in-memory caches that mirror disk state
         ModelDownloadCenter.shared.refreshAllStates()

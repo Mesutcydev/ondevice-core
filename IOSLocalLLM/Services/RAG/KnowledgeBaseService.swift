@@ -66,7 +66,7 @@ final class KnowledgeBaseService: ObservableObject {
     private static let enabledKey = "knowledgeBase.enabled"
 
     /// Guardrails so a giant paste can't OOM the embedder or balloon the index.
-    private let maxCharsPerDoc = 600_000          // ~150k tokens of source
+    nonisolated static let maxCharsPerDoc = 600_000          // ~150k tokens of source
     private let chunkChars = 1_600                // ~400 tokens
     private let overlapChars = 200                // ~50 tokens
     private let maxChunksPerDoc = 400
@@ -74,6 +74,7 @@ final class KnowledgeBaseService: ObservableObject {
 
     /// True when on-device embeddings are usable (language model present).
     var isAvailable: Bool { embedder.isAvailable }
+    var languageName: String { embedder.languageName }
     var totalChunks: Int { chunks.count }
 
     private init() {
@@ -101,7 +102,7 @@ final class KnowledgeBaseService: ObservableObject {
         guard !trimmed.isEmpty, embedder.isAvailable else {
             if !embedder.isAvailable {
                 ToastCenter.shared.error("Knowledge Base unavailable",
-                                         detail: "On-device embeddings aren't supported for this language.")
+                                         detail: "On-device embeddings aren't available for \(embedder.languageName).")
             }
             return
         }
@@ -110,7 +111,7 @@ final class KnowledgeBaseService: ObservableObject {
                                      detail: "Remove older documents before indexing more.")
             return
         }
-        let clipped = String(trimmed.prefix(maxCharsPerDoc))
+        let clipped = String(trimmed.prefix(Self.maxCharsPerDoc))
         let ticket = importGate.generation
         let jobID = UUID()
         isIndexing = true
@@ -124,9 +125,10 @@ final class KnowledgeBaseService: ObservableObject {
         let chunkChars = self.chunkChars
         let overlapChars = self.overlapChars
         let maxChunks = self.maxChunksPerDoc
+        let embedLanguage = embedder.language
 
         let job = Task.detached(priority: .userInitiated) {
-            let embedder = OnDeviceEmbedder()
+            let embedder = OnDeviceEmbedder(language: embedLanguage)
             let windows = Self.chunk(clipped, chunkChars: chunkChars,
                                      overlapChars: overlapChars, maxChunks: maxChunks)
             var out: [KBChunk] = []
@@ -183,7 +185,7 @@ final class KnowledgeBaseService: ObservableObject {
         guard !readable.isEmpty, embedder.isAvailable else {
             if !embedder.isAvailable {
                 ToastCenter.shared.error("Knowledge Base unavailable",
-                                         detail: "On-device embeddings aren't supported for this language.")
+                                         detail: "On-device embeddings aren't available for \(embedder.languageName).")
             }
             return
         }
@@ -200,8 +202,9 @@ final class KnowledgeBaseService: ObservableObject {
             importJobs.removeValue(forKey: jobID)
             isIndexing = !importJobs.isEmpty
         }
+        let embedLanguage = embedder.language
         let job = Task.detached(priority: .userInitiated) {
-            let worker = OnDeviceEmbedder()
+            let worker = OnDeviceEmbedder(language: embedLanguage)
             var out: [KBChunk] = []
             out.reserveCapacity(readable.count)
             for page in readable {
@@ -260,6 +263,39 @@ final class KnowledgeBaseService: ObservableObject {
         diskQueue.sync { try? FileManager.default.removeItem(at: dir) }
     }
 
+    /// Reads a non-PDF text document for the Knowledge Base up to
+    /// `maxCharsPerDoc` using a bounded `FileHandle` read and UTF-8 tail trim.
+    nonisolated static func readTextFile(
+        at url: URL, maxChars: Int = maxCharsPerDoc
+    ) async throws -> (name: String, text: String, truncated: Bool) {
+        let didStart = url.startAccessingSecurityScopedResource()
+        defer { if didStart { url.stopAccessingSecurityScopedResource() } }
+        let readLimit = min(maxChars * 4, 4 * 1024 * 1024)
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: readLimit + 1) ?? Data()
+        let hitByteCap = data.count > readLimit
+        let boundedData = hitByteCap ? data.prefix(readLimit) : data[...]
+        let probe = boundedData.prefix(4096)
+        let controlCount = probe.reduce(0) { count, byte in
+            count + ((byte < 32 && byte != 9 && byte != 10 && byte != 13) ? 1 : 0)
+        }
+        if probe.contains(0) || controlCount * 50 > probe.count {
+            throw AttachmentError.binaryFile
+        }
+        let slice = Data(boundedData)
+        let utf8Data = hitByteCap ? FileAttachmentService.trimTrailingIncompleteUTF8(slice) : slice
+        let raw = String(data: utf8Data, encoding: .utf8)
+            ?? String(data: slice, encoding: .isoLatin1)
+            ?? ""
+        guard !raw.isEmpty else {
+            throw AttachmentError.decodeFailed("Could not decode as UTF-8 or Latin-1")
+        }
+        let truncated = hitByteCap || raw.count > maxChars
+        let text = raw.count > maxChars ? String(raw.prefix(maxChars)) : raw
+        return (url.lastPathComponent, text, truncated)
+    }
+
     // MARK: - Retrieval
 
     /// Top-`k` chunks most similar to `query` (cosine), above `minScore`.
@@ -268,7 +304,7 @@ final class KnowledgeBaseService: ObservableObject {
         let terms = Self.queryTerms(query)
         let scored: [(KBChunk, Float)] = chunks.map { chunk in
             let semantic = OnDeviceEmbedder.cosine(q, chunk.vector)
-            let lexical = chunk.pageNumber == nil ? 0 : Self.pageLexicalScore(terms, text: chunk.text)
+            let lexical = semantic >= 0 ? min(0.6, Self.pageLexicalScore(terms, text: chunk.text)) : 0
             return (chunk, semantic + lexical)
         }
         let docNames = Dictionary(uniqueKeysWithValues: documents.map { ($0.id, $0.name) })
@@ -288,14 +324,15 @@ final class KnowledgeBaseService: ObservableObject {
         let names = Dictionary(uniqueKeysWithValues: documents.map { ($0.id, $0.name) })
         let terms = Self.queryTerms(query)
         let generation = importGate.generation
+        let embedLanguage = embedder.language
         let job = Task.detached(priority: .userInitiated) { () -> [KBRetrieval] in
-            let worker = OnDeviceEmbedder()
+            let worker = OnDeviceEmbedder(language: embedLanguage)
             guard !Task.isCancelled, let queryVector = worker.embed(query) else { return [] }
             var ranked: [(KBChunk, Float)] = []
             for chunk in snapshot {
                 guard !Task.isCancelled else { return [] }
                 let semantic = OnDeviceEmbedder.cosine(queryVector, chunk.vector)
-                let lexical = chunk.pageNumber == nil ? 0 : Self.pageLexicalScore(terms, text: chunk.text)
+                let lexical = semantic >= 0 ? min(0.6, Self.pageLexicalScore(terms, text: chunk.text)) : 0
                 let score = semantic + lexical
                 if score >= 0.15 { ranked.append((chunk, score)) }
             }
@@ -365,16 +402,22 @@ final class KnowledgeBaseService: ObservableObject {
     // MARK: - Chunking
 
     nonisolated static func chunk(_ text: String, chunkChars: Int, overlapChars: Int, maxChunks: Int) -> [String] {
+        guard chunkChars > 0, maxChunks > 0 else { return [] }
+        let safeOverlap = max(0, min(overlapChars, chunkChars / 2))
+        let minProgress = max(1, chunkChars / 2)
         var out: [String] = []
         var cursor = text.startIndex
         while cursor < text.endIndex && out.count < maxChunks {
             let end = text.index(cursor, offsetBy: chunkChars, limitedBy: text.endIndex) ?? text.endIndex
-            let snapEnd = snapToBoundary(in: text, range: cursor..<end)
+            let candidateSnap = snapToBoundary(in: text, range: cursor..<end)
+            let snapEnd = (candidateSnap >= text.endIndex || text.distance(from: cursor, to: candidateSnap) >= minProgress)
+                ? candidateSnap
+                : end
             let raw = String(text[cursor..<snapEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
             if !raw.isEmpty { out.append(raw) }
             if snapEnd >= text.endIndex { break }
-            let overlapped = text.index(snapEnd, offsetBy: -overlapChars, limitedBy: text.startIndex) ?? text.startIndex
-            let minNext = text.index(after: cursor)
+            let overlapped = text.index(snapEnd, offsetBy: -safeOverlap, limitedBy: text.startIndex) ?? text.startIndex
+            let minNext = text.index(cursor, offsetBy: minProgress, limitedBy: text.endIndex) ?? text.endIndex
             cursor = overlapped > minNext ? overlapped : minNext
         }
         return out
@@ -397,9 +440,12 @@ final class KnowledgeBaseService: ObservableObject {
     private struct Index: Codable, Sendable { var documents: [KBDocument]; var chunks: [KBChunk] }
 
     nonisolated private static var indexURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        var dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("KnowledgeBase", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? dir.setResourceValues(values)
         return dir.appendingPathComponent("index.json")
     }
 

@@ -155,6 +155,9 @@ enum AnswerComponent: Equatable, Sendable {
     /// The components in a fenced block's body. Empty when it is not one this
     /// app knows — the caller then renders the block as a plain code fence.
     static func parse(_ body: String) -> [AnswerComponent] {
+        // Bound input size before merging repeated keys so oversized blocks
+        // cannot trigger expensive scanning work.
+        guard body.utf8.count <= maximumBlock else { return [] }
         // Small models repeat array keys ("nodes":[…] … "nodes":[…]) instead
         // of writing one array; JSONSerialization keeps only one value,
         // which usually truncates the component. Merge the repeats.
@@ -669,6 +672,14 @@ enum AnswerComponent: Equatable, Sendable {
 
     static func checklistKey(messageID: String, blockIndex: Int) -> String {
         "answer.cards.checklist.\(messageID).\(blockIndex)"
+    }
+
+    static func clearChecklists(forMessageID messageID: String) {
+        let prefix = "answer.cards.checklist.\(messageID)."
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            defaults.removeObject(forKey: key)
+        }
     }
 }
 

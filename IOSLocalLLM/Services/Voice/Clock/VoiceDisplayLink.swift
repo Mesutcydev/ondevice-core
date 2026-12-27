@@ -7,7 +7,18 @@ import QuartzCore
 
 @MainActor
 final class VoiceDisplayLink: NSObject {
+    @MainActor
+    private final class DisplayLinkProxy: NSObject {
+        weak var owner: VoiceDisplayLink?
+        init(owner: VoiceDisplayLink) { self.owner = owner }
+
+        @objc func tick(_ link: CADisplayLink) {
+            owner?.tick(link)
+        }
+    }
+
     private var link: CADisplayLink?
+    private var proxy: DisplayLinkProxy?
     private var handler: ((CADisplayLink) -> Void)?
 
     /// Preferred range; the system may deliver fewer frames under load.
@@ -28,7 +39,8 @@ final class VoiceDisplayLink: NSObject {
             }
             return
         }
-        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        let proxy = DisplayLinkProxy(owner: self)
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
         if #available(iOS 15.0, *) {
             link.preferredFrameRateRange = CAFrameRateRange(
                 minimum: preferredFPSRange.lowerBound,
@@ -37,6 +49,7 @@ final class VoiceDisplayLink: NSObject {
             )
         }
         link.add(to: .main, forMode: .common)
+        self.proxy = proxy
         self.link = link
         #if DEBUG
         VoiceDiagnosticsCenter.shared.noteDisplayLink(active: true)
@@ -47,6 +60,7 @@ final class VoiceDisplayLink: NSObject {
         let wasRunning = link != nil
         link?.invalidate()
         link = nil
+        proxy = nil
         handler = nil
         #if DEBUG
         if wasRunning {
@@ -55,7 +69,7 @@ final class VoiceDisplayLink: NSObject {
         #endif
     }
 
-    @objc private func tick(_ link: CADisplayLink) {
+    private func tick(_ link: CADisplayLink) {
         handler?(link)
     }
 

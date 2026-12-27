@@ -32,12 +32,25 @@ final class CameraService: NSObject, ObservableObject {
     @Published private(set) var torchAvailable: Bool = false
     @Published private(set) var focusIndicator: CGPoint? = nil   // normalized 0–1 device coords
 
-    weak var delegate: CameraServiceDelegate?
+    // Lock-guarded delegate so processingQueue reads never race MainActor writes.
+    private let delegateLock = NSLock()
+    private nonisolated(unsafe) weak var _delegate: CameraServiceDelegate?
+    var delegate: CameraServiceDelegate? {
+        get { delegateLock.lock(); defer { delegateLock.unlock() }; return _delegate }
+        set { delegateLock.lock(); _delegate = newValue; delegateLock.unlock() }
+    }
+
+    // Pending one-shot still captures. Keyed by UUID so each 2 s timeout can
+    // remove and resume only its own continuation without swapping `delegate`
+    // or clobbering the live preview callback.
+    private let pendingOneShots = OSAllocatedUnfairLock<[UUID: CheckedContinuation<CVPixelBuffer?, Never>]>(initialState: [:])
 
     // Session + I/O
     let captureSession = AVCaptureSession()
     private var videoOutput = AVCaptureVideoDataOutput()
     private var videoDevice: AVCaptureDevice?
+    private var cachedMinZoom: CGFloat = 1.0
+    private var cachedMaxZoom: CGFloat = 5.0
 
     // Frame management
     private let processingQueue = DispatchQueue(label: "com.token.TokenAI.camera", qos: .userInteractive)
@@ -49,10 +62,13 @@ final class CameraService: NSObject, ObservableObject {
     // Drop-when-busy semantics are unchanged; only the gate plumbing is.
     private let isProcessingFrame = OSAllocatedUnfairLock<Bool>(initialState: false)
 
-    // Lifecycle observers — torn down in deinit
+    // Lifecycle & session observers — torn down in deinit
     private var bgObserver: NSObjectProtocol?
     private var fgObserver: NSObjectProtocol?
     private var thermalObserver: NSObjectProtocol?
+    private var interruptedObserver: NSObjectProtocol?
+    private var interruptionEndedObserver: NSObjectProtocol?
+    private var runtimeErrorObserver: NSObjectProtocol?
 
     // MARK: - Init / Deinit
 
@@ -83,6 +99,15 @@ final class CameraService: NSObject, ObservableObject {
         if let o = bgObserver { NotificationCenter.default.removeObserver(o) }
         if let o = fgObserver { NotificationCenter.default.removeObserver(o) }
         if let o = thermalObserver { NotificationCenter.default.removeObserver(o) }
+        if let o = interruptedObserver { NotificationCenter.default.removeObserver(o) }
+        if let o = interruptionEndedObserver { NotificationCenter.default.removeObserver(o) }
+        if let o = runtimeErrorObserver { NotificationCenter.default.removeObserver(o) }
+        let stranded = pendingOneShots.withLock { map -> [CheckedContinuation<CVPixelBuffer?, Never>] in
+            let values = Array(map.values)
+            map.removeAll()
+            return values
+        }
+        for cont in stranded { cont.resume(returning: nil) }
         let session = captureSession
         processingQueue.async { if session.isRunning { session.stopRunning() } }
     }
@@ -111,6 +136,61 @@ final class CameraService: NSObject, ObservableObject {
             object: nil, queue: .main
         ) { [weak self] _ in
             self?.processingQueue.async { [weak self] in self?.applyThermalFrameRate() }
+        }
+        interruptedObserver = NotificationCenter.default.addObserver(
+            forName: AVCaptureSession.wasInterruptedNotification,
+            object: captureSession, queue: nil
+        ) { [weak self] note in
+            self?.processingQueue.async { [weak self] in
+                guard let self else { return }
+                let running = self.captureSession.isRunning
+                let reason = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
+                Diagnostics.shared.warning(
+                    "capture session interrupted (reason=\(reason.map(String.init) ?? "unknown"))",
+                    category: "camera"
+                )
+                DispatchQueue.main.async { [weak self] in
+                    self?.isRunning = running
+                }
+            }
+        }
+        interruptionEndedObserver = NotificationCenter.default.addObserver(
+            forName: AVCaptureSession.interruptionEndedNotification,
+            object: captureSession, queue: nil
+        ) { [weak self] _ in
+            self?.processingQueue.async { [weak self] in
+                guard let self else { return }
+                Diagnostics.shared.notice("capture session interruption ended", category: "camera")
+                DispatchQueue.main.async { [weak self] in
+                    if case .configurationFailed = self?.error {
+                        self?.error = nil
+                    }
+                }
+                self.reconcileCapture()
+            }
+        }
+        runtimeErrorObserver = NotificationCenter.default.addObserver(
+            forName: AVCaptureSession.runtimeErrorNotification,
+            object: captureSession, queue: nil
+        ) { [weak self] note in
+            self?.processingQueue.async { [weak self] in
+                guard let self else { return }
+                let nsError = note.userInfo?[AVCaptureSessionErrorKey] as? NSError
+                let description = nsError?.localizedDescription ?? "unknown runtime error"
+                Diagnostics.shared.warning("capture session runtime error: \(description)", category: "camera")
+                let running = self.captureSession.isRunning
+                let shouldRecover = nsError?.code == AVError.Code.mediaServicesWereReset.rawValue
+                if shouldRecover {
+                    self.reconcileCapture()
+                } else {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.isRunning = running
+                        if !running {
+                            self?.error = .configurationFailed
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -194,11 +274,15 @@ final class CameraService: NSObject, ObservableObject {
         // Surface camera capabilities for UI
         let minAvailable = Swift.max(1.0, device.minAvailableVideoZoomFactor)
         let maxAvailable = Swift.min(10.0, device.maxAvailableVideoZoomFactor)
+        let initialZoom = device.videoZoomFactor
+        let hasTorch = device.hasTorch && device.isTorchAvailable
+        cachedMinZoom = minAvailable
+        cachedMaxZoom = maxAvailable
         DispatchQueue.main.async { [weak self] in
             self?.minZoom = minAvailable
             self?.maxZoom = maxAvailable
-            self?.zoomFactor = device.videoZoomFactor
-            self?.torchAvailable = device.hasTorch && device.isTorchAvailable
+            self?.zoomFactor = initialZoom
+            self?.torchAvailable = hasTorch
         }
     }
 
@@ -290,7 +374,8 @@ final class CameraService: NSObject, ObservableObject {
     /// the device is .serious/.critical, restore 24 fps at .nominal/.fair.
     /// Frame rate only — the session preset and active format are untouched.
     private func applyThermalFrameRate() {
-        guard let device = videoDevice else { return }
+        dispatchPrecondition(condition: .onQueue(processingQueue))
+        guard captureSession.isRunning, let device = videoDevice else { return }
         switch ProcessInfo.processInfo.thermalState {
         case .serious, .critical:
             setFrameRateCapOnly(for: device, targetFPS: 12)
@@ -336,87 +421,93 @@ final class CameraService: NSObject, ObservableObject {
 
     /// Smoothly ramps the zoom factor. Clamped to [minZoom, maxZoom].
     func setZoom(_ factor: CGFloat, ramped: Bool = false) {
-        guard let device = videoDevice else { return }
-        let clamped = max(minZoom, min(maxZoom, factor))
-        do {
-            try device.lockForConfiguration()
-            if ramped {
-                device.ramp(toVideoZoomFactor: clamped, withRate: 2.0)
-            } else {
-                device.videoZoomFactor = clamped
+        processingQueue.async { [weak self] in
+            guard let self, let device = self.videoDevice else { return }
+            let clamped = max(self.cachedMinZoom, min(self.cachedMaxZoom, factor))
+            do {
+                try device.lockForConfiguration()
+                if ramped {
+                    device.ramp(toVideoZoomFactor: clamped, withRate: 2.0)
+                } else {
+                    device.videoZoomFactor = clamped
+                }
+                device.unlockForConfiguration()
+                DispatchQueue.main.async { [weak self] in
+                    self?.zoomFactor = clamped
+                }
+            } catch {
+                Diagnostics.shared.warning(
+                    "zoom failed: \(error.localizedDescription)",
+                    category: "camera"
+                )
             }
-            device.unlockForConfiguration()
-            DispatchQueue.main.async { [weak self] in
-                self?.zoomFactor = clamped
-            }
-        } catch {
-            Diagnostics.shared.warning(
-                "zoom failed: \(error.localizedDescription)",
-                category: "camera"
-            )
         }
     }
 
     /// Focuses + meters at a point in the preview's normalized 0–1 coordinate
     /// space (top-left origin). Updates `focusIndicator` for the overlay reticle.
     func focus(at previewPoint: CGPoint) {
-        guard let device = videoDevice else { return }
-        // AVCaptureDevice expects 0..1 in device coords (landscape).
-        // The connection rotation is 90°, so SwiftUI (x, y) → device (y, 1-x).
-        let devicePoint = CGPoint(x: previewPoint.y, y: 1.0 - previewPoint.x)
-        do {
-            try device.lockForConfiguration()
-            if device.isFocusPointOfInterestSupported {
-                device.focusPointOfInterest = devicePoint
+        processingQueue.async { [weak self] in
+            guard let self, let device = self.videoDevice else { return }
+            // AVCaptureDevice expects 0..1 in device coords (landscape).
+            // The connection rotation is 90°, so SwiftUI (x, y) → device (y, 1-x).
+            let devicePoint = CGPoint(x: previewPoint.y, y: 1.0 - previewPoint.x)
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = devicePoint
+                }
+                if device.isFocusModeSupported(.autoFocus) {
+                    device.focusMode = .autoFocus
+                }
+                if device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = devicePoint
+                }
+                if device.isExposureModeSupported(.autoExpose) {
+                    device.exposureMode = .autoExpose
+                }
+                device.unlockForConfiguration()
+            } catch {
+                Diagnostics.shared.warning(
+                    "focus failed: \(error.localizedDescription)",
+                    category: "camera"
+                )
+                return
             }
-            if device.isFocusModeSupported(.autoFocus) {
-                device.focusMode = .autoFocus
-            }
-            if device.isExposurePointOfInterestSupported {
-                device.exposurePointOfInterest = devicePoint
-            }
-            if device.isExposureModeSupported(.autoExpose) {
-                device.exposureMode = .autoExpose
-            }
-            device.unlockForConfiguration()
-        } catch {
-            Diagnostics.shared.warning(
-                "focus failed: \(error.localizedDescription)",
-                category: "camera"
-            )
-            return
-        }
 
-        DispatchQueue.main.async { [weak self] in
-            self?.focusIndicator = previewPoint
-        }
-        // Hide the reticle after 1.2s
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            if self?.focusIndicator == previewPoint {
-                self?.focusIndicator = nil
+            DispatchQueue.main.async { [weak self] in
+                self?.focusIndicator = previewPoint
+                // Hide the reticle after 1.2s
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                    if self?.focusIndicator == previewPoint {
+                        self?.focusIndicator = nil
+                    }
+                }
             }
         }
     }
 
     /// Toggles or sets the torch state. No-op when torch is not available.
     func setTorch(on: Bool) {
-        guard let device = videoDevice, device.hasTorch, device.isTorchAvailable else { return }
-        do {
-            try device.lockForConfiguration()
-            if on {
-                try device.setTorchModeOn(level: 1.0)
-            } else {
-                device.torchMode = .off
+        processingQueue.async { [weak self] in
+            guard let self, let device = self.videoDevice, device.hasTorch, device.isTorchAvailable else { return }
+            do {
+                try device.lockForConfiguration()
+                if on {
+                    try device.setTorchModeOn(level: 1.0)
+                } else {
+                    device.torchMode = .off
+                }
+                device.unlockForConfiguration()
+                DispatchQueue.main.async { [weak self] in
+                    self?.torchOn = on
+                }
+            } catch {
+                Diagnostics.shared.warning(
+                    "torch failed: \(error.localizedDescription)",
+                    category: "camera"
+                )
             }
-            device.unlockForConfiguration()
-            DispatchQueue.main.async { [weak self] in
-                self?.torchOn = on
-            }
-        } catch {
-            Diagnostics.shared.warning(
-                "torch failed: \(error.localizedDescription)",
-                category: "camera"
-            )
         }
     }
 
@@ -430,21 +521,17 @@ final class CameraService: NSObject, ObservableObject {
     /// for no caption-quality gain.
     func captureHighResFrame() async -> CVPixelBuffer? {
         // The live output already delivers full-res (1080p) frames; just grab the next one.
+        let id = UUID()
         return await withCheckedContinuation { continuation in
-            let originalDelegate = self.delegate
+            pendingOneShots.withLock { $0[id] = continuation }
 
-            let capture = OneShotCapture(continuation, original: originalDelegate)
-            self.delegate = capture
-
-            // Timeout fallback. Using Task.sleep instead of DispatchQueue side-
-            // steps Sendable checks for captured non-Sendable references.
-            Task { @MainActor [weak self] in
+            // Timeout fallback. Removes and resumes only this entry if
+            // captureOutput has not already drained it.
+            Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
-                // Atomic claim — races the capture delegate on processingQueue.
-                if capture.claim() {
-                    self?.delegate = originalDelegate
-                    continuation.resume(returning: nil)
-                }
+                guard let self else { return }
+                let timedOut = self.pendingOneShots.withLock { $0.removeValue(forKey: id) }
+                timedOut?.resume(returning: nil)
             }
         }
     }
@@ -480,50 +567,20 @@ extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate {
         frameIndex += 1
         let currentFrame = frameIndex
 
-        // Deliver the frame to the active delegate (AnalysisService for the
-        // live preview/FPS + tap-to-capture, or OneShotCapture during a
-        // high-res still grab).
+        // Deliver the frame to any pending one-shot still captures without
+        // disturbing the live preview delegate.
+        let waiters = pendingOneShots.withLock { map -> [CheckedContinuation<CVPixelBuffer?, Never>] in
+            guard !map.isEmpty else { return [] }
+            let pending = Array(map.values)
+            map.removeAll()
+            return pending
+        }
+        for waiter in waiters {
+            waiter.resume(returning: pixelBuffer)
+        }
+
+        // Continue delivering normally to the lock-guarded delegate.
         delegate?.cameraService(self, didOutput: pixelBuffer, frameIndex: currentFrame)
-    }
-}
-
-// MARK: - OneShotCapture
-//
-// Lifted from inside captureHighResFrame() ONLY so the streaming
-// hook in captureOutput can type-check `delegate is OneShotCapture`
-// and suppress itself during a high-res still cycle. Body is
-// byte-for-byte identical to the previous in-function declaration —
-// same init, same `resumed` guard, same delegate restoration. Do
-// not refactor; the delegate-swap dance in captureHighResFrame()
-// depends on every line here.
-
-fileprivate final class OneShotCapture: CameraServiceDelegate, @unchecked Sendable {
-    let continuation: CheckedContinuation<CVPixelBuffer?, Never>
-    var originalDelegate: CameraServiceDelegate?
-    // `claim()` runs from BOTH the capture delegate (processingQueue) and the
-    // 2 s timeout Task (MainActor). Without a lock both could read resumed ==
-    // false and resume the SAME continuation twice → "resume continuation
-    // twice" trap (crash). The lock makes the flip-and-claim atomic.
-    private let lock = NSLock()
-    private var resumedFlag = false
-
-    init(_ cont: CheckedContinuation<CVPixelBuffer?, Never>, original: CameraServiceDelegate?) {
-        continuation = cont
-        originalDelegate = original
-    }
-
-    /// Atomically claims the sole right to resume; returns true at most once.
-    func claim() -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        if resumedFlag { return false }
-        resumedFlag = true
-        return true
-    }
-
-    func cameraService(_ service: CameraService, didOutput pixelBuffer: CVPixelBuffer, frameIndex: Int) {
-        guard claim() else { return }
-        service.delegate = originalDelegate
-        continuation.resume(returning: pixelBuffer)
     }
 }
 

@@ -57,11 +57,22 @@ enum LocalAPIValidation {
 enum LocalAPIKeyStore {
     static let account = "localAPI.bearerKey"
 
+    static func existingKey() -> String? {
+        guard let existing = KeychainStore.get(account: account), !existing.isEmpty else {
+            return nil
+        }
+        return existing
+    }
+
     static func key() -> String {
-        if let existing = KeychainStore.get(account: account), !existing.isEmpty {
+        if let existing = existingKey() {
             return existing
         }
         return rotate()
+    }
+
+    static func clear() {
+        KeychainStore.delete(account: account)
     }
 
     @discardableResult
@@ -3083,7 +3094,7 @@ final class LocalAPIManager: ObservableObject {
 
     @Published private(set) var state: State = .stopped
     @Published private(set) var addresses: [String] = []
-    @Published private(set) var apiKey = LocalAPIKeyStore.key()
+    @Published private(set) var apiKey = LocalAPIKeyStore.existingKey() ?? ""
 
     private let server = LocalAPIServer()
     private let pathMonitor = NWPathMonitor()
@@ -3102,6 +3113,9 @@ final class LocalAPIManager: ObservableObject {
 
     func start() async {
         guard state == .stopped || isFailed else { return }
+        if apiKey.isEmpty || LocalAPIKeyStore.existingKey() == nil {
+            apiKey = LocalAPIKeyStore.key()
+        }
         guard let port = LocalAPIValidation.validPort(AppSettings.shared.localAPIPort) else {
             state = .failed("Port must be between 1024 and 65535.")
             return
@@ -3189,6 +3203,14 @@ final class LocalAPIManager: ObservableObject {
 
     func rotateKey() {
         apiKey = LocalAPIKeyStore.rotate()
+    }
+
+    /// Removes the Local API bearer key from Keychain and clears the in-memory
+    /// copy without minting a replacement. A new key is generated lazily when
+    /// the Local API is re-enabled.
+    func clearKeyForWipe() {
+        LocalAPIKeyStore.clear()
+        apiKey = ""
     }
 
     func refreshAddresses() {

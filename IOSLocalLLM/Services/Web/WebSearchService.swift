@@ -27,8 +27,10 @@ public actor WebSearchService {
 
     private func fetchBoundedData(for request: URLRequest) async throws -> (Data, URLResponse) {
         let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
         var data = Data()
         for try await byte in bytes {
+            try Task.checkCancellation()
             data.append(byte)
             if data.count > Self.maxResponseBytes {
                 throw WebToolError.searchParsingFailed
@@ -358,9 +360,10 @@ public actor WebSearchService {
     }
 }
 
-/// Validates every 3xx hop for search requests, blocks redirects on API-keyed
-/// requests (so tokens cannot leak cross-host), and enforces a hop ceiling.
-private final class SearchRedirectGuard: NSObject, URLSessionTaskDelegate {
+/// Validates every 3xx hop for search requests, blocks redirects on POST or
+/// API-keyed requests (so JSON-body keys like Tavily's `api_key` and header
+/// tokens cannot leak cross-host), and enforces a hop ceiling.
+final class SearchRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let validator: URLSafetyValidator
     private let lock = NSLock()
     private var hopsByTask: [Int: Int] = [:]
@@ -370,18 +373,31 @@ private final class SearchRedirectGuard: NSObject, URLSessionTaskDelegate {
         self.validator = validator
     }
 
+    static func shouldBlockRedirect(originalRequest: URLRequest?, newRequest: URLRequest) -> Bool {
+        // Block all redirects on POST requests so credentials in JSON bodies
+        // (e.g. Tavily's `api_key`) can never leak on 307/308 redirects.
+        if originalRequest?.httpMethod?.uppercased() == "POST"
+            || newRequest.httpMethod?.uppercased() == "POST" {
+            return true
+        }
+        // Never follow redirects for requests carrying API credentials in headers.
+        if let headers = originalRequest?.allHTTPHeaderFields {
+            let sensitive = Set(["authorization", "x-api-key", "x-subscription-token"])
+            if headers.keys.contains(where: { sensitive.contains($0.lowercased()) }) {
+                return true
+            }
+        }
+        return false
+    }
+
     func urlSession(_ session: URLSession,
                     task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
-        // Never follow redirects for requests carrying API credentials.
-        if let headers = task.originalRequest?.allHTTPHeaderFields {
-            let sensitive = Set(["authorization", "x-api-key", "x-subscription-token"])
-            if headers.keys.contains(where: { sensitive.contains($0.lowercased()) }) {
-                completionHandler(nil)
-                return
-            }
+        if Self.shouldBlockRedirect(originalRequest: task.originalRequest, newRequest: request) {
+            completionHandler(nil)
+            return
         }
         guard let nextURL = request.url else {
             completionHandler(nil)

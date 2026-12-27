@@ -115,8 +115,25 @@ final class LifecycleController: Sendable {
         // otherwise try to reopen the mic in the background.
         VoiceConversationService.shared.suspendForBackground()
 
+        // Acquire the background assertion before awaiting server shutdown so
+        // iOS does not suspend the process mid-stop. Capture the local ID so a
+        // stale task can never end a newer transition's assertion.
+        let stopTaskToken = BackgroundTaskToken()
+        stopTaskToken.id = beginBackgroundTask(named: "LifecycleBackgroundStop") {
+            Task { @MainActor in
+                let id = stopTaskToken.id
+                stopTaskToken.id = .invalid
+                if id != .invalid {
+                    UIApplication.shared.endBackgroundTask(id)
+                }
+            }
+        }
         await LocalAPIManager.shared.stop()
         await BridgeManager.shared.stop()
+        if stopTaskToken.id != .invalid {
+            UIApplication.shared.endBackgroundTask(stopTaskToken.id)
+            stopTaskToken.id = .invalid
+        }
 
         // The user can be back before both servers have stopped. Going on
         // would stop the reply they returned to, and `onActive` found the
@@ -196,9 +213,7 @@ final class LifecycleController: Sendable {
         // rapid transitions cannot leak a previous assertion.
         endBackgroundTaskIfNeeded()
         bgTaskExpired = false
-        bgTaskID = UIApplication.shared.beginBackgroundTask(
-            withName: "LifecycleCleanup"
-        ) { [weak self] in
+        let taskID = beginBackgroundTask(named: "LifecycleCleanup") { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.bgTaskExpired = true
@@ -207,15 +222,13 @@ final class LifecycleController: Sendable {
                 // iOS kills an app whose expired task is still open, and the
                 // cleanup's own defer only runs once its awaits return. The
                 // flag stays set so the cleanup still sees the expiry.
-                if self.bgTaskID != .invalid {
-                    UIApplication.shared.endBackgroundTask(self.bgTaskID)
-                    self.bgTaskID = .invalid
-                }
+                self.endBackgroundTask(id: self.bgTaskID, resetExpired: false)
             }
         }
+        bgTaskID = taskID
 
         backgroundTransitionTask = Task {
-            defer { endBackgroundTaskIfNeeded() }
+            defer { endBackgroundTask(id: taskID) }
 
             await performBackgroundCleanup(epoch: epoch)
         }
@@ -293,6 +306,8 @@ final class LifecycleController: Sendable {
     }
 
     private func startNetworkServices() async {
+        guard !AgeAssuranceManager.shared.isBlockedUnder13,
+              !LegalAcceptanceManager.shared.needsAnyAcceptance else { return }
         if AppSettings.shared.localAPIEnabled {
             await LocalAPIManager.shared.start()
         }
@@ -308,10 +323,30 @@ final class LifecycleController: Sendable {
 
     // MARK: - Background task management
 
+    private final class BackgroundTaskToken: @unchecked Sendable {
+        var id: UIBackgroundTaskIdentifier = .invalid
+    }
+
+    private func beginBackgroundTask(
+        named name: String,
+        expirationHandler: @escaping () -> Void
+    ) -> UIBackgroundTaskIdentifier {
+        UIApplication.shared.beginBackgroundTask(withName: name, expirationHandler: expirationHandler)
+    }
+
+    private func endBackgroundTask(id: UIBackgroundTaskIdentifier, resetExpired: Bool = true) {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        if bgTaskID == id {
+            bgTaskID = .invalid
+            if resetExpired {
+                bgTaskExpired = false
+            }
+        }
+    }
+
     private func endBackgroundTaskIfNeeded() {
         guard bgTaskID != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(bgTaskID)
-        bgTaskID = .invalid
-        bgTaskExpired = false
+        endBackgroundTask(id: bgTaskID)
     }
 }

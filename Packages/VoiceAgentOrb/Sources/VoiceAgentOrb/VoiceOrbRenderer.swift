@@ -133,14 +133,40 @@ private extension VoiceAgentOrbTheme {
     }
 }
 
+extension VoiceAgentOrbTheme.AdaptiveColor: Hashable {
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(light)
+        hasher.combine(dark)
+    }
+}
+
+extension VoiceAgentOrbTheme.Palette: Hashable {
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(core)
+        hasher.combine(inner)
+        hasher.combine(energy)
+        hasher.combine(energySecondary)
+        hasher.combine(rim)
+        hasher.combine(glow)
+        hasher.combine(accent)
+    }
+}
+
 extension VoiceAgentOrbTheme: Hashable {
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(idle.core.light)
-        hasher.combine(listening.energy.light)
-        hasher.combine(speaking.energy.light)
-        hasher.combine(thinking.energy.light)
-        hasher.combine(error.energy.light)
-        hasher.combine(disabled.energy.light)
+        hasher.combine(idle)
+        hasher.combine(preparing)
+        hasher.combine(listening)
+        hasher.combine(speechDetected)
+        hasher.combine(transcribing)
+        hasher.combine(thinking)
+        hasher.combine(speaking)
+        hasher.combine(interrupted)
+        hasher.combine(error)
+        hasher.combine(disabled)
+        hasher.combine(glassHighlight)
+        hasher.combine(contactShadow)
+        hasher.combine(labelColor)
     }
 }
 

@@ -10,8 +10,9 @@ struct SettingsView: View {
     @ObservedObject private var voiceServiceObs = VoiceService.shared
     @ObservedObject private var loc        = LocalizationService.shared
     @ObservedObject private var hfToken    = HFTokenStore.shared
+    @ObservedObject private var legal      = LegalAcceptanceManager.shared
+    @ObservedObject private var modelSettingsStore = AssistantModelSettingsStore.shared
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @Environment(\.koduTheme) private var T
 
     @State private var showingHFTokenSheet: Bool = false
@@ -29,10 +30,6 @@ struct SettingsView: View {
 
     private var fastVLMStatus: FastVLMComponentStatus { fastVLM.componentStatus }
     private var fastVLMDebugInfo: FastVLMDebugInfo?   { fastVLM.debugInfo }
-    /// Filled once OnDevice: AI Image Studio is live on the App Store.
-    /// Keeping this nil makes the promo visible without exposing a dead link.
-    private static let imageStudioAppStoreURL: URL? = nil
-    private static let imageStudioWebsiteURL = URL(string: "https://mesut.uk/apps/ondeviceimage")!
 
     init(assistant: CodingAssistantService) {
         self.assistant = assistant
@@ -416,26 +413,11 @@ struct SettingsView: View {
                 KRow(label: "Enable vision encoder", trailing: {
                     KToggle(isOn: $settings.fastVLMEnabled)
                 })
-                KRow(label: "Memory safety", trailing: {
-                    KToggle(isOn: $settings.strictMemoryGate)
-                })
                 KRow(label: "MLX low-cache / GGUF paging", trailing: {
                     KToggle(isOn: $settings.largeModelLowMemoryEnabled)
                 })
                 Rectangle().fill(T.rule).frame(height: 1)
                 ExperimentalKVCacheSettingsRow(enabled: $settings.assistantTurboQuantEnabled)
-                Rectangle().fill(T.rule).frame(height: 1)
-                KRow(label: "Load timeout", trailing: {
-                    HStack(spacing: StudioSpacing.s) {
-                        KMono(text: settings.modelLoadTimeoutSeconds == 0
-                                ? "Off"
-                                : "\(settings.modelLoadTimeoutSeconds / 60) min",
-                              size: 10, color: T.ink2, mono: false)
-                        Stepper("", value: $settings.modelLoadTimeoutSeconds,
-                                in: 0...1800, step: 60)
-                            .labelsHidden()
-                    }
-                }, last: true)
             }
         }
 
@@ -1033,37 +1015,27 @@ struct SettingsView: View {
                 Rectangle().fill(T.rule).frame(height: 1)
             }
 
-            // Diagnostic toggle. When on, the lens shows a small
-            // thumbnail of the exact image MLX received last (post-
-            // orientation, post-resize, post-everything). Lets you
-            // diagnose accuracy issues at a glance.
-            KRow(label: "show model input debug", trailing: {
-                KToggle(isOn: $settings.showModelInputDebug)
-            }, last: !settings.showModelInputDebug)
-
-            if settings.showModelInputDebug {
-                Button {
-                    if let url = MLXVisionService.shared.saveLastModelInputToDocuments() {
-                        ToastCenter.shared.success("Saved model input",
-                                                    detail: url.lastPathComponent)
-                    } else {
-                        ToastCenter.shared.error("No model input to save",
-                                                  detail: "Run a lens capture first.")
-                    }
-                    HapticManager.impact(.light)
-                } label: {
-                    HStack {
-                        Image(systemName: "square.and.arrow.down").accessibilityLabel("Save last model input")
-                            .font(.system(.caption))
-                            .foregroundColor(T.ink)
-                        KMono(text: "Save last model input PNG", size: 11.5, color: T.ink, mono: false)
-                        Spacer()
-                    }
-                    .padding(.horizontal, StudioSpacing.m)
-                    .padding(.vertical, StudioSpacing.s)
+            Button {
+                if let url = MLXVisionService.shared.saveLastModelInputToDocuments() {
+                    ToastCenter.shared.success("Saved model input",
+                                                detail: url.lastPathComponent)
+                } else {
+                    ToastCenter.shared.error("No model input to save",
+                                              detail: "Run a lens capture first.")
                 }
-                .buttonStyle(.plain)
+                HapticManager.impact(.light)
+            } label: {
+                HStack {
+                    Image(systemName: "square.and.arrow.down").accessibilityLabel("Save last model input")
+                        .font(.system(.caption))
+                        .foregroundColor(T.ink)
+                    KMono(text: "Save last model input PNG", size: 11.5, color: T.ink, mono: false)
+                    Spacer()
+                }
+                .padding(.horizontal, StudioSpacing.m)
+                .padding(.vertical, StudioSpacing.s)
             }
+            .buttonStyle(.plain)
         }
     }
 
@@ -1100,7 +1072,17 @@ struct SettingsView: View {
     private var assistantSection: some View {
         SettingsPageSection(title: "Assistant") {
             KRow(label: "thinking mode", trailing: {
-                KToggle(isOn: $settings.assistantThinking)
+                KToggle(isOn: Binding(
+                    get: {
+                        _ = settings.assistantThinking
+                        _ = modelSettingsStore.overrides
+                        return assistant.effectiveGenerationSettings.thinkingEnabled
+                    },
+                    set: { newValue in
+                        ODBridge.setThinkingEnabled(newValue)
+                        ODBridge.shared.refresh()
+                    }
+                ))
             })
 
             Rectangle().fill(T.rule).frame(height: 1)
@@ -1454,6 +1436,7 @@ struct SettingsView: View {
         ) {
             Button("Wipe everything", role: .destructive) {
                 lastWipeReceipt = WipeAllDataService.wipeAll()
+                ODBridge.shared.refresh()
                 ToastCenter.shared.success(
                     "Wiped",
                     detail: "Restart the app for a completely fresh state."
@@ -1486,7 +1469,7 @@ struct SettingsView: View {
             }
             // Acceptance audit row — small, ink3 — so users (and us) can see
             // when they accepted.
-            if let when = LegalAcceptanceManager.shared.acceptedAtDescription {
+            if let when = legal.acceptedAtDescription {
                 Rectangle().fill(T.rule).frame(height: 1)
                 HStack {
                     Image(systemName: "checkmark.seal")
@@ -1566,106 +1549,6 @@ struct SettingsView: View {
     }
 
     // MARK: - Response style / length helpers (used by assistantSection pickers)
-
-    private var imageStudioBanner: some View {
-        Button {
-            openURL(Self.imageStudioWebsiteURL)
-            HapticManager.impact(.light)
-        } label: {
-            VStack(alignment: .leading, spacing: StudioSpacing.m) {
-                HStack(alignment: .center, spacing: StudioSpacing.m) {
-                    Image("image_studio_app_icon")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 58, height: 58)
-                        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
-                                .stroke(T.rule, lineWidth: 1)
-                        )
-
-                    VStack(alignment: .leading, spacing: StudioSpacing.xs) {
-                        KCaption(text: "also by mesut")
-                        Text("OnDevice: AI Image Studio")
-                            .font(T.sans(18, .semibold))
-                            .foregroundColor(T.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                        Text("Create private AI images on-device, even when you're offline.")
-                            .font(T.sans(12))
-                            .foregroundColor(T.ink2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .layoutPriority(1)
-
-                    Spacer(minLength: 0)
-                }
-
-                HStack(spacing: StudioSpacing.s) {
-                    promoFeaturePill(icon: "lock.shield", text: "private")
-                    promoFeaturePill(icon: "iphone", text: "on-device")
-                    Spacer(minLength: 8)
-                    Text("coming soon")
-                        .font(T.mono(10, .semibold))
-                        .foregroundColor(T.warn)
-                        .padding(.horizontal, StudioSpacing.s)
-                        .padding(.vertical, StudioSpacing.xs)
-                        .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.warn.opacity(0.10)))
-                        .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(T.warn.opacity(0.32), lineWidth: 0.5))
-                }
-
-                HStack(spacing: StudioSpacing.s) {
-                    Text("See the preview and follow launch updates.")
-                        .font(T.sans(11))
-                        .foregroundColor(T.ink3)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Spacer(minLength: 8)
-                    HStack(spacing: StudioSpacing.xs) {
-                        Text("Website")
-                            .font(T.mono(11, .semibold))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.right")
-                            .font(.system(.caption2, weight: .bold))
-                    }
-                    .foregroundColor(T.ink)
-                    .padding(.horizontal, StudioSpacing.s)
-                    .padding(.vertical, StudioSpacing.xs)
-                    .background(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).fill(T.surface2))
-                    .overlay(RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous).stroke(T.rule, lineWidth: 1))
-                }
-            }
-            .padding(StudioSpacing.l)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                T.studio.surfaceRaised,
-                in: RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: StudioRadius.panel, style: .continuous)
-                    .strokeBorder(T.studio.strokeRest, lineWidth: 1)
-            )
-        }
-        .buttonStyle(StudioPressStyle())
-        .accessibilityLabel("Open the OnDevice AI Image Studio preview website. App Store release coming soon.")
-    }
-
-    private func promoFeaturePill(icon: String, text: String) -> some View {
-        HStack(spacing: StudioSpacing.xs) {
-            Image(systemName: icon)
-                .font(.system(.caption2, weight: .semibold))
-            Text(text)
-                .font(T.mono(10, .semibold))
-                .lineLimit(1)
-        }
-        .foregroundColor(T.ink2)
-        .padding(.horizontal, StudioSpacing.s)
-        .padding(.vertical, StudioSpacing.xs)
-        .overlay(
-            RoundedRectangle(cornerRadius: StudioRadius.spine, style: .continuous)
-                .stroke(T.rule, lineWidth: 1)
-        )
-    }
 
     private var appVersionLabel: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -1838,28 +1721,101 @@ private enum ResponseLength: String, CaseIterable, Hashable {
 private struct WhisperSTTBlock: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var voiceServiceObs = VoiceService.shared
-    @StateObject private var observer: DownloadObserver
-    @State private var confirmCancel = false
     @Environment(\.koduTheme) private var T
 
     private let whisperModel: DownloadableModel?
 
     init() {
-        let m = ModelDownloadCenter.shared.models.first { $0.id == "whisper-base-en" }
-        self.whisperModel = m
-        // ModelDownloadCenter.buildCatalog runs in init and always
-        // appends the whisper-base-en entry, so the optional should
-        // never be nil at runtime. Fail loudly with a diagnosable
-        // message if catalog wiring changes — DownloadObserver requires
-        // a real model, and silently observing an arbitrary unrelated
-        // catalog entry would break the download card.
-        guard let m else {
-            preconditionFailure(
-                "WhisperSTTBlock: whisper-base-en missing from ModelDownloadCenter catalog "
-                    + "(\(ModelDownloadCenter.shared.models.count) entries) — catalog wiring changed"
+        self.whisperModel = ModelDownloadCenter.shared.models.first { $0.id == "whisper-base-en" }
+    }
+
+    private var omniAvailable: Bool { LFM3Catalog.isEnabled && LFM3Catalog.omniRuntimeAvailable }
+    private var analyzerAvailable: Bool { AppleSpeechAnalyzerTranscriber.isAvailable }
+    private var parakeetInstalled: Bool { VoiceModelBundleValidator.isParakeetAvailable() }
+    private var nemotronInstalled: Bool { VoiceModelBundleValidator.isNemotronAvailable() }
+    private var hasDownloadFreeChoice: Bool { omniAvailable || analyzerAvailable || parakeetInstalled || nemotronInstalled }
+
+    var body: some View {
+        if let whisperModel {
+            WhisperSTTBlockObserved(
+                whisperModel: whisperModel,
+                omniAvailable: omniAvailable,
+                analyzerAvailable: analyzerAvailable,
+                parakeetInstalled: parakeetInstalled,
+                nemotronInstalled: nemotronInstalled,
+                hasDownloadFreeChoice: hasDownloadFreeChoice
             )
+        } else {
+            let isInstalled = WhisperModelCatalog.isInstalled
+            let speaking = voiceServiceObs.isPlaying
+            VStack(spacing: 0) {
+                sttPickerRow(isInstalled: isInstalled, last: !speaking && isInstalled)
+            }
+            .onAppear { normalizeSTTProviderIfNeeded(isInstalled: isInstalled) }
+            .onChange(of: isInstalled) { _, installed in
+                normalizeSTTProviderIfNeeded(isInstalled: installed)
+            }
         }
-        _observer = StateObject(wrappedValue: DownloadObserver(model: m))
+    }
+
+    private func sttPickerRow(isInstalled: Bool, last: Bool) -> some View {
+        KRow(label: "speech-to-text", trailing: {
+            Picker("", selection: $settings.sttProvider) {
+                Text("system").tag("system")
+                // Apple SpeechAnalyzer: on device, no app download.
+                if analyzerAvailable { Text("apple").tag("analyzer") }
+                // Without another choice the whole picker waits for the
+                // Whisper download; otherwise only the whisper choice does.
+                if isInstalled || !hasDownloadFreeChoice {
+                    Text("whisper").tag("whisper")
+                } else if settings.sttProvider == "whisper" {
+                    Text("whisper").tag("whisper")
+                }
+                if omniAvailable { Text("omni").tag("omni") }
+                if parakeetInstalled { Text("parakeet").tag("parakeet") }
+                if nemotronInstalled { Text("nemotron").tag("nemotron") }
+            }
+            .pickerStyle(.menu)
+            .disabled(!isInstalled && !hasDownloadFreeChoice)
+        }, last: last)
+    }
+
+    private func normalizeSTTProviderIfNeeded(isInstalled: Bool) {
+        if !isInstalled && hasDownloadFreeChoice && settings.sttProvider == "whisper" {
+            settings.sttProvider = "system"
+        }
+    }
+}
+
+private struct WhisperSTTBlockObserved: View {
+    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var voiceServiceObs = VoiceService.shared
+    @StateObject private var observer: DownloadObserver
+    @State private var confirmCancel = false
+    @Environment(\.koduTheme) private var T
+
+    private let whisperModel: DownloadableModel
+    private let omniAvailable: Bool
+    private let analyzerAvailable: Bool
+    private let parakeetInstalled: Bool
+    private let nemotronInstalled: Bool
+    private let hasDownloadFreeChoice: Bool
+
+    init(
+        whisperModel: DownloadableModel,
+        omniAvailable: Bool,
+        analyzerAvailable: Bool,
+        parakeetInstalled: Bool,
+        nemotronInstalled: Bool,
+        hasDownloadFreeChoice: Bool
+    ) {
+        self.whisperModel = whisperModel
+        self.omniAvailable = omniAvailable
+        self.analyzerAvailable = analyzerAvailable
+        self.parakeetInstalled = parakeetInstalled
+        self.nemotronInstalled = nemotronInstalled
+        self.hasDownloadFreeChoice = hasDownloadFreeChoice
+        _observer = StateObject(wrappedValue: DownloadObserver(model: whisperModel))
     }
 
     /// Reactive install check — disk presence OR observer reporting
@@ -1867,14 +1823,6 @@ private struct WhisperSTTBlock: View {
     /// because that's a static fileExists probe; the Picker stays
     /// disabled across a successful in-place download without the
     /// observer half of the check.
-    /// LFM3-Omni transcribes in builds that can load it (it downloads with
-    /// the visual models).
-    private var omniAvailable: Bool { LFM3Catalog.isEnabled && LFM3Catalog.omniRuntimeAvailable }
-    private var analyzerAvailable: Bool { AppleSpeechAnalyzerTranscriber.isAvailable }
-    private var parakeetInstalled: Bool { VoiceModelBundleValidator.isParakeetAvailable() }
-    private var nemotronInstalled: Bool { VoiceModelBundleValidator.isNemotronAvailable() }
-    private var hasDownloadFreeChoice: Bool { omniAvailable || analyzerAvailable || parakeetInstalled || nemotronInstalled }
-
     private var isInstalled: Bool {
         observer.state == .ready || WhisperModelCatalog.isInstalled
     }
@@ -1889,7 +1837,11 @@ private struct WhisperSTTBlock: View {
                     if analyzerAvailable { Text("apple").tag("analyzer") }
                     // Without another choice the whole picker waits for the
                     // Whisper download; otherwise only the whisper choice does.
-                    if isInstalled || !hasDownloadFreeChoice { Text("whisper").tag("whisper") }
+                    if isInstalled || !hasDownloadFreeChoice {
+                        Text("whisper").tag("whisper")
+                    } else if settings.sttProvider == "whisper" {
+                        Text("whisper").tag("whisper")
+                    }
                     if omniAvailable { Text("omni").tag("omni") }
                     if parakeetInstalled { Text("parakeet").tag("parakeet") }
                     if nemotronInstalled { Text("nemotron").tag("nemotron") }
@@ -1903,12 +1855,22 @@ private struct WhisperSTTBlock: View {
                 downloadCard
             }
         }
+        .onAppear { normalizeSTTProviderIfNeeded(isInstalled: isInstalled) }
+        .onChange(of: isInstalled) { _, installed in
+            normalizeSTTProviderIfNeeded(isInstalled: installed)
+        }
         .confirmationDialog("Cancel Whisper download?", isPresented: $confirmCancel) {
             Button("Cancel and remove partial files", role: .destructive) {
-                whisperModel?.cancel()
+                whisperModel.cancel()
             }
         } message: {
             Text("Pause keeps your progress. Cancel removes the partial download.")
+        }
+    }
+
+    private func normalizeSTTProviderIfNeeded(isInstalled: Bool) {
+        if !isInstalled && hasDownloadFreeChoice && settings.sttProvider == "whisper" {
+            settings.sttProvider = "system"
         }
     }
 
@@ -1937,7 +1899,7 @@ private struct WhisperSTTBlock: View {
                 Spacer()
             }
             Button {
-                whisperModel?.start()
+                whisperModel.start()
                 HapticManager.impact(.medium)
             } label: {
                 HStack(spacing: StudioSpacing.s) {
@@ -1976,7 +1938,7 @@ private struct WhisperSTTBlock: View {
                 )
                 Spacer()
                 Button {
-                    whisperModel?.pause()
+                    whisperModel.pause()
                     HapticManager.impact(.light)
                 } label: {
                     Image(systemName: "pause.fill")
@@ -2032,7 +1994,7 @@ private struct WhisperSTTBlock: View {
                 systemImage: "arrow.clockwise",
                 trailing: nil
             ) {
-                whisperModel?.start()
+                whisperModel.start()
                 HapticManager.impact(.medium)
             }
         }

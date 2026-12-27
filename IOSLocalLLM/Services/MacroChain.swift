@@ -36,10 +36,25 @@ final class MacroStore: ObservableObject {
 
     @Published private(set) var macros: [Macro] = []
     private let storageKey = "ioslocalllm.macros.v1"
+    private var wipeObserver: NSObjectProtocol?
 
     private init() {
         load()
         if macros.isEmpty { seedDefaults() }
+        wipeObserver = NotificationCenter.default.addObserver(
+            forName: .onDeviceDataWiped,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.resetForWipe()
+            }
+        }
+    }
+
+    func resetForWipe() {
+        macros = []
+        UserDefaults.standard.removeObject(forKey: storageKey)
     }
 
     // MARK: - CRUD
@@ -150,7 +165,7 @@ final class MacroRunner: ObservableObject {
         for (i, step) in macro.steps.enumerated() {
             if cancelRequested { phase = .idle; return }
             phase = .running(stepIndex: i, stepName: step.name)
-            let rendered = render(template: step.prompt, input: input, steps: stepOutputs)
+            let rendered = Self.render(template: step.prompt, input: input, steps: stepOutputs)
             do {
                 let out = try await callAssistant(prompt: rendered)
                 if cancelRequested { phase = .idle; return }
@@ -164,12 +179,41 @@ final class MacroRunner: ObservableObject {
         phase = .finished(stepOutputs.last ?? "")
     }
 
-    private func render(template: String, input: String, steps: [String]) -> String {
-        var s = template.replacingOccurrences(of: "{{input}}", with: input)
-        for (i, out) in steps.enumerated() {
-            s = s.replacingOccurrences(of: "{{step\(i + 1)}}", with: out)
+    nonisolated private static let placeholderRegex = try! NSRegularExpression(pattern: #"\{\{(input|step\d+)\}\}"#)
+
+    /// Single-pass placeholder substitution so literal `{{step1}}` inside user
+    /// input or prior step output is never re-expanded into another step's text.
+    nonisolated static func render(template: String, input: String, steps: [String]) -> String {
+        let nsTemplate = template as NSString
+        let matches = placeholderRegex.matches(
+            in: template,
+            range: NSRange(location: 0, length: nsTemplate.length)
+        )
+        guard !matches.isEmpty else { return template }
+        let out = NSMutableString()
+        var cursor = 0
+        for match in matches {
+            let fullRange = match.range
+            let tokenRange = match.range(at: 1)
+            if fullRange.location > cursor {
+                out.append(nsTemplate.substring(with: NSRange(location: cursor, length: fullRange.location - cursor)))
+            }
+            let token = nsTemplate.substring(with: tokenRange)
+            if token == "input" {
+                out.append(input)
+            } else if token.hasPrefix("step"),
+                      let index = Int(token.dropFirst(4)),
+                      index >= 1, index <= steps.count {
+                out.append(steps[index - 1])
+            } else {
+                out.append(nsTemplate.substring(with: fullRange))
+            }
+            cursor = NSMaxRange(fullRange)
         }
-        return s
+        if cursor < nsTemplate.length {
+            out.append(nsTemplate.substring(from: cursor))
+        }
+        return String(out)
     }
 
     private func callAssistant(prompt: String) async throws -> String {
@@ -179,7 +223,12 @@ final class MacroRunner: ObservableObject {
                 NSLocalizedDescriptionKey: "Assistant model not loaded."
             ])
         }
-        final class Acc: @unchecked Sendable { var value = "" }
+        final class Acc: @unchecked Sendable {
+            private let lock = NSLock()
+            private var buffer = ""
+            func append(_ token: String) { lock.withLock { buffer += token } }
+            var value: String { lock.withLock { buffer } }
+        }
         let acc = Acc()
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             let messages: [ChatMessage] = [
@@ -188,7 +237,7 @@ final class MacroRunner: ObservableObject {
             ]
             assistant.generate(
                 messages: messages,
-                onToken: { token in acc.value += token },
+                onToken: { token in acc.append(token) },
                 onComplete: { _ in cont.resume() }
             )
         }

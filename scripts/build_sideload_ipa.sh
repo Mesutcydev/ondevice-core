@@ -9,8 +9,11 @@ export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-XCODE="${XCODE_BETA_PATH:-/Applications/Xcode-beta.app}"
-export DEVELOPER_DIR="$XCODE/Contents/Developer"
+if [[ -n "${XCODE_BETA_PATH:-}" ]]; then
+  export DEVELOPER_DIR="$XCODE_BETA_PATH/Contents/Developer"
+else
+  export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
+fi
 OUT_DIR="${1:-$HOME/Desktop}"
 VERSION="$(awk -F'"' '/MARKETING_VERSION:/ { print $2; exit }' project.yml)"
 BUILD="$(awk -F'"' '/CURRENT_PROJECT_VERSION:/ { print $2; exit }' project.yml)"
@@ -23,7 +26,7 @@ EXT_ENTITLEMENTS="$ROOT/IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.enti
 
 die() { echo "error: $*" >&2; exit 1; }
 
-[[ -d "$XCODE" ]] || die "Xcode 27 not found at $XCODE"
+[[ -d "$DEVELOPER_DIR" ]] || die "Xcode Developer directory not found at $DEVELOPER_DIR"
 [[ -n "$VERSION" && -n "$BUILD" ]] || die "could not resolve version/build"
 
 echo "=== 1/8  Generate Xcode 27 project + CocoaPods workspace"
@@ -71,6 +74,7 @@ PLIST="$APP/Info.plist"
   || die "wrong minimum OS"
 [[ -f "$APP/PrivacyInfo.xcprivacy" ]] || die "privacy manifest missing"
 [[ -d "$APP/PlugIns/TokenAIShare.appex" ]] || die "share extension missing"
+[[ -d "$APP/PlugIns/TokenAIDownloads.appex" ]] || die "download activity extension missing"
 [[ -d "$APP/Frameworks/llama.framework" ]] || die "llama framework missing"
 [[ -d "$APP/Frameworks/whisper.framework" ]] || die "whisper framework missing"
 otool -L "$APP/TokenAI" | grep -q 'CoreAI.framework' || die "CoreAI framework is not linked"
@@ -92,7 +96,11 @@ ROOT_ENTRIES="$(find "$VERIFY" -mindepth 1 -maxdepth 1 -print | wc -l | tr -d ' 
 [[ "$ROOT_ENTRIES" == "1" && -d "$VERIFY/Payload" ]] || die "IPA root must contain only Payload/"
 SIGNED_APP="$VERIFY/Payload/TokenAI.app"
 SIGNED_EXT="$SIGNED_APP/PlugIns/TokenAIShare.appex"
+SIGNED_DOWNLOADS_EXT="$SIGNED_APP/PlugIns/TokenAIDownloads.appex"
 codesign --verify --deep --strict "$SIGNED_APP" || die "final app signature invalid"
+[[ -d "$SIGNED_EXT" ]] || die "final share extension missing"
+[[ -d "$SIGNED_DOWNLOADS_EXT" ]] || die "final download activity extension missing"
+codesign --verify --strict "$SIGNED_DOWNLOADS_EXT" || die "final download activity extension signature invalid"
 [[ -f "$SIGNED_APP/PrivacyInfo.xcprivacy" ]] || die "final privacy manifest missing"
 for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
   [[ "$(/usr/libexec/PlistBuddy -c "Print :$key" "$SIGNED_APP/Info.plist")" == "true" ]] \
@@ -116,6 +124,9 @@ codesign -d --entitlements :- "$SIGNED_EXT" > "$EXT_ACTUAL" 2>/dev/null
 /usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$EXT_ACTUAL" \
   | grep -q '^group.com.token.TokenAI$' \
   || die "share extension app-group entitlement mismatch"
+DOWNLOADS_EXT_ACTUAL="$VERIFY/downloads-extension-entitlements.plist"
+codesign -d --entitlements :- "$SIGNED_DOWNLOADS_EXT" > "$DOWNLOADS_EXT_ACTUAL" 2>/dev/null
+[[ ! -s "$DOWNLOADS_EXT_ACTUAL" ]] || die "download activity extension unexpectedly carries custom entitlements"
 
 echo "=== 8/8  Artifact"
 SIZE="$(stat -f %z "$IPA")"

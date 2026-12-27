@@ -75,8 +75,27 @@ final class ModelQualityEval: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var liveOutput: String = ""
     @Published private(set) var history: [EvalResult] = []
+    private var wipeObserver: NSObjectProtocol?
 
-    private init() { load() }
+    private init() {
+        load()
+        wipeObserver = NotificationCenter.default.addObserver(
+            forName: .onDeviceDataWiped,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.resetForWipe()
+            }
+        }
+    }
+
+    func resetForWipe() {
+        phase = .idle
+        liveOutput = ""
+        history = []
+        UserDefaults.standard.removeObject(forKey: storageKey)
+    }
 
     // MARK: - Task pack
 
@@ -216,7 +235,12 @@ final class ModelQualityEval: ObservableObject {
     /// One generation, accumulating the full answer. Low temperature for
     /// grading stability (we want repeatable verdicts, not creativity).
     private func generate(prompt: String, maxTokens: Int) async -> String {
-        final class Box: @unchecked Sendable { var text = "" }
+        final class Box: @unchecked Sendable {
+            private let lock = NSLock()
+            private var buffer = ""
+            func append(_ token: String) { lock.withLock { buffer += token } }
+            var text: String { lock.withLock { buffer } }
+        }
         let box = Box()
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             CodingAssistantService.shared.generate(
@@ -227,7 +251,7 @@ final class ModelQualityEval: ObservableObject {
                 maxTokensOverride: maxTokens,
                 temperatureOverride: 0.2,
                 onToken: { [weak self] token in
-                    box.text += token
+                    box.append(token)
                     _Concurrency.Task { @MainActor [weak self] in
                         self?.liveOutput += token
                     }

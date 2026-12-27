@@ -91,7 +91,7 @@ private struct ODModelTransferRow: View {
                         .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
-            if model.downloadStatus != "Download failed" {
+            if !model.isFailedDownload {
                 ProgressView(value: model.downloadProgress)
                     .tint(.primary)
                     .accessibilityLabel(Text("Model download progress", bundle: .module))
@@ -107,7 +107,7 @@ private struct ODModelTransferRow: View {
             }
             if commands.contains(.download) || commands.contains(.pauseDownload) || commands.contains(.cancelDownload) {
                 HStack(spacing: ODLayout.labelGap) {
-                    if commands.contains(.pauseDownload) && !model.isDownloadPaused && model.downloadStatus != "Download failed" {
+                    if commands.contains(.pauseDownload) && !model.isDownloadPaused && !model.isFailedDownload {
                         Button(ODLocalizedString("Pause")) { onCommand(.pauseDownload) }
                             .buttonStyle(.borderedProminent).tint(.primary)
                             .accessibilityIdentifier("downloads.pause.\(model.id)")

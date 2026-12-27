@@ -78,7 +78,7 @@ struct KnowledgeBaseView: View {
         VStack(alignment: .leading, spacing: StudioSpacing.xs) {
             Text("On-device embeddings unavailable")
                 .font(T.sans(14, .semibold)).foregroundColor(T.bad)
-            Text("This device's language doesn't have a local embedding model, so the Knowledge Base can't index text here.")
+            Text("No local embedding model is available for \(kb.languageName), so the Knowledge Base can't index text here.")
                 .font(T.mono(10)).foregroundColor(T.ink3)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -240,11 +240,24 @@ struct KnowledgeBaseView: View {
         Task {
             for url in urls {
                 do {
-                    let attachment = try await FileAttachmentService.read(url)
-                    if let pages = attachment.pdfPages {
-                        await kb.addPDFDocument(name: attachment.displayName, pages: pages)
+                    let ext = url.pathExtension.lowercased()
+                    let utType = UTType(filenameExtension: ext)
+                    if ext == "pdf" || utType == .pdf {
+                        let attachment = try await FileAttachmentService.read(url)
+                        if let pages = attachment.pdfPages {
+                            await kb.addPDFDocument(name: attachment.displayName, pages: pages)
+                        } else {
+                            await kb.addDocument(name: attachment.displayName, text: attachment.extractedText)
+                        }
                     } else {
-                        await kb.addDocument(name: attachment.displayName, text: attachment.extractedText)
+                        let file = try await KnowledgeBaseService.readTextFile(at: url)
+                        if file.truncated {
+                            ToastCenter.shared.info(
+                                "\(file.name) was truncated",
+                                detail: "Indexed the first \(KnowledgeBaseService.maxCharsPerDoc.formatted()) characters."
+                            )
+                        }
+                        await kb.addDocument(name: file.name, text: file.text)
                     }
                 } catch {
                     ToastCenter.shared.error("Couldn't read \(url.lastPathComponent)",

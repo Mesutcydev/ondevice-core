@@ -82,6 +82,18 @@ final class BridgeManager: ObservableObject {
         serverState = .stopped
     }
 
+    /// Synchronously clears in-memory bridge pairing state and triggers server
+    /// teardown during a full data wipe.
+    func resetForWipe() {
+        bonjour.stop()
+        currentNonce = ""
+        nonceIssuedAt = nil
+        pairedClients = []
+        pairingPhase = .idle
+        serverState = .stopped
+        Task { await self.stop() }
+    }
+
     // MARK: - Nonce
 
     func refreshNonce() {
@@ -112,11 +124,117 @@ final class BridgeManager: ObservableObject {
         return diff == 0
     }
 
-    private static func isLocalBridgeHost(_ host: String) -> Bool {
-        let lower = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !lower.isEmpty else { return false }
-        if lower == "localhost" || lower.hasSuffix(".local") { return true }
-        return URLSafetyValidator.isPrivateOrReserved(lower)
+    /// Strictly validates a Mac Bridge host as a local-network target:
+    ///   (a) a parsed IPv4 or IPv6 literal (`inet_pton`) in RFC1918, loopback,
+    ///       link-local, CGNAT (`100.64.0.0/10`), `::1`, `fc00::/7`, or `fe80::/10`;
+    ///   (b) `"localhost"`; or
+    ///   (c) a safe mDNS `.local` hostname with valid DNS labels only.
+    nonisolated static func isLocalBridgeHost(_ host: String) -> Bool {
+        guard !host.isEmpty else { return false }
+        // Reject whitespace, control characters, and URL authority/path delimiters up front.
+        if host.unicodeScalars.contains(where: {
+            CharacterSet.whitespacesAndNewlines.contains($0)
+                || CharacterSet.controlCharacters.contains($0)
+                || $0 == "/" || $0 == "?" || $0 == "#" || $0 == "@"
+        }) {
+            return false
+        }
+
+        let lower = host.lowercased()
+        if lower == "localhost" { return true }
+
+        // (a) IPv4 literal via inet_pton
+        if !lower.contains(":") {
+            var ipv4 = in_addr()
+            if lower.withCString({ inet_pton(AF_INET, $0, &ipv4) }) == 1 {
+                let bytes = withUnsafeBytes(of: &ipv4) { Array($0) }
+                guard bytes.count == 4 else { return false }
+                let a = bytes[0], b = bytes[1]
+                return a == 10                                  // 10.0.0.0/8 (RFC1918)
+                    || (a == 172 && (16...31).contains(b))      // 172.16.0.0/12 (RFC1918)
+                    || (a == 192 && b == 168)                   // 192.168.0.0/16 (RFC1918)
+                    || a == 127                                 // 127.0.0.0/8 (loopback)
+                    || (a == 169 && b == 254)                   // 169.254.0.0/16 (link-local)
+                    || (a == 100 && (64...127).contains(b))     // 100.64.0.0/10 (CGNAT)
+            }
+        }
+
+        // (a) IPv6 literal via inet_pton (optional matching outer brackets)
+        if lower.contains(":") {
+            let unbracketed: String
+            if lower.hasPrefix("[") || lower.hasSuffix("]") {
+                guard lower.hasPrefix("[") && lower.hasSuffix("]") else { return false }
+                unbracketed = String(lower.dropFirst().dropLast())
+            } else {
+                unbracketed = lower
+            }
+            guard !unbracketed.isEmpty,
+                  !unbracketed.contains("["),
+                  !unbracketed.contains("]") else { return false }
+            var ipv6 = in6_addr()
+            guard unbracketed.withCString({ inet_pton(AF_INET6, $0, &ipv6) }) == 1 else {
+                return false
+            }
+            let bytes = withUnsafeBytes(of: &ipv6) { Array($0) }
+            guard bytes.count == 16 else { return false }
+            let isLoopback = bytes[0..<15].allSatisfy { $0 == 0 } && bytes[15] == 1       // ::1
+            let isULA = (bytes[0] & 0xfe) == 0xfc                                         // fc00::/7
+            let isLinkLocal = bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80               // fe80::/10
+            return isLoopback || isULA || isLinkLocal
+        }
+
+        // (c) Safe mDNS .local hostname: strictly [a-z0-9-.], ending in .local, no '..'
+        guard lower.hasSuffix(".local"),
+              lower.count <= 253,
+              !lower.contains(".."),
+              !lower.hasPrefix(".") else {
+            return false
+        }
+        let labels = lower.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2, labels.last == "local" else { return false }
+        for label in labels {
+            guard (1...63).contains(label.count),
+                  let first = label.unicodeScalars.first,
+                  let last = label.unicodeScalars.last,
+                  isASCIILowerAlnum(first),
+                  isASCIILowerAlnum(last),
+                  label.unicodeScalars.allSatisfy({ isASCIILowerAlnum($0) || $0 == "-" }) else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private nonisolated static func isASCIILowerAlnum(_ scalar: UnicodeScalar) -> Bool {
+        (scalar.value >= 97 && scalar.value <= 122) || (scalar.value >= 48 && scalar.value <= 57)
+    }
+
+    /// Safely constructs a local-network bridge URL via `URLComponents` after
+    /// strictly validating `host` with `isLocalBridgeHost(_:)`.
+    nonisolated static func localBridgeURL(
+        scheme: String,
+        host: String,
+        port: UInt16,
+        path: String
+    ) -> URL? {
+        guard (scheme == "https" || scheme == "http"),
+              port > 0,
+              isLocalBridgeHost(host) else {
+            return nil
+        }
+        var components = URLComponents()
+        components.scheme = scheme
+        if host.contains(":") {
+            let stripped = host.hasPrefix("[") && host.hasSuffix("]")
+                ? String(host.dropFirst().dropLast())
+                : host
+            components.host = "[\(stripped)]"
+        } else {
+            components.host = host
+        }
+        components.port = Int(port)
+        components.path = path.hasPrefix("/") ? path : "/\(path)"
+        return components.url
     }
 
     // MARK: - Pairing Callback
@@ -200,6 +318,23 @@ final class BridgeManager: ObservableObject {
             return
         }
 
+        // Validate host and construct URL BEFORE starting the local server,
+        // generating a bearer token, or issuing any network request.
+        guard Self.isLocalBridgeHost(payload.macHost) else {
+            pairingPhase = .failed("Mac pairing is only allowed on your local network.")
+            return
+        }
+        let scheme = payload.macCertFingerprint != nil ? "https" : "http"
+        guard let url = Self.localBridgeURL(
+            scheme: scheme,
+            host: payload.macHost,
+            port: payload.pairingPort,
+            path: "/v1/pair"
+        ) else {
+            pairingPhase = .failed("Invalid Mac address in QR.")
+            return
+        }
+
         pairingPhase = .pairing
 
         // Make sure the iPhone server is running so the Mac has something to call.
@@ -221,16 +356,7 @@ final class BridgeManager: ObservableObject {
             "iphoneCertFingerprint": BridgeIdentity.shared.fingerprint,
             "bearerToken":          token
         ]
-        // TLS when the Mac advertised a cert fingerprint in its QR;
-        // pin that leaf so a LAN MITM can't intercept the nonce/bearer.
-        // Legacy plaintext Macs (no fingerprint) still pair over http.
-        guard Self.isLocalBridgeHost(payload.macHost) else {
-            pairingPhase = .failed("Mac pairing is only allowed on your local network.")
-            return
-        }
-        let scheme = payload.macCertFingerprint != nil ? "https" : "http"
-        guard let bodyData = try? JSONSerialization.data(withJSONObject: body),
-              let url = URL(string: "\(scheme)://\(payload.macHost):\(payload.pairingPort)/v1/pair") else {
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else {
             pairingPhase = .failed("Invalid Mac address in QR.")
             return
         }
@@ -240,19 +366,15 @@ final class BridgeManager: ObservableObject {
         req.httpBody   = bodyData
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        // Pinned session for TLS Macs; the shared session for legacy http.
+        // Always use an ephemeral, non-redirecting URLSession (pinned when TLS
+        // fingerprint is present; no-redirect delegate for legacy http opt-in).
         let pinDelegate = payload.macCertFingerprint.map { BridgePinningDelegate(expectedFingerprint: $0) }
-        let session: URLSession = pinDelegate.map {
-            URLSession(configuration: .ephemeral, delegate: $0, delegateQueue: nil)
-        } ?? .shared
-        defer {
-            if pinDelegate != nil {
-                session.finishTasksAndInvalidate()
-            }
-        }
+        let delegate: URLSessionTaskDelegate = pinDelegate ?? BridgeNoRedirectDelegate()
+        let session = BridgeBoundedHTTP.makeEphemeralSession(delegate: delegate)
+        defer { session.finishTasksAndInvalidate() }
 
         do {
-            let (data, resp) = try await session.data(for: req)
+            let (data, resp) = try await BridgeBoundedHTTP.send(req, using: session, maxBytes: 1_048_576)
             let ok = (resp as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? false
             if ok {
                 // Parse the Mac's response to pick up the agent bearer

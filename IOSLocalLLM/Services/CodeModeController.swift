@@ -42,6 +42,8 @@ final class CodeModeController: ObservableObject {
     private let extractor = CodeExtractionService()
     private let llm = CodingAssistantService.shared
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private var extractionTask: Task<Void, Never>?
+    private var sessionID = UUID()
 
     // MARK: - Capture entry point
 
@@ -49,12 +51,13 @@ final class CodeModeController: ObservableObject {
     /// Renders the buffer world-up, runs extraction, and pre-selects a task.
     func begin(pixelBuffer: CVPixelBuffer, deviceOrientation: UIDeviceOrientation) {
         reset()
+        let activeSession = sessionID
         phase = .extracting
 
         let image = render(pixelBuffer: pixelBuffer, deviceOrientation: deviceOrientation)
         capturedImage = image
 
-        Task { [weak self] in
+        extractionTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let result: ExtractedCode
@@ -63,6 +66,7 @@ final class CodeModeController: ObservableObject {
                 } else {
                     result = try await self.extractor.extract(from: pixelBuffer)
                 }
+                guard !Task.isCancelled, self.sessionID == activeSession else { return }
                 self.extractedCode = result.code
                 self.detectedLanguage = result.language
                 self.lineCount = result.lineCount
@@ -79,6 +83,7 @@ final class CodeModeController: ObservableObject {
                     self.runTask(suggested)
                 }
             } catch {
+                guard !Task.isCancelled, self.sessionID == activeSession else { return }
                 self.phase = .failed(error.localizedDescription)
             }
         }
@@ -109,6 +114,8 @@ final class CodeModeController: ObservableObject {
 
         // Cancel any in-flight generation by starting a fresh one; the service
         // serialises generate() calls internally.
+        if isReasoning { llm.stopGeneration() }
+        let activeSession = sessionID
         taskOutput = ""
         isReasoning = true
 
@@ -117,7 +124,16 @@ final class CodeModeController: ObservableObject {
             ChatMessage(role: .user, content: user)
         ]
 
-        final class Acc: @unchecked Sendable { var value = "" }
+        final class Acc: @unchecked Sendable {
+            private let lock = NSLock()
+            private var buffer = ""
+            func append(_ token: String) -> String {
+                lock.withLock {
+                    buffer += token
+                    return buffer
+                }
+            }
+        }
         let acc = Acc()
 
         llm.generate(
@@ -125,15 +141,18 @@ final class CodeModeController: ObservableObject {
             maxTokensOverride: 512,
             temperatureOverride: 0.3,
             onToken: { [weak self] token in
-                acc.value += token
-                let snapshot = acc.value
-                Task { @MainActor in self?.taskOutput = snapshot }
+                let snapshot = acc.append(token)
+                Task { @MainActor in
+                    guard let self, self.sessionID == activeSession else { return }
+                    self.taskOutput = snapshot
+                }
             },
             onComplete: { [weak self] _ in
                 Task { @MainActor in
-                    self?.isReasoning = false
-                    if (self?.taskOutput.isEmpty ?? true) {
-                        self?.taskOutput = "_No response — the code model may still be loading. Try the task again._"
+                    guard let self, self.sessionID == activeSession else { return }
+                    self.isReasoning = false
+                    if self.taskOutput.isEmpty {
+                        self.taskOutput = "_No response — the code model may still be loading. Try the task again._"
                     }
                 }
             }
@@ -170,6 +189,10 @@ final class CodeModeController: ObservableObject {
     // MARK: - Reset
 
     func reset() {
+        extractionTask?.cancel()
+        extractionTask = nil
+        if isReasoning { llm.stopGeneration() }
+        sessionID = UUID()
         phase = .idle
         capturedImage = nil
         extractedCode = ""

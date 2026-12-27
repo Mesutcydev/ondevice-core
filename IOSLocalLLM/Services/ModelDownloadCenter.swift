@@ -329,11 +329,7 @@ final class ModelDownloadCenter: ObservableObject {
         // and ContentView.onAppear also kicks a refreshAllStates().
         Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.scanCustomDownloads()
-            InstalledModelRegistry.shared.reconcileWithDisk()
-            self.reconcileInstalledRegistry()
-            self.repairInvalidRoleAssignments()
-            self.refreshAllStates()
+            await self.rescanLocalStorage()
         }
         // Keep the cached storage stats fresh when any download completes.
         // Also reconcile the installed-model registry so freshly-downloaded
@@ -719,72 +715,105 @@ final class ModelDownloadCenter: ObservableObject {
         }
     }
 
-    /// Scans `Documents/HFModels/` for previously-downloaded HF repos and
-    /// re-registers them so they survive app restarts.
+    /// Re-scans local model storage roots (`HFModels/` and non-preset
+    /// `LLMModels/`), reconciles the installed registry, repairs invalid role
+    /// assignments, and refreshes all model states.
+    func rescanLocalStorage() async {
+        await scanCustomDownloads()
+        InstalledModelRegistry.shared.reconcileWithDisk()
+        reconcileInstalledRegistry()
+        repairInvalidRoleAssignments()
+        refreshAllStates()
+    }
+
+    /// Scans `Documents/HFModels/` and non-preset folders in
+    /// `Documents/LLMModels/` for downloaded or manually copied models and
+    /// registers them so they survive app restarts and appear immediately.
     private func scanCustomDownloads() async {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let root = docs.appendingPathComponent("HFModels", isDirectory: true)
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            atPath: root.path
-        ) else { return }
-
         let fm = FileManager.default
-        for entry in entries {
-            let dest = root.appendingPathComponent(entry)
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: dest.path, isDirectory: &isDir), isDir.boolValue else { continue }
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let presetPaths = Set(models.compactMap { model in
+            model.downloader.map { ModelStoragePaths.normalizedComparisonPath($0.destination.path) }
+        })
+        let roots: [(url: URL, isHFModels: Bool)] = [
+            (docs.appendingPathComponent("HFModels", isDirectory: true), true),
+            (ModelStoragePaths.llmModels, false),
+        ]
 
-            if entry.hasPrefix("local_"),
-               LocalModelImportService.isEdge0ImportCandidate(in: dest) {
-                let oldRepoID = recoverRepoID(from: entry, in: dest)
-                if let family = LocalModelImportService.validatedEdge0Family(in: dest) {
-                    do {
-                        _ = try await LocalModelImportService.shared.adoptValidatedEdge0(
-                            at: dest, family: family, previousRepoID: oldRepoID
-                        )
-                    } catch {
+        for (root, isHFModels) in roots {
+            guard let entries = try? fm.contentsOfDirectory(atPath: root.path) else { continue }
+
+            for entry in entries {
+                let dest = root.appendingPathComponent(entry)
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: dest.path, isDirectory: &isDir), isDir.boolValue else { continue }
+
+                // Leave curated preset directories to `refreshAllStates()`.
+                if !isHFModels,
+                   presetPaths.contains(ModelStoragePaths.normalizedComparisonPath(dest.path)) {
+                    continue
+                }
+
+                if (try? CoreAIModelStore.resolvePackRoot(from: dest)) != nil {
+                    if (try? CoreAIModelStore.shared.importModel(from: dest)) != nil {
+                        try? fm.removeItem(at: dest)
+                    }
+                    continue
+                }
+
+                if LocalModelImportService.isEdge0ImportCandidate(in: dest) {
+                    let oldRepoID = recoverRepoID(from: entry, in: dest, rootIsManagedHF: isHFModels)
+                    if let family = LocalModelImportService.validatedEdge0Family(in: dest) {
+                        do {
+                            _ = try await LocalModelImportService.shared.adoptValidatedEdge0(
+                                at: dest, family: family, previousRepoID: oldRepoID
+                            )
+                        } catch {
+                            Diagnostics.shared.warning(
+                                "Could not adopt existing Edge0 import: \(error.localizedDescription)",
+                                category: "localimport"
+                            )
+                        }
+                    } else {
                         Diagnostics.shared.warning(
-                            "Could not adopt existing Edge0 import: \(error.localizedDescription)",
+                            "Incomplete Edge0 import needs re-importing",
                             category: "localimport"
                         )
                     }
-                } else {
-                    Diagnostics.shared.warning(
-                        "Incomplete Edge0 import needs re-importing",
-                        category: "localimport"
-                    )
+                    if entry.hasPrefix("local_") {
+                        // Local Edge0 IDs cannot run and must never reappear in Lens
+                        // or Assistant, even if the curated preset is already ready.
+                        InstalledModelRegistry.shared.remove(repoID: oldRepoID)
+                        let settings = AppSettings.shared
+                        if LocalModelRegistry.storedVisionSelectionID(settings.cameraVisualModelID) == oldRepoID {
+                            settings.cameraVisualModelID = ""
+                            settings.hasPickedCameraVisualModel = false
+                        }
+                        if LocalModelRegistry.unwrapAssistantSelectionID(settings.assistantModelID) == oldRepoID {
+                            settings.assistantModelID = AssistantModelCatalog.presets.first?.id ?? ""
+                            settings.hasPickedAssistantModel = false
+                        }
+                        if LocalModelRegistry.unwrapAssistantSelectionID(settings.voiceConversationModelID) == oldRepoID {
+                            settings.voiceConversationModelID = ""
+                        }
+                    }
+                    continue
                 }
-                // Local Edge0 IDs cannot run and must never reappear in Lens
-                // or Assistant, even if the curated preset is already ready.
-                InstalledModelRegistry.shared.remove(repoID: oldRepoID)
-                let settings = AppSettings.shared
-                if LocalModelRegistry.storedVisionSelectionID(settings.cameraVisualModelID) == oldRepoID {
-                    settings.cameraVisualModelID = ""
-                    settings.hasPickedCameraVisualModel = false
-                }
-                if LocalModelRegistry.unwrapAssistantSelectionID(settings.assistantModelID) == oldRepoID {
-                    settings.assistantModelID = AssistantModelCatalog.presets.first?.id ?? ""
-                    settings.hasPickedAssistantModel = false
-                }
-                if LocalModelRegistry.unwrapAssistantSelectionID(settings.voiceConversationModelID) == oldRepoID {
-                    settings.voiceConversationModelID = ""
-                }
-                continue
-            }
 
-            // Try the folder itself first.
-            if registerIfPresent(folderName: entry, directory: dest) { continue }
+                // Try the folder itself first.
+                if registerIfPresent(folderName: entry, directory: dest, rootIsManagedHF: isHFModels) { continue }
 
-            // Recursive fallback: a model can sit one level down (e.g. a Files
-            // import that wrapped the real model folder, or a repo stored as
-            // <author>/<name>). Scan immediate subdirectories so those aren't
-            // silently invisible.
-            guard let subs = try? fm.contentsOfDirectory(atPath: dest.path) else { continue }
-            for sub in subs {
-                let subDir = dest.appendingPathComponent(sub)
-                var subIsDir: ObjCBool = false
-                guard fm.fileExists(atPath: subDir.path, isDirectory: &subIsDir), subIsDir.boolValue else { continue }
-                _ = registerIfPresent(folderName: sub, directory: subDir)
+                // Recursive fallback: a model can sit one level down (e.g. a Files
+                // import that wrapped the real model folder, or a repo stored as
+                // <author>/<name>). Scan immediate subdirectories so those aren't
+                // silently invisible.
+                guard let subs = try? fm.contentsOfDirectory(atPath: dest.path) else { continue }
+                for sub in subs {
+                    let subDir = dest.appendingPathComponent(sub)
+                    var subIsDir: ObjCBool = false
+                    guard fm.fileExists(atPath: subDir.path, isDirectory: &subIsDir), subIsDir.boolValue else { continue }
+                    _ = registerIfPresent(folderName: sub, directory: subDir, rootIsManagedHF: isHFModels)
+                }
             }
         }
     }
@@ -792,11 +821,11 @@ final class ModelDownloadCenter: ObservableObject {
     /// Restores complete models and interrupted Hugging Face downloads. The
     /// latter need their own row so Resume remains available after a relaunch.
     @discardableResult
-    private func registerIfPresent(folderName: String, directory: URL) -> Bool {
+    private func registerIfPresent(folderName: String, directory: URL, rootIsManagedHF: Bool = true) -> Bool {
         // Prefer the lossless sidecar written at download time. Folder name
         // encoding is `author/name → author_name`, which is lossy whenever
         // either side already contains an underscore.
-        let repoID = recoverRepoID(from: folderName, in: directory)
+        let repoID = recoverRepoID(from: folderName, in: directory, rootIsManagedHF: rootIsManagedHF)
         guard AppStoreModelPolicy.restriction(for: repoID) == nil else { return false }
 
         let downloader = HFModelDownloadManager(repoID: repoID, destination: directory,
@@ -805,16 +834,32 @@ final class ModelDownloadCenter: ObservableObject {
         let isReady = downloader.state == .ready
         guard isReady || downloader.hasResumableDownloadReceipt else { return false }
 
+        let normalizedDest = ModelStoragePaths.normalizedComparisonPath(directory.path)
         if models.contains(where: {
             $0.sourceRepoID.caseInsensitiveCompare(repoID) == .orderedSame
+                || $0.downloader.map { ModelStoragePaths.normalizedComparisonPath($0.destination.path) == normalizedDest } == true
         }) {
             // Keep one catalog identity for the repo. The installed registry
             // will point that entry at this ready directory during reconcile.
-            if isReady,
-               let record = InstalledModelRegistry.validateDirectory(directory, repoID: repoID) {
-                InstalledModelRegistry.shared.register(record)
+            if isReady {
+                let sidecar = directory.appendingPathComponent(".repoID")
+                if !FileManager.default.fileExists(atPath: sidecar.path) {
+                    try? repoID.data(using: .utf8)?.write(to: sidecar, options: [.atomic])
+                    FileManager.excludeFromBackup(directory)
+                }
+                if let record = InstalledModelRegistry.validateDirectory(directory, repoID: repoID) {
+                    InstalledModelRegistry.shared.register(record)
+                }
             }
             return true
+        }
+
+        if isReady {
+            let sidecar = directory.appendingPathComponent(".repoID")
+            if !FileManager.default.fileExists(atPath: sidecar.path) {
+                try? repoID.data(using: .utf8)?.write(to: sidecar, options: [.atomic])
+                FileManager.excludeFromBackup(directory)
+            }
         }
 
         let dirSize = isReady
@@ -823,10 +868,18 @@ final class ModelDownloadCenter: ObservableObject {
         let runtime: ModelRuntime? = LocalModelFileValidator.hasValidGGUFTextModel(in: directory)
             ? .llamaCpp
             : nil
-        // Files imports (`local/local_<name>`) must come back looking as they
+        // Files imports (`local/...`) must come back looking as they
         // did at import time, without a Hugging Face link that can't exist.
-        let isImported = repoID.hasPrefix("local/local_")
-        let importedName = String(repoID.dropFirst("local/local_".count))
+        let isImported = repoID.hasPrefix("local/")
+        let importedName: String = {
+            if repoID.hasPrefix("local/local_") {
+                return String(repoID.dropFirst("local/local_".count))
+            }
+            if repoID.hasPrefix("local/") {
+                return String(repoID.dropFirst("local/".count))
+            }
+            return repoID
+        }()
         let model = DownloadableModel(
             id: repoID,
             // Earlier multi-file imports were all called "Model-files"; name
@@ -867,7 +920,7 @@ final class ModelDownloadCenter: ObservableObject {
     /// part has no underscores, which is the common case on HuggingFace. The
     /// previous global `_` → `/` substitution corrupted any repo with
     /// underscores in either component.
-    private func recoverRepoID(from folderName: String, in directory: URL) -> String {
+    private func recoverRepoID(from folderName: String, in directory: URL, rootIsManagedHF: Bool = true) -> String {
         let sidecar = directory.appendingPathComponent(".repoID")
         if let data = try? Data(contentsOf: sidecar),
            let id = String(data: data, encoding: .utf8)?
@@ -875,12 +928,15 @@ final class ModelDownloadCenter: ObservableObject {
            !id.isEmpty {
             return id
         }
+        if !rootIsManagedHF || folderName.hasPrefix("local_") {
+            return "local/\(folderName)"
+        }
         if let firstUnderscore = folderName.firstIndex(of: "_") {
             let author = folderName[..<firstUnderscore]
             let name = folderName[folderName.index(after: firstUnderscore)...]
             return "\(author)/\(name)"
         }
-        return folderName
+        return "local/\(folderName)"
     }
 
     // MARK: - Catalog

@@ -211,6 +211,7 @@ final class ImageGenerationService: ObservableObject {
 
     private var parentalObserver: AnyCancellable?
     private init() {
+        Self.sweepOrphanedResults(excluding: nil)
         parentalObserver = ParentalControlManager.shared.$blocksImageGeneration
             .sink { [weak self] restricted in
                 guard restricted else { return }
@@ -814,9 +815,13 @@ final class ImageGenerationService: ObservableObject {
                 try? FileManager.default.removeItem(at: artifact.url)
                 return
             }
+            let previousResultURL = resultURL
             resultPrompt = prompt
             resultModelID = model.id
             resultURL = artifact.url
+            if let previousResultURL, previousResultURL != artifact.url {
+                try? FileManager.default.removeItem(at: previousResultURL)
+            }
             image = artifact.image
             state = .ready
             statusMessage = ""
@@ -842,10 +847,29 @@ final class ImageGenerationService: ObservableObject {
 
     // MARK: - Resilient download
 
+    nonisolated private static func generatedImagesDirectory() -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("OnDeviceGeneratedImages", isDirectory: true)
+    }
+
+    /// Remove stale generated PNGs left over from previous sessions or runs.
+    nonisolated private static func sweepOrphanedResults(excluding currentURL: URL?) {
+        let directory = generatedImagesDirectory()
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let currentName = currentURL?.lastPathComponent
+        for file in files where file.pathExtension.lowercased() == "png" {
+            if let currentName, file.lastPathComponent == currentName { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
     /// Save the full result for sharing and decode once away from SwiftUI rendering.
     nonisolated private static func prepareResult(_ data: Data, requestID: UUID) throws -> (url: URL, image: UIImage) {
-        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("OnDeviceGeneratedImages", isDirectory: true)
+        let directory = generatedImagesDirectory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent(requestID.uuidString).appendingPathExtension("png")
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),

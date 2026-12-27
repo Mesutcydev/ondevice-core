@@ -25,7 +25,7 @@ case "$app_path" in
 esac
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-entitlements_path="${3:-$script_dir/sideload_entitlements.plist}"
+entitlements_path="${3:-$script_dir/../IOSLocalLLM/IOSLocalLLM.entitlements}"
 [[ -f "$entitlements_path" ]] || die "entitlements plist not found: $entitlements_path"
 
 extension_entitlements_path=""
@@ -79,12 +79,26 @@ sign_nested() {
   done < <(find "$staged_app" -type f -name '*.dylib' -print0)
 
   while IFS= read -r -d '' target; do
+    local ext_name
+    ext_name="$(basename "$target")"
     echo "Signing nested code: $target"
-    if [[ -n "$extension_entitlements_path" ]]; then
-      codesign --force --sign - --timestamp=none --entitlements "$extension_entitlements_path" "$target"
-    else
-      codesign --force --sign - --timestamp=none "$target"
-    fi
+    case "$ext_name" in
+      TokenAIShare.appex|IOSLocalLLMShareExtension.appex)
+        if [[ -n "$extension_entitlements_path" ]]; then
+          codesign --force --sign - --timestamp=none --entitlements "$extension_entitlements_path" "$target"
+        else
+          codesign --force --sign - --timestamp=none "$target"
+        fi
+        ;;
+      TokenAIDownloads.appex)
+        # Matches project.yml: DownloadActivityExtension ships with no custom entitlements.
+        codesign --force --sign - --timestamp=none "$target"
+        ;;
+      *)
+        echo "warning: no entitlement mapping for extension $ext_name; signing without custom entitlements" >&2
+        codesign --force --sign - --timestamp=none "$target"
+        ;;
+    esac
   done < <(find "$staged_app" -type d -name '*.appex' -print0)
 }
 
@@ -104,18 +118,39 @@ plutil -convert binary1 -o "$work_dir/actual-entitlements.plist.bin" "$actual_en
 # hashing and shifts whenever the key set changes. `plutil -p` sorts keys.
 diff -q <(plutil -p "$work_dir/expected-entitlements.plist") <(plutil -p "$work_dir/actual-entitlements.plist.bin") >/dev/null || die "signed entitlements differ from the requested sideload entitlements"
 
+share_extension_count=0
+extension_index=0
 if [[ -n "$extension_entitlements_path" ]]; then
-  extension_count=0
-  while IFS= read -r -d '' extension_target; do
-    extension_count=$((extension_count + 1))
-    actual_extension_entitlements="$work_dir/actual-extension-entitlements-${extension_count}.plist"
-    codesign -d --entitlements :- "$extension_target" > "$actual_extension_entitlements" 2> /dev/null || die "could not extract share extension entitlements"
-    plutil -lint "$actual_extension_entitlements" >/dev/null || die "share extension entitlements are invalid"
-    plutil -convert binary1 -o "$work_dir/expected-extension-entitlements.plist" "$extension_entitlements_path"
-    plutil -convert binary1 -o "$work_dir/actual-extension-entitlements-${extension_count}.plist.bin" "$actual_extension_entitlements"
-    diff -q <(plutil -p "$work_dir/expected-extension-entitlements.plist") <(plutil -p "$work_dir/actual-extension-entitlements-${extension_count}.plist.bin") >/dev/null || die "share extension entitlements differ from the requested extension entitlements"
-  done < <(find "$staged_app" -type d -name '*.appex' -print0)
-  [[ "$extension_count" -gt 0 ]] || die "extension entitlements were provided but no share extension was packaged"
+  plutil -convert binary1 -o "$work_dir/expected-extension-entitlements.plist" "$extension_entitlements_path"
+fi
+while IFS= read -r -d '' extension_target; do
+  extension_index=$((extension_index + 1))
+  extension_name="$(basename "$extension_target")"
+  actual_extension_entitlements="$work_dir/actual-extension-entitlements-${extension_index}.plist"
+  codesign -d --entitlements :- "$extension_target" > "$actual_extension_entitlements" 2> /dev/null || die "could not extract entitlements for $extension_name"
+  case "$extension_name" in
+    TokenAIShare.appex|IOSLocalLLMShareExtension.appex)
+      share_extension_count=$((share_extension_count + 1))
+      if [[ -n "$extension_entitlements_path" ]]; then
+        plutil -lint "$actual_extension_entitlements" >/dev/null || die "share extension entitlements are invalid"
+        plutil -convert binary1 -o "$work_dir/actual-extension-entitlements-${extension_index}.plist.bin" "$actual_extension_entitlements"
+        diff -q <(plutil -p "$work_dir/expected-extension-entitlements.plist") <(plutil -p "$work_dir/actual-extension-entitlements-${extension_index}.plist.bin") >/dev/null || die "share extension entitlements differ from the requested extension entitlements"
+      fi
+      ;;
+    TokenAIDownloads.appex)
+      if [[ -s "$actual_extension_entitlements" ]]; then
+        die "TokenAIDownloads.appex unexpectedly carries custom entitlements"
+      fi
+      ;;
+    *)
+      if [[ -s "$actual_extension_entitlements" ]]; then
+        die "$extension_name unexpectedly carries custom entitlements"
+      fi
+      ;;
+  esac
+done < <(find "$staged_app" -type d -name '*.appex' -print0)
+if [[ -n "$extension_entitlements_path" && "$share_extension_count" -eq 0 ]]; then
+  die "extension entitlements were provided but no share extension was packaged"
 fi
 
 if [[ -n "$(find "$staged_app" -name embedded.mobileprovision -print -quit)" ]]; then
@@ -127,13 +162,13 @@ fi
   zip -qry "$output_abs" Payload
 )
 
-# Materialize the listing before matching: piping `unzip -l` into `rg -q`
-# under `set -o pipefail` is racy — rg exits on the first match, unzip then
+# Materialize the listing before matching: piping `unzip -l` into `grep -q`
+# under `set -o pipefail` is racy — grep exits on the first match, unzip then
 # dies with SIGPIPE, and the pipeline reports failure on a healthy IPA.
 ipa_listing="$(unzip -l "$output_abs")"
-rg -q "Payload/$app_name/_CodeSignature/CodeResources" <<< "$ipa_listing" || die "IPA is missing the app CodeResources"
-rg -q "Payload/$app_name/PlugIns/.*\.appex/_CodeSignature/CodeResources" <<< "$ipa_listing" || die "IPA is missing the share extension CodeResources"
-if rg -q 'embedded\.mobileprovision' <<< "$ipa_listing"; then
+grep -Fq "Payload/$app_name/_CodeSignature/CodeResources" <<< "$ipa_listing" || die "IPA is missing the app CodeResources"
+grep -Eq "Payload/.*\.app/PlugIns/.*\.appex/_CodeSignature/CodeResources" <<< "$ipa_listing" || die "IPA is missing extension CodeResources"
+if grep -Fq 'embedded.mobileprovision' <<< "$ipa_listing"; then
   die "IPA unexpectedly contains a provisioning profile"
 fi
 

@@ -148,6 +148,11 @@ private struct SourceLines: View {
 private struct SourceLine: View, Equatable {
     let text: String
     let language: String
+    private static let highlightRules: [(NSRegularExpression, Color)] = [
+        (try! NSRegularExpression(pattern: #"\b(?:func|let|var|if|else|return|class|struct|import|const|function|def|for|while|public|private|true|false|null|nil|async|await)\b"#), Color(red: 0.79, green: 0.64, blue: 0.96)),
+        (try! NSRegularExpression(pattern: #"\b\d+(?:\.\d+)?\b"#), Color(red: 0.95, green: 0.76, blue: 0.52)),
+        (try! NSRegularExpression(pattern: #"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'"#), Color(red: 0.56, green: 0.75, blue: 0.66))
+    ]
     var body: some View { Text(highlighted) }
     private var highlighted: AttributedString {
         var result = AttributedString(text.isEmpty ? " " : text)
@@ -159,13 +164,7 @@ private struct SourceLine: View, Equatable {
             return result
         }
         // Restrained lexical hints, never rewriting source or executing generated content.
-        let patterns: [(String, Color)] = [
-            (#"\b(?:func|let|var|if|else|return|class|struct|import|const|function|def|for|while|public|private|true|false|null|nil|async|await)\b"#, Color(red: 0.79, green: 0.64, blue: 0.96)),
-            (#"\b\d+(?:\.\d+)?\b"#, Color(red: 0.95, green: 0.76, blue: 0.52)),
-            (#"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'"#, Color(red: 0.56, green: 0.75, blue: 0.66))
-        ]
-        for (pattern, color) in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+        for (regex, color) in Self.highlightRules {
             for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 guard let range = Range(match.range, in: text),
                       let start = AttributedString.Index(range.lowerBound, within: result),

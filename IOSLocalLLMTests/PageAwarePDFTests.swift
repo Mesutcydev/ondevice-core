@@ -72,4 +72,60 @@ final class PageAwarePDFTests: XCTestCase {
             KnowledgeBaseService.pageLexicalScore(terms, text: "A report about rain.")
         )
     }
+
+    func testTrimTrailingIncompleteUTF8() {
+        let emoji = Array("😀".utf8) // 4-byte UTF-8 sequence
+        let prefix = Array("abc".utf8)
+        XCTAssertEqual(
+            FileAttachmentService.trimTrailingIncompleteUTF8(Data(prefix + emoji.prefix(1))),
+            Data(prefix)
+        )
+        XCTAssertEqual(
+            FileAttachmentService.trimTrailingIncompleteUTF8(Data(prefix + emoji.prefix(2))),
+            Data(prefix)
+        )
+        XCTAssertEqual(
+            FileAttachmentService.trimTrailingIncompleteUTF8(Data(prefix + emoji.prefix(3))),
+            Data(prefix)
+        )
+        XCTAssertEqual(
+            FileAttachmentService.trimTrailingIncompleteUTF8(Data(prefix + emoji)),
+            Data(prefix + emoji)
+        )
+    }
+
+    func testReadTextHandlesMultiByteCharacterAtReadLimit() async throws {
+        let limit = FileAttachmentService.perFileByteCap + 16 * 1024
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("utf8-boundary-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        // Place a 4-byte emoji straddling the exact 81,920-byte read boundary.
+        let body = String(repeating: "a", count: limit - 2) + "😀" + "tail"
+        try Data(body.utf8).write(to: url)
+
+        let attachment = try await FileAttachmentService.read(url)
+        XCTAssertFalse(attachment.extractedText.contains("Ã"))
+        XCTAssertTrue(attachment.extractedText.hasPrefix("aaaa"))
+        XCTAssertNotNil(attachment.warning)
+    }
+
+    func testChunkerMakesForwardProgressOnPunctuationFreeText() {
+        let text = "a." + String(repeating: "b", count: 5_000)
+        let chunks = KnowledgeBaseService.chunk(text, chunkChars: 1_000, overlapChars: 100, maxChunks: 20)
+        XCTAssertGreaterThan(chunks.count, 1)
+        XCTAssertLessThan(chunks.count, 12)
+        XCTAssertTrue(chunks.last?.hasSuffix("bbb") == true)
+    }
+
+    func testKnowledgeBaseReadTextFileAllowsMoreThan64KBAndFlagsTruncation() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kb-large-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let content = String(repeating: "knowledge ", count: 12_000) // ~120 KB
+        try Data(content.utf8).write(to: url)
+
+        let read = try await KnowledgeBaseService.readTextFile(at: url, maxChars: 100_000)
+        XCTAssertEqual(read.text.count, 100_000)
+        XCTAssertTrue(read.truncated)
+    }
 }

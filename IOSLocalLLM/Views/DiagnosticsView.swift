@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import UniformTypeIdentifiers
 
 // MARK: - DiagnosticsView
 //
@@ -41,7 +42,12 @@ struct DiagnosticsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                ShareLink(item: Diagnostics.shared.exportText()) {
+                // Compute diagnostics export lazily when the user shares instead
+                // of re-serializing the rolling log on every 1.5 s refresh tick.
+                ShareLink(
+                    item: LazyDiagnosticsExport(),
+                    preview: SharePreview("Diagnostics")
+                ) {
                     Image(systemName: "square.and.arrow.up")
                 }
             }
@@ -544,6 +550,15 @@ struct DiagnosticsView: View {
         case .warning: return .orange
         case .error, .fault: return .red
         }
+    }
+}
+
+private struct LazyDiagnosticsExport: Transferable, Sendable {
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .plainText) { _ in
+            Data(Diagnostics.shared.exportText().utf8)
+        }
+        .suggestedFileName("TokenAI-diagnostics.txt")
     }
 }
 

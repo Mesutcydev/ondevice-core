@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import Foundation
 import QuartzCore
+import UIKit
 
 // MARK: - SpeechPlaybackCoordinator
 // Architecture: AVAudioPlayerNode sample clock → lock-free snapshot →
@@ -52,6 +53,9 @@ final class SpeechPlaybackCoordinator: ObservableObject {
     private var highWaterSpokenEnd = 0
     private var didPublishFirstHighlight = false
     private var routeObserver: NSObjectProtocol?
+    private var backgroundObserver: NSObjectProtocol?
+    private var foregroundObserver: NSObjectProtocol?
+    private var softReleaseTask: Task<Void, Never>?
     /// Stream cursor for chunk→transcript mapping. Chunks resolve against
     /// karaokeText from here forward — searching from 0 matched the FIRST
     /// occurrence of repeated text and highlighted the wrong span.
@@ -84,28 +88,31 @@ final class SpeechPlaybackCoordinator: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] playing in
                 guard let self else { return }
+                self.softReleaseTask?.cancel()
+                self.softReleaseTask = nil
                 if playing {
                     VoicePerformanceMonitor.shared.noteFirstAudio()
                     self.beginDisplayLink()
                 } else {
                     // Soft-release: let the smoother decay instead of hard-zero
                     // so the orb doesn't flatten between streamed TTS chunks.
-                    Task { @MainActor [weak self] in
+                    self.softReleaseTask = Task { @MainActor [weak self] in
                         guard let self else { return }
                         for _ in 0..<8 {
-                            if self.playback.isPlaying { return }
+                            guard !Task.isCancelled, !self.playback.isPlaying else { return }
                             let decayed = max(0, self.smoother.smooth(0) - 0.04)
                             VoiceVisualLevelStore.shared.playbackLevel = decayed
                             self.publishOrbLevel(decayed, force: true)
                             try? await Task.sleep(nanoseconds: 30_000_000)
                         }
-                        guard !self.playback.isPlaying else { return }
+                        guard !Task.isCancelled, !self.playback.isPlaying else { return }
                         self.smoother.reset()
                         VoiceVisualLevelStore.shared.playbackLevel = 0
                         self.publishOrbLevel(0, force: true)
                         try? await Task.sleep(nanoseconds: 150_000_000)
-                        guard !self.playback.isPlaying else { return }
+                        guard !Task.isCancelled, !self.playback.isPlaying else { return }
                         self.displayLink.stop()
+                        self.softReleaseTask = nil
                     }
                 }
             }
@@ -118,6 +125,28 @@ final class SpeechPlaybackCoordinator: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.playback.noteRouteChanged()
+            }
+        }
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.softReleaseTask?.cancel()
+                self.softReleaseTask = nil
+                self.displayLink.stop()
+            }
+        }
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.playback.isPlaying else { return }
+                self.beginDisplayLink()
             }
         }
     }
@@ -157,6 +186,8 @@ final class SpeechPlaybackCoordinator: ObservableObject {
 
     func beginUtterance(karaokeSeed: String = "") {
         playbackGeneration = UUID()
+        softReleaseTask?.cancel()
+        softReleaseTask = nil
         playback.beginUtteranceTimeline()
         cancelRefinements()
         karaokeAppendWorkItem?.cancel()
@@ -460,6 +491,8 @@ final class SpeechPlaybackCoordinator: ObservableObject {
 
     func cancelActivePlayback(markInterrupted: Bool = false) {
         playbackGeneration = UUID()
+        softReleaseTask?.cancel()
+        softReleaseTask = nil
         playback.beginUtteranceTimeline()
         cancelRefinements()
         karaokeAppendWorkItem?.cancel()
@@ -467,6 +500,10 @@ final class SpeechPlaybackCoordinator: ObservableObject {
         displayLink.stop()
         chunkEnvelope = []
         chunkDuration = 0
+        karaokeWallStartMediaTime = nil
+        lastGoodSample = 0
+        wallClockSampleOffset = 0
+        meterFallbackArmed = false
         smoother.reset()
         VoiceVisualLevelStore.shared.playbackLevel = 0
         if markInterrupted {
@@ -498,6 +535,8 @@ final class SpeechPlaybackCoordinator: ObservableObject {
 
     func reset() {
         playbackGeneration = UUID()
+        softReleaseTask?.cancel()
+        softReleaseTask = nil
         playback.beginUtteranceTimeline()
         cancelRefinements()
         displayLink.stop()

@@ -26,8 +26,8 @@ struct ContentView: View {
     @StateObject private var camera: CameraService
     @StateObject private var analysis: AnalysisService
 
-    @State private var showSettings = false
     @State private var presentedGuideRequest: UserGuideSheetRequest?
+    @State private var presentedMCPPairing: MCPPairingReviewRequest?
     /// Full searchable conversation list, opened from Home. The Assistant tab
     /// has its own copy behind a toolbar glyph; this is the entry point that
     /// does not vanish while a generation is running.
@@ -88,6 +88,9 @@ struct ContentView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                LensVoiceNarrator.shared.deactivate()
+            }
             guard phase == .active, !legal.needsAnyAcceptance, settings.hasSeenOnboarding else { return }
             ageAssurance.resetSessionForForegroundRecheck()
             Task {
@@ -100,7 +103,10 @@ struct ContentView: View {
             guard blocked else { return }
             ImageGenerationService.shared.cancel()
             camera.stop()
-            Task { await LocalAPIManager.shared.stop() }
+            Task {
+                await LocalAPIManager.shared.stop()
+                await BridgeManager.shared.stop()
+            }
         }
     }
 
@@ -122,6 +128,14 @@ struct ContentView: View {
     }
 
     private var workbenchRoot: some View {
+        applyBridgeAndGatePresentations(
+            to: applyModelAndLensSheets(
+                to: applyLifecycleObservers(to: workbenchBase)
+            )
+        )
+    }
+
+    private var workbenchBase: some View {
         // The redesigned six-screen workbench. The host keeps ownership of
         // every service; the package supplies presentation and returns intent.
         //
@@ -147,7 +161,10 @@ struct ContentView: View {
             ),
             chatContent: AnyView(
                 CodingAssistantView(
-                    isActive: selectedTab == .assistant,
+                    isActive: selectedTab == .assistant
+                        && !odBridge.store.conversationsPresented
+                        && !odBridge.store.voiceSessionPresented
+                        && odBridge.store.secondaryRoute == nil,
                     gitHub: gitHubWorkspace,
                     mcp: mcpWorkspace,
                     onClose: { odBridge.store.conversationsPresented = true }
@@ -201,6 +218,8 @@ struct ContentView: View {
             updateLensCaptureVisibility()
         }
         .onChange(of: lensHostSheetPresented) { _, _ in updateLensCaptureVisibility() }
+        .onChange(of: bridge.pendingMCPPairing != nil) { _, _ in updateLensCaptureVisibility() }
+        .onChange(of: modelImportError != nil) { _, _ in updateLensCaptureVisibility() }
         .onChange(of: analysis.isAnalyzing) { _, busy in
             odBridge.store.lensIsAnalyzing = busy
             odBridge.store.lensAnalysisStartedAt = busy ? analysis.analysisStartedAt : nil
@@ -231,10 +250,20 @@ struct ContentView: View {
         // comments one at a time instead.
         .onChange(of: analysis.activeResult?.isStreaming) { was, streaming in
             guard was == true, streaming == false, settings.voiceSpeakInLens, selectedTab == .camera,
+                  !VoiceConversationService.shared.hasSession,
                   let result = analysis.activeResult, result.detection.label != AnalysisService.liveLabel else { return }
             LensVoiceNarrator.shared.activate()
             LensVoiceNarrator.shared.narrate(result.extractedCode)
         }
+        .onChange(of: settings.voiceSpeakInLens) { _, enabled in
+            if !enabled {
+                LensVoiceNarrator.shared.deactivate()
+            }
+        }
+    }
+
+    private func applyLifecycleObservers<V: View>(to view: V) -> some View {
+        view
         // CameraRootView used to own this. The capture pipeline still has to be
         // configured before a capture can succeed, and it must start only when
         // Lens is actually on screen — never because a view was constructed.
@@ -292,11 +321,14 @@ struct ContentView: View {
             for: UIApplication.willEnterForegroundNotification)
         ) { _ in
             ModelDownloadCenter.shared.refreshAllStates()
-            if !legal.needsAnyAcceptance { bridge.receiveQueuedShare() }
+            if gatesSatisfied { bridge.receiveQueuedShare() }
         }
         .onAppear {
             updateToastLane(for: selectedTab)
-            if !legal.needsAnyAcceptance { bridge.receiveQueuedShare() }
+            if gatesSatisfied {
+                bridge.receiveQueuedShare()
+                consumePendingSharedImage()
+            }
             // Setup ordering matters here.
             //
             // 1. DeviceTierAdvisor.apply*IfNeeded MUST run synchronously on
@@ -333,7 +365,8 @@ struct ContentView: View {
             // A Siri/Shortcuts App Intent can set `requestedTab` before this
             // view mounts on a cold launch — `.onChange` won't fire for a
             // value already present at first render, so apply it here too.
-            if bridge.requestedTab != nil, !legal.needsAnyAcceptance { applyRequestedTab(bridge.requestedTab) }
+            if bridge.requestedTab != nil, gatesSatisfied { applyRequestedTab(bridge.requestedTab) }
+            if gatesSatisfied { presentPendingMCPPairingIfReady() }
             // Seed the Spotlight index with existing chats on launch (the
             // per-save reindex in ConversationStore.persist keeps it fresh
             // thereafter).
@@ -355,26 +388,27 @@ struct ContentView: View {
         // new one mounts — a spring animation here used to keep both subtrees
         // resident and bleed the assistant's cream T.bg onto the lens.
         .onChange(of: bridge.requestedTab) { _, newTab in
-            guard !legal.needsAnyAcceptance else { return }
+            guard gatesSatisfied else { return }
             applyRequestedTab(newTab)
+        }
+        .onChange(of: bridge.pendingSharedImage) { _, _ in
+            consumePendingSharedImage()
+        }
+        .onChange(of: bridge.pendingMCPPairing?.id) { _, _ in
+            presentPendingMCPPairingIfReady()
         }
         .onChange(of: legal.needsAnyAcceptance) { _, needsAcceptance in
             guard !needsAcceptance else { return }
-            bridge.receiveQueuedShare()
-            if bridge.requestedTab != nil {
-                applyRequestedTab(bridge.requestedTab)
-            }
-            if bridge.requestedDownloads {
-                bridge.requestedDownloads = false
-                odBridge.store.selectedTab = .models
-                showModelDownloads = true
-            }
+            handleGatesChanged()
         }
-        // Settings sheet
-        .sheet(isPresented: $showSettings) {
-            SettingsView(assistant: CodingAssistantService.shared)
-                // FastVLM status is now observed live inside SettingsView via FastVLMService.shared
+        .onChange(of: settings.hasSeenOnboarding) { _, seen in
+            guard seen else { return }
+            handleGatesChanged()
         }
+    }
+
+    private func applyModelAndLensSheets<V: View>(to view: V) -> some View {
+        view
         .sheet(item: $presentedGuideRequest) { request in
             UserGuideSheetView(initialChapterID: request.topic)
         }
@@ -441,16 +475,22 @@ struct ContentView: View {
         .localModelImportFlow(isPresented: $showModelImport) { urls in
             Task { await importModel(from: urls) }
         }
+    }
+
+    private func applyBridgeAndGatePresentations<V: View>(to view: V) -> some View {
+        view
         .onChange(of: bridge.requestedDownloads, initial: true) { _, requested in
-            guard requested, !legal.needsAnyAcceptance else { return }
+            guard requested, gatesSatisfied else { return }
             bridge.requestedDownloads = false
             odBridge.store.selectedTab = .models
             showModelDownloads = true
         }
-        .sheet(isPresented: $showModelDownloads) {
+        .sheet(isPresented: $showModelDownloads, onDismiss: {
+            presentPendingMCPPairingIfReady()
+        }) {
             ModelDownloadCenterView()
         }
-        .sheet(item: $bridge.pendingMCPPairing) { pairing in
+        .sheet(item: $presentedMCPPairing) { pairing in
             let existing = MCPServerStore.shared.server(matchingEndpoint: pairing.endpointURL)
             let fallbackAuth: MCPAuthMode = pairing.bearerToken?.isEmpty == false ? .bearerToken : .none
             MCPServerEditorView(
@@ -554,6 +594,35 @@ struct ContentView: View {
         }
     }
 
+    private func scanLocalModels() async {
+        guard !odBridge.store.modelScanInProgress && !odBridge.store.modelImportInProgress else { return }
+        odBridge.store.modelScanInProgress = true
+        defer { odBridge.store.modelScanInProgress = false }
+        let result = await LocalModelImportService.shared.scanFilesFolder()
+        odBridge.refresh()
+        if result.totalAdded == 1 {
+            ToastCenter.shared.success("Found \(result.allAddedNames[0])",
+                                       detail: "Available under On device.")
+            HapticManager.impact(.medium)
+        } else if result.totalAdded > 1 {
+            let preview = result.allAddedNames.prefix(3).joined(separator: ", ")
+            ToastCenter.shared.success("Found \(result.totalAdded) models",
+                                       detail: preview)
+            HapticManager.impact(.medium)
+        }
+        if !result.failures.isEmpty {
+            modelImportError = result.failures.count == 1
+                ? result.failures[0].reason
+                : result.failures.map { "• \($0.name): \($0.reason)" }.joined(separator: "\n")
+        } else if result.totalAdded == 0 {
+            let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Token AI"
+            ToastCenter.shared.info(
+                "No new models found",
+                detail: "Copy a model folder or .gguf file to Files › On My iPhone › \(appName), then scan again."
+            )
+        }
+    }
+
     /// The package identifies a model by the download center's own `id`; the
     /// hub's rows also carry the canonical Hugging Face repo id. They agree for
     /// curated entries and differ for imported ones, so match on both.
@@ -585,12 +654,59 @@ struct ContentView: View {
         }
     }
 
+    private var gatesSatisfied: Bool {
+        !legal.needsAnyAcceptance && settings.hasSeenOnboarding
+    }
+
+    private func consumePendingSharedImage() {
+        guard gatesSatisfied, let image = bridge.pendingSharedImage else { return }
+        bridge.pendingSharedImage = nil
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            selectedTab = .camera
+            odBridge.store.selectedTab = .lens
+        }
+        analysis.selectImageForReview(image)
+    }
+
+    private func presentPendingMCPPairingIfReady() {
+        guard gatesSatisfied, presentedMCPPairing == nil, let pairing = bridge.pendingMCPPairing else { return }
+        bridge.pendingMCPPairing = nil
+        presentedMCPPairing = pairing
+    }
+
+    private func handleGatesChanged() {
+        guard gatesSatisfied else { return }
+        bridge.receiveQueuedShare()
+        consumePendingSharedImage()
+        if bridge.requestedTab != nil {
+            applyRequestedTab(bridge.requestedTab)
+        }
+        let wantsDownloads = bridge.requestedDownloads
+        let wantsMCPPairing = bridge.pendingMCPPairing != nil
+        guard wantsDownloads || wantsMCPPairing else { return }
+        Task { @MainActor in
+            await Task.yield()
+            guard gatesSatisfied else { return }
+            if bridge.requestedDownloads {
+                bridge.requestedDownloads = false
+                odBridge.store.selectedTab = .models
+                showModelDownloads = true
+            } else {
+                presentPendingMCPPairingIfReady()
+            }
+        }
+    }
+
     private var lensHostSheetPresented: Bool {
         legal.needsAnyAcceptance || !settings.hasSeenOnboarding
             || showLensPhotoPicker || showVisualModelPicker || showLensPresets || showLensHistory
-            || showSettings || presentedGuideRequest != nil || showHistory || showAssistantPicker || showVoiceEnginePicker
+            || presentedGuideRequest != nil || showHistory || showAssistantPicker || showVoiceEnginePicker
             || showDiscovery || showStorageCleanup || showCoreAIPacks || showModelImport || showModelDownloads
             || showHFTokenSheet
+            || bridge.pendingMCPPairing != nil || presentedMCPPairing != nil
+            || modelImportError != nil
             || modelSettingsTarget != nil || exportingModel != nil
     }
 
@@ -636,6 +752,7 @@ struct ContentView: View {
         // `.models` — which, from the Models tab, did nothing at all.
         routes.openDiscovery = { showDiscovery = true }
         routes.importModel = { showModelImport = true }
+        routes.scanLocalModels = { Task { await scanLocalModels() } }
         routes.showModelDownloads = { showModelDownloads = true }
         routes.openCoreAIPacks = { showCoreAIPacks = true }
         routes.manageStorage = { showStorageCleanup = true }

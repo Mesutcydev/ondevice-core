@@ -30,6 +30,12 @@ struct CodingWorkspaceView: View {
         guard visible, scenePhase == .active else { return nil }
         return workspace.draft.map { CodingWorkspaceText.scopeKey($0) } ?? "unselected"
     }
+    private func previewFiles(for activePath: String) -> [CodingWorkspaceFile] {
+        let previewExtensions: Set<String> = ["html", "htm", "css", "js", "mjs", "svg", "json"]
+        return controller.state.files.filter { file in
+            file.path == activePath || previewExtensions.contains(file.language)
+        }
+    }
     private var previewTarget: String? {
         let supported = ["html", "htm", "md", "markdown"]
         if let file = controller.activeFile, supported.contains(file.language) { return file.path }
@@ -96,7 +102,7 @@ struct CodingWorkspaceView: View {
                         editor(wide: wide)
                         if wide && showPreview, let path = previewTarget {
                             Divider()
-                            CodingWorkspacePreview(files: controller.state.files, activePath: path)
+                            CodingWorkspacePreview(files: previewFiles(for: path), activePath: path)
                                 .frame(width: max(280, (geometry.size.width - 245) * 0.43))
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -396,7 +402,7 @@ struct CodingWorkspaceView: View {
             }
         case .preview:
             navigationSheet("Preview") {
-                if let path = previewTarget { CodingWorkspacePreview(files: controller.state.files, activePath: path) }
+                if let path = previewTarget { CodingWorkspacePreview(files: previewFiles(for: path), activePath: path) }
             }
         case .conflicts:
             navigationSheet("Branch changes") {
@@ -442,18 +448,23 @@ struct CodingWorkspaceView: View {
         }
     }
     private func export(singleFile: Bool = false) {
-        do {
-            let file = singleFile ? controller.activeFile : nil
-            let data = try file.map { Data($0.text.utf8) } ?? CodingWorkspaceArchive.make(files: controller.state.files)
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CodingExports", isDirectory: true)
-                .appendingPathComponent(UUID().uuidString, isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let url = directory.appendingPathComponent(file.map { ($0.path as NSString).lastPathComponent } ?? "Workspace.zip")
-            try data.write(to: url, options: [.atomic, .completeFileProtection])
-            if let old = exportURL { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
-            exportURL = url
-            controller.notice = "Export ready. Use Share export below to save the files."
-        } catch { controller.error = "The workspace could not be exported. Try closing a large file and export again." }
+        let file = singleFile ? controller.activeFile : nil
+        let filesSnapshot = controller.state.files
+        Task {
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    try file.map { Data($0.text.utf8) } ?? CodingWorkspaceArchive.make(files: filesSnapshot)
+                }.value
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CodingExports", isDirectory: true)
+                    .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let url = directory.appendingPathComponent(file.map { ($0.path as NSString).lastPathComponent } ?? "Workspace.zip")
+                try data.write(to: url, options: [.atomic, .completeFileProtection])
+                if let old = exportURL { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
+                exportURL = url
+                controller.notice = "Export ready. Use Share export below to save the files."
+            } catch { controller.error = "The workspace could not be exported. Try closing a large file and export again." }
+        }
     }
 }
 

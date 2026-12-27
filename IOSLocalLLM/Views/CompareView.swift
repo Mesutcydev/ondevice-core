@@ -37,6 +37,7 @@ struct CompareView: View {
     @State private var resultB: RunResult?
     @State private var isRunning = false
     @State private var runLabel: String = ""
+    @State private var compareTask: Task<Void, Never>?
 
     /// Hide model identity while judging. When on, panels read "Model A" /
     /// "Model B" and the two picks are randomly assigned to the slots.
@@ -81,6 +82,11 @@ struct CompareView: View {
                     Button("Done") { dismiss() }.foregroundColor(T.ink)
                 }
             }
+        }
+        .onDisappear {
+            compareTask?.cancel()
+            compareTask = nil
+            if isRunning { assistant.stopGeneration() }
         }
     }
 
@@ -210,7 +216,8 @@ struct CompareView: View {
     private var runButton: some View {
         VStack(spacing: StudioSpacing.s) {
             Button {
-                Task { await runCompare() }
+                compareTask?.cancel()
+                compareTask = Task { await runCompare() }
                 HapticManager.impact(.medium)
             } label: {
                 HStack(spacing: StudioSpacing.xs) {
@@ -231,14 +238,21 @@ struct CompareView: View {
             .opacity(canRun ? 1 : 0.5)
             if modelAID == modelBID {
                 Text("pick two different models to compare").font(T.mono(10)).foregroundColor(T.warn)
+            } else if !bothModelsEligible {
+                Text("one or both selected models exceed this device's memory budget").font(T.mono(10)).foregroundColor(T.warn)
             }
         }
         .padding(.horizontal, StudioSpacing.l)
         .padding(.top, StudioSpacing.xs)
     }
 
+    private var bothModelsEligible: Bool {
+        let eligibleIDs = Set(eligibleModels.map(\.id))
+        return eligibleIDs.contains(modelAID) && eligibleIDs.contains(modelBID)
+    }
+
     private var canRun: Bool {
-        !isRunning && !prompt.trimmingCharacters(in: .whitespaces).isEmpty && modelAID != modelBID
+        !isRunning && !prompt.trimmingCharacters(in: .whitespaces).isEmpty && modelAID != modelBID && bothModelsEligible
     }
 
     @ViewBuilder
@@ -403,25 +417,42 @@ struct CompareView: View {
 
         runLabel = "model a"
         await assistant.switchTo(slotA, persistAsDefault: false)
+        guard !Task.isCancelled else { return }
         if case .ready = assistant.state {
             resultA = await runOne(model: slotA)
         }
+        guard !Task.isCancelled else { return }
         runLabel = "model b"
         await assistant.switchTo(slotB, persistAsDefault: false)
+        guard !Task.isCancelled else { return }
         if case .ready = assistant.state {
             resultB = await runOne(model: slotB)
         }
+        guard !Task.isCancelled else { return }
         // Restore — best effort.
         await assistant.switchTo(original, persistAsDefault: false)
     }
 
     private func runOne(model: AssistantModel) async -> RunResult {
         let start = Date()
-        // Use a reference box so concurrent closures can mutate safely.
+        // Synchronized box so concurrent callbacks mutate safely.
         final class Box: @unchecked Sendable {
-            var ttft: Double = 0
-            var rate: Double = 0
-            var text: String = ""
+            private let lock = NSLock()
+            private var ttftValue: Double = 0
+            private var rateValue: Double = 0
+            private var textValue: String = ""
+            func append(_ token: String, elapsedMs: Double) {
+                lock.withLock {
+                    if ttftValue == 0 { ttftValue = elapsedMs }
+                    textValue += token
+                }
+            }
+            func setRate(_ rate: Double) {
+                lock.withLock { rateValue = rate }
+            }
+            func snapshot() -> (ttft: Double, rate: Double, text: String) {
+                lock.withLock { (ttftValue, rateValue, textValue) }
+            }
         }
         let b = Box()
         let messages: [ChatMessage] = [
@@ -432,23 +463,23 @@ struct CompareView: View {
             assistant.generate(
                 messages: messages,
                 onToken: { token in
-                    if b.ttft == 0 { b.ttft = Date().timeIntervalSince(start) * 1000 }
-                    b.text += token
+                    b.append(token, elapsedMs: Date().timeIntervalSince(start) * 1000)
                 },
                 onComplete: { r in
-                    b.rate = r
+                    b.setRate(r)
                     cont.resume()
                 }
             )
         }
         let wall = Date().timeIntervalSince(start) * 1000
+        let snap = b.snapshot()
         return RunResult(
             modelID: model.id,
             modelName: model.displayName,
             subtitle: model.subtitle,
             runtimeLabel: model.runtime.label,
-            text: b.text,
-            ttftMs: b.ttft, tokensPerSec: b.rate, wallMs: wall
+            text: snap.text,
+            ttftMs: snap.ttft, tokensPerSec: snap.rate, wallMs: wall
         )
     }
 }

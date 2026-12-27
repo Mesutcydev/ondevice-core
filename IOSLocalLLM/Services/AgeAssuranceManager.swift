@@ -137,11 +137,15 @@ final class AgeAssuranceManager: ObservableObject {
         stateDidChange.send()
     }
 
-    /// Allow a fresh recheck when returning to the foreground only if the user is
-    /// currently blocked under 13 or declined sharing in a regulated region.
+    /// Allow a fresh recheck when returning to the foreground if the user is
+    /// currently blocked under 13, declined sharing/onboarding, or failed due
+    /// to a network error in a regulated region.
     func resetSessionForForegroundRecheck() {
         guard regulatoryFeatures.declaredAgeRangeRequired else { return }
-        if isBlockedUnder13 || outcome == .declined {
+        if isBlockedUnder13
+            || outcome == .declined
+            || outcome == .unavailable(.declinedOnboarding)
+            || outcome == .unavailable(.network) {
             hasAttemptedAutomaticRequest = false
         }
     }

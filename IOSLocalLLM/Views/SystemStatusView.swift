@@ -8,6 +8,8 @@ struct SystemStatusView: View {
 
     @ObservedObject private var status = SystemStatusService.shared
     @ObservedObject private var usage  = ModelUsageTracker.shared
+    @ObservedObject private var assistant = CodingAssistantService.shared
+    @ObservedObject private var settings  = AppSettings.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.koduTheme) private var T
 
@@ -103,7 +105,10 @@ struct SystemStatusView: View {
                  status.snapshot.metalSupportsRayTracing ? "yes" : "no"),
                 ("neural engine",
                  status.snapshot.supportsNeuralEngine ? "available" : "n/a"),
-                ("framework", "MLX 0.21 · Metal · ANE"),
+                ("framework",
+                 status.snapshot.supportsNeuralEngine
+                    ? "MLX · llama.cpp · Metal · ANE"
+                    : "MLX · llama.cpp · Metal"),
             ])
         }
     }
@@ -124,13 +129,13 @@ struct SystemStatusView: View {
     private var modelsSection: some View {
         KSection(title: "models_active") {
             VStack(spacing: 0) {
-                statusRow(label: "qwen3-4b",
+                statusRow(label: activeAssistantLabel,
                           ready: status.snapshot.qwen3Ready,
                           extra: status.snapshot.lastQwen3TPS.map {
                               String(format: "%.1f t/s", $0)
                           })
                 Rectangle().fill(T.rule).frame(height: 1)
-                statusRow(label: "fastvlm",
+                statusRow(label: activeVisionLabel,
                           ready: status.snapshot.fastVLMReady,
                           extra: status.snapshot.lastFastVLMTPS.map {
                               String(format: "%.1f t/s", $0)
@@ -141,6 +146,17 @@ struct SystemStatusView: View {
                           extra: nil)
             }
         }
+    }
+
+    private var activeAssistantLabel: String {
+        let model = assistant.activeModel
+        return model.displayName.isEmpty ? model.id : model.displayName
+    }
+
+    private var activeVisionLabel: String {
+        let configured = settings.cameraVisualModelID
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return configured.isEmpty ? FastVLMService.modelID : configured
     }
 
     @ViewBuilder

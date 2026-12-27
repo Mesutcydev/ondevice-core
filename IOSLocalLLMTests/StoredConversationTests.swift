@@ -51,10 +51,12 @@ final class StoredConversationTests: XCTestCase {
         var conv = StoredConversation(title: "Test")
         conv.messages = [
             StoredMessage(ChatMessage(role: .system, content: "hidden prompt")),
+            StoredMessage(ChatMessage(role: .tool, content: "{\"tool\":\"output\"}")),
             StoredMessage(ChatMessage(role: .user, content: "Hello")),
         ]
         let md = conv.markdownExport
         XCTAssertFalse(md.contains("hidden prompt"))
+        XCTAssertFalse(md.contains("{\"tool\":\"output\"}"))
         XCTAssertTrue(md.contains("Hello"))
     }
 
@@ -367,6 +369,76 @@ final class StoredConversationTests: XCTestCase {
             store.conversations.first(where: { $0.id == id })?.assistantModelID,
             "llama-3.2-1b"
         )
+    }
+
+    func test_conversationStore_deleteClearsChecklists() {
+        let store = makeIsolatedStore()
+        let conv = store.create(title: "Checklist chat")
+        let msg = ChatMessage(role: .assistant, content: "Checklist reply")
+        store.update(id: conv.id, messages: [msg])
+        AnswerComponent.setChecked([0, 2], messageID: msg.id.uuidString, blockIndex: 0)
+        XCTAssertEqual(AnswerComponent.checkedIndices(messageID: msg.id.uuidString, blockIndex: 0), [0, 2])
+
+        store.delete(id: conv.id)
+        XCTAssertTrue(AnswerComponent.checkedIndices(messageID: msg.id.uuidString, blockIndex: 0).isEmpty)
+    }
+
+    func test_conversationStore_restoresAssistantMultipleImagesAndPaginates() {
+        let store = makeIsolatedStore()
+        let conv = store.create(title: "Gallery")
+        let img1 = ChatMessage.ImageAttachment(data: Data([1, 2, 3]), caption: "first")
+        let img2 = ChatMessage.ImageAttachment(data: Data([4, 5, 6]), caption: "second")
+        var assistantMsg = ChatMessage(role: .assistant, content: "Generated images")
+        assistantMsg.imageThumbnails = [img1, img2]
+        let older = ChatMessage(role: .user, content: "Older message")
+        store.update(id: conv.id, messages: [older, assistantMsg])
+
+        let page = store.recentMessages(for: conv.id, pageSize: 1)
+        XCTAssertTrue(page.hasMore)
+        XCTAssertEqual(page.messages.count, 1)
+        XCTAssertEqual(page.messages[0].imageThumbnails.count, 2)
+        XCTAssertEqual(page.messages[0].imageThumbnails[1].caption, "second")
+    }
+
+    func test_conversationStore_preserveUnsentDraftStripsOversizedPDFPages() {
+        let store = makeIsolatedStore()
+        let conv = store.create(title: "Draft")
+        let bigPages = (1...20).map {
+            FileAttachmentService.PDFPageText(number: $0, text: String(repeating: "x", count: 4_000))
+        }
+        let attachment = FileAttachmentService.Attachment(
+            id: UUID(),
+            url: URL(fileURLWithPath: "/tmp/big.pdf"),
+            displayName: "big.pdf",
+            byteSize: 100,
+            extractedText: "preview",
+            kind: .pdf,
+            warning: nil,
+            pdfPages: bigPages
+        )
+        let draft = ConversationPresentation(text: "question", files: [attachment])
+        store.preserveUnsentDraft(id: conv.id, draft: draft)
+        let taken = store.takeUnsentDraft(id: conv.id, at: 0)
+        XCTAssertNil(taken?.files.first?.pdfPages)
+        XCTAssertEqual(taken?.files.first?.extractedText, "preview")
+    }
+
+    func test_conversationStore_importBackupRejectsOversizedFile() async throws {
+        let store = makeIsolatedStore()
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("huge-backup-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        FileManager.default.createFile(atPath: url.path, contents: Data())
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: 51 * 1024 * 1024)
+        try handle.close()
+
+        do {
+            _ = try await store.importBackup(from: url)
+            XCTFail("Expected oversized backup import to throw")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileReadTooLarge)
+        }
     }
 
 }

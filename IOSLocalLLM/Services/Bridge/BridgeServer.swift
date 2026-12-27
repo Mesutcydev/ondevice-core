@@ -35,7 +35,7 @@ actor BridgeServer {
 
         let params = NWParameters(tls: tlsOpts, tcp: tcpOpts)
         params.allowLocalEndpointReuse = true
-        params.includePeerToPeer = true
+        params.includePeerToPeer = AppSettings.shared.localAPIIncludePeerToPeer
 
         let l = try NWListener(using: params, on: Self.port)
         l.stateUpdateHandler = { [weak self] state in
@@ -54,21 +54,39 @@ actor BridgeServer {
     }
 
     private static let maxConnections = 16
+    private static let maxConnectionsPerHost = 4
+    private static let maxHeaderBytes = 32 * 1024
+    private static let maxPreAuthBodyBytes = 16 * 1024
     private var activeConnections = 0
+    private var connectionsByHost: [String: Int] = [:]
 
     // MARK: - Connection
 
     private func handle(_ conn: NWConnection) async {
-        guard activeConnections < Self.maxConnections else {
+        let host = AuthFailureThrottle.host(of: conn)
+        let hostCount = connectionsByHost[host, default: 0]
+        guard activeConnections < Self.maxConnections,
+              hostCount < Self.maxConnectionsPerHost else {
             conn.cancel()
             return
         }
         activeConnections += 1
-        defer { activeConnections -= 1 }
+        connectionsByHost[host] = hostCount + 1
+        defer {
+            activeConnections -= 1
+            let remaining = (connectionsByHost[host] ?? 1) - 1
+            if remaining <= 0 {
+                connectionsByHost.removeValue(forKey: host)
+            } else {
+                connectionsByHost[host] = remaining
+            }
+        }
         conn.start(queue: .global(qos: .userInitiated))
         do {
             let req = try await readRequest(conn)
             await route(req, conn: conn)
+        } catch BridgeServerError.requestTooLarge {
+            await respond(conn, status: 413, body: "Payload Too Large")
         } catch {
             conn.cancel()
         }
@@ -104,6 +122,25 @@ actor BridgeServer {
             guard !chunk.isEmpty else { throw BridgeServerError.connectionClosed }
             buffer.append(chunk)
             guard buffer.count <= Self.maxRequestBytes else {
+                throw BridgeServerError.requestTooLarge
+            }
+            if let head = HTTPRequest.parseHeader(data: buffer) {
+                guard head.headerBytes <= Self.maxHeaderBytes,
+                      head.contentLength <= Self.maxRequestBytes - head.headerBytes else {
+                    throw BridgeServerError.requestTooLarge
+                }
+                if head.request.path == "/v1/pair" {
+                    guard head.contentLength <= Self.maxPreAuthBodyBytes else {
+                        throw BridgeServerError.requestTooLarge
+                    }
+                } else if head.contentLength > Self.maxPreAuthBodyBytes
+                            || head.contentLength > buffer.count - head.headerBytes {
+                    // Reject unauthenticated oversized bodies before buffering.
+                    if !bearerValid(head.request) {
+                        return head.request
+                    }
+                }
+            } else if buffer.count > Self.maxHeaderBytes {
                 throw BridgeServerError.requestTooLarge
             }
             if let req = HTTPRequest(data: buffer) { return req }
@@ -339,6 +376,8 @@ actor BridgeServer {
         case 400: return "400 Bad Request"
         case 401: return "401 Unauthorized"
         case 404: return "404 Not Found"
+        case 411: return "411 Length Required"
+        case 413: return "413 Payload Too Large"
         case 429: return "429 Too Many Requests"
         case 503: return "503 Service Unavailable"
         default:  return "500 Internal Server Error"

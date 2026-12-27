@@ -52,9 +52,9 @@ struct ODModelDetailView: View {
                         stateSection(model)
                         VStack(spacing: 0) {
                             ODDetailRow(title: "Capability", value: model.workspaceLabel)
-                            ODDetailRow(title: "Download size", value: model.sizeLabel ?? "Not measured")
-                            ODDetailRow(title: "Estimated runtime memory", value: model.estimatedMemoryBytes.map(ODFormat.bytes) ?? "Not provided")
-                            ODDetailRow(title: "Availability", value: model.isInstalled ? "Installed" : "Not installed")
+                            ODDetailRow(title: "Download size", value: model.sizeLabel ?? "Not measured", localizeValue: model.sizeLabel == nil)
+                            ODDetailRow(title: "Estimated runtime memory", value: model.estimatedMemoryBytes.map(ODFormat.bytes) ?? "Not provided", localizeValue: model.estimatedMemoryBytes == nil)
+                            ODDetailRow(title: "Availability", value: model.isInstalled ? "Installed" : "Not installed", localizeValue: true)
                         }
                         VStack(alignment: .leading, spacing: ODLayout.elementGap) {
                             ODSectionHeader("Source identifier")
@@ -138,11 +138,11 @@ struct ODModelDetailView: View {
                     Text(detail).font(.subheadline).foregroundStyle(ODPalette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if status != "Download failed" {
+                if !model.isFailedDownload {
                     ProgressView(value: model.downloadProgress)
                         .accessibilityLabel(Text(odKey: model.downloadDetail == nil ? "Model download progress" : "Model preparation progress"))
                 }
-                if model.isDownloadPaused || status == "Download failed" {
+                if model.isDownloadPaused || model.isFailedDownload {
                     ODPrimaryButton(model.downloadDetail == nil ? "Resume download" : "Resume preparation", symbol: "arrow.clockwise") {
                         performAfterDismiss(.modelAction(modelID: model.id, command: .download))
                     }
@@ -156,7 +156,7 @@ struct ODModelDetailView: View {
                     ProgressView().tint(ODPalette.text).accessibilityHidden(true)
                     Text("Preparing model", bundle: .module).font(.headline).foregroundStyle(ODPalette.text)
                 }
-                Text(odKey: step.isEmpty ? "Getting the model ready to use." : step)
+                (step.isEmpty ? Text("Getting the model ready to use.", bundle: .module) : Text(verbatim: step))
                     .font(.subheadline).foregroundStyle(ODPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -166,7 +166,7 @@ struct ODModelDetailView: View {
             VStack(alignment: .leading, spacing: ODLayout.labelGap) {
                 Label(ODLocalizedString("The model couldn’t load"), systemImage: "exclamationmark.circle")
                     .font(.headline).foregroundStyle(ODPalette.text)
-                Text(odKey: message)
+                Text(verbatim: message)
                     .font(.subheadline).foregroundStyle(ODPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 ODPrimaryButton("Try again", symbol: "arrow.clockwise") { performAfterDismiss(.loadModel(model.id)) }
@@ -330,6 +330,7 @@ struct ODModelDetailView: View {
 struct ODDetailRow: View {
     let title: String
     let value: String
+    var localizeValue: Bool = false
     @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
@@ -337,14 +338,15 @@ struct ODDetailRow: View {
             if dynamicType.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: ODLayout.elementGap) {
                     Text(odKey: title).foregroundStyle(ODPalette.secondary)
-                    Text(value).foregroundStyle(ODPalette.text).monospacedDigit()
+                    (localizeValue ? Text(odKey: value) : Text(verbatim: value))
+                        .foregroundStyle(ODPalette.text).monospacedDigit()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: ODLayout.labelGap) {
                     Text(odKey: title).foregroundStyle(ODPalette.secondary)
                     Spacer(minLength: 0)
-                    Text(value)
+                    (localizeValue ? Text(odKey: value) : Text(verbatim: value))
                         .foregroundStyle(ODPalette.text)
                         .monospacedDigit()
                         .multilineTextAlignment(.trailing)

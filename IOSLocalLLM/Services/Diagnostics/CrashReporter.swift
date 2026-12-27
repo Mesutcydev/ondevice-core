@@ -66,6 +66,12 @@ final class CrashReporter: @unchecked Sendable {
         writeRunningMarker()
     }
 
+    /// Clears the in-memory previous crash snapshot during a full data wipe so
+    /// prior session diagnostics/trails cannot be exported after wiping.
+    func clearInMemoryCrash() {
+        lastCrash = nil
+    }
+
     // MARK: - Previous-crash detection
 
     private func detectPreviousCrash() {
@@ -104,7 +110,10 @@ final class CrashReporter: @unchecked Sendable {
 
     private func writeRunningMarker() {
         let stamp = Diagnostics.timestampFormatter.string(from: Date())
-        try? "launched \(stamp)".data(using: .utf8)?.write(to: markerURL, options: .atomic)
+        try? "launched \(stamp)".data(using: .utf8)?.write(
+            to: markerURL,
+            options: [.atomic, .completeFileProtectionUnlessOpen]
+        )
     }
 
     // MARK: - Exception handler
@@ -118,7 +127,10 @@ final class CrashReporter: @unchecked Sendable {
             var text = "NSException: \(exception.name.rawValue)\n"
             text += "reason: \(exception.reason ?? "nil")\n"
             text += "stack:\n" + exception.callStackSymbols.joined(separator: "\n")
-            try? text.data(using: .utf8)?.write(to: URL(fileURLWithPath: ioslocalllmExceptionPath), options: .atomic)
+            try? text.data(using: .utf8)?.write(
+                to: URL(fileURLWithPath: ioslocalllmExceptionPath),
+                options: [.atomic, .completeFileProtectionUnlessOpen]
+            )
         }
     }
 
@@ -155,7 +167,24 @@ private final class CrashSignalState: @unchecked Sendable {
     }
 
     func prepare(path: String) {
-        fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+        if fd >= 0 {
+            close(fd)
+            fd = -1
+        }
+        // Pre-create with iOS Data Protection Class C (completeUntilFirstUserAuthentication)
+        // before opening the fd used by the async-signal-safe handler. This
+        // applies class-C protection via Foundation without calling variadic
+        // `open_dprotected_np` across ARM64 Swift/C ABI boundaries, and falls
+        // back to `open` with 0o600 permissions if pre-creation fails.
+        _ = FileManager.default.createFile(
+            atPath: path,
+            contents: Data(),
+            attributes: [
+                .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication,
+                .posixPermissions: 0o600
+            ]
+        )
+        fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
     }
 }
 

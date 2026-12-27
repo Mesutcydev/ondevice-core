@@ -113,6 +113,7 @@ public struct ODModel: Identifiable, Equatable {
     /// Already formatted transfer amount and time left, such as "1.2 GB / 4.7 GB · ~4 min".
     public var downloadTransferLabel: String?
     public var isDownloadPaused: Bool
+    public var isDownloadFailed: Bool
     public var availableCommands: [ODModelCommand]?
     public init(id: String, name: String, metadata: String, byteCount: Int64? = nil,
                 kind: ODModelKind, supportedKinds: Set<ODModelKind>? = nil,
@@ -121,7 +122,7 @@ public struct ODModel: Identifiable, Equatable {
                 isSelectable: Bool = true, unavailableReason: String? = nil,
                 availableCommands: [ODModelCommand]? = nil, isLibraryEntry: Bool = true,
                 downloadStatus: String? = nil, downloadDetail: String? = nil, downloadProgress: Double? = nil, estimatedMemoryBytes: Int64? = nil,
-                isDownloadPaused: Bool = false, summary: String? = nil, vendor: String? = nil,
+                isDownloadPaused: Bool = false, isDownloadFailed: Bool = false, summary: String? = nil, vendor: String? = nil,
                 badges: [String] = [], downloadSizeLabel: String? = nil,
                 downloadTransferLabel: String? = nil) {
         self.id = id
@@ -148,7 +149,11 @@ public struct ODModel: Identifiable, Equatable {
         self.estimatedMemoryBytes = estimatedMemoryBytes
         self.downloadTransferLabel = downloadTransferLabel
         self.isDownloadPaused = isDownloadPaused
+        self.isDownloadFailed = isDownloadFailed
     }
+    /// True when the transfer failed. Falls back to the legacy status string
+    /// for fixtures that construct `ODModel` without setting `isDownloadFailed`.
+    public var isFailedDownload: Bool { isDownloadFailed || downloadStatus == "Download failed" }
     public var sizeLabel: String? { byteCount.map(ODFormat.bytes) ?? downloadSizeLabel }
     /// The DFlash2 badge (`"DFlash2"` or `"DFlash2 Drafter"`) when this model
     /// supports or provides DFlash2 speculative decoding.
@@ -398,7 +403,7 @@ public struct ODPersona: Identifiable, Hashable {
 public enum ODAction {
     case setConversationPinned(String, Bool), renameConversation(String, title: String), openMacBridge
     case openSettings, openUserGuide(topic: String?), openModelPicker, openDiscovery, openCoreAIPacks, manageStorage
-    case importModel, showModelDownloads
+    case importModel, scanLocalModels, showModelDownloads
     case loadModel(String)
     case loadModelInWorkspace(String, ODModelKind)
     case modelAction(modelID: String, command: ODModelCommand)

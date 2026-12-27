@@ -164,9 +164,8 @@ public actor URLSafetyValidator {
         let bytes = withUnsafeBytes(of: &addr) { Array($0) }
         guard bytes.count == 16 else { return true }
 
-        // :: (unspecified) and ::1 (loopback)
-        let first15Zero = bytes[0..<15].allSatisfy { $0 == 0 }
-        if first15Zero && (bytes[15] == 0 || bytes[15] == 1) { return true }
+        // :: (unspecified), ::1 (loopback), and deprecated IPv4-compatible ::/96
+        if bytes[0..<12].allSatisfy({ $0 == 0 }) { return true }
 
         // fe80::/10 link-local and fec0::/10 deprecated site-local
         if bytes[0] == 0xfe && ((bytes[1] & 0xc0) == 0x80 || (bytes[1] & 0xc0) == 0xc0) { return true }
@@ -177,10 +176,21 @@ public actor URLSafetyValidator {
         // ff00::/8 multicast
         if bytes[0] == 0xff { return true }
 
+        // 2001::/32 Teredo and 2001::/23 IETF protocol assignments
+        if bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00 { return true }
+        if bytes[0] == 0x20 && bytes[1] == 0x01 && (bytes[2] & 0xfe) == 0x00 { return true }
+
         // 2001:db8::/32 documentation, 2002::/16 6to4, 100::/64 discard-only
         if bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8 { return true }
         if bytes[0] == 0x20 && bytes[1] == 0x02 { return true }
         if bytes[0] == 0x01 && bytes[1] == 0x00 && bytes[2..<8].allSatisfy({ $0 == 0 }) { return true }
+
+        // IPv4-translated ::ffff:0:0:0/96 (RFC 2765)
+        if bytes[0..<8].allSatisfy({ $0 == 0 })
+            && bytes[8] == 0xff && bytes[9] == 0xff
+            && bytes[10] == 0x00 && bytes[11] == 0x00 {
+            return true
+        }
 
         // IPv4-mapped ::ffff:0:0/96 (handles dotted and hex encodings like ::ffff:7f00:1)
         if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xff && bytes[11] == 0xff {

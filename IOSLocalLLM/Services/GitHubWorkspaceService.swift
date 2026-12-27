@@ -200,14 +200,17 @@ final class GitHubWorkspaceService: ObservableObject {
     }
 
     func stageWorkspaceFile(_ file: CodingWorkspaceFile) async throws {
+        guard !isRunning else { throw GitHubError.staleReview }
         let saved = try activeDraft(), scope = lifetime
+        isRunning = true
+        defer { if lifetime == scope { isRunning = false } }
         let token = try connection.credential(for: saved.selection.accountID)
         let head = try await client.head(saved.selection, token: token)
         try validateCurrent(scope, accountID: saved.selection.accountID)
         guard draft == saved, head == file.commit, saved.baseSHA == nil || saved.baseSHA == file.commit else { throw GitHubError.conflict }
         let prior = file.stagedText ?? file.base
         let hash = prior.map { fileHash(Data($0.utf8)) } ?? "absent"
-        let outcome = await run(name: "write_file", args: ["path": file.path, "content": file.text, "expectedFileHash": hash])
+        let outcome = try await execute(name: "write_file", args: ["path": file.path, "content": file.text, "expectedFileHash": hash], attachments: [], lifetime: scope)
         guard case .result(let result) = outcome else { throw GitHubError.staleReview }
         if result.hasPrefix("Error:") {
             if result.contains("Potential credentials") { throw GitHubError.detectedSecrets }
@@ -318,7 +321,8 @@ final class GitHubWorkspaceService: ObservableObject {
         try validateCurrent(scope, accountID: plan.draft.selection.accountID)
         guard draft == plan.draft else { throw GitHubError.staleReview }
         guard GitHubValidation.sha(plan.expectedSHA), plan.draft.changes.count <= 30 else { throw GitHubError.invalidResponse }
-        if case .commit = plan.action {
+        if case .commit(let message) = plan.action {
+            guard RepositorySecretScanner.scan(message).findings.isEmpty else { throw GitHubError.detectedSecrets }
             guard !plan.changesToCommit.isEmpty,
                   plan.includedPaths == nil || plan.includedPaths!.isSubset(of: Set(plan.draft.changes.map(\.path))) else { throw GitHubError.emptyChanges }
             guard plan.draft.baseSHA == plan.expectedSHA, !plan.draft.changes.isEmpty,
@@ -328,10 +332,15 @@ final class GitHubWorkspaceService: ObservableObject {
                 _ = try GitHubValidation.path(change.path)
                 guard ["100644", "100755"].contains(change.mode), change.original != change.updated,
                       (change.updated?.count ?? 0) <= GitHubClient.maximumAttachmentBytes else { throw GitHubError.unsupportedFile }
-                if let text = change.updatedText, !RepositorySecretScanner.scan(text).findings.isEmpty {
+                if let updated = change.updated, !RepositorySecretScanner.scan(String(decoding: updated, as: UTF8.self)).findings.isEmpty {
                     throw GitHubError.detectedSecrets
                 }
             }
+        } else if case .pullRequest(let title, _, let body) = plan.action {
+            guard RepositorySecretScanner.scan(title).findings.isEmpty,
+                  RepositorySecretScanner.scan(body).findings.isEmpty else { throw GitHubError.detectedSecrets }
+        } else if case .revert(let reason, _, _) = plan.action {
+            guard RepositorySecretScanner.scan(reason).findings.isEmpty else { throw GitHubError.detectedSecrets }
         }
     }
     private func validateCurrent(_ scope: UUID, accountID: UUID) throws {
@@ -454,7 +463,7 @@ final class GitHubWorkspaceService: ObservableObject {
             } else {
                 guard try await client.fileMode(selection, path: destination, commitSHA: baseSHA, token: token) == nil else { throw GitHubError.conflict }
             }
-            if let text = String(data: current, encoding: .utf8), !RepositorySecretScanner.scan(text).findings.isEmpty { throw GitHubError.detectedSecrets }
+            if !RepositorySecretScanner.scan(String(decoding: current, as: UTF8.self)).findings.isEmpty { throw GitHubError.detectedSecrets }
             let targetOriginal = next.changes.first(where: { $0.path == destination })?.original
             next.changes.removeAll { $0.path == path || $0.path == destination }
             if let original { next.changes.append(.init(path: path, original: original, updated: nil, mode: mode ?? existing?.mode ?? "100644")) }
@@ -482,7 +491,7 @@ final class GitHubWorkspaceService: ObservableObject {
             }
             let current = existing == nil ? original : existing?.updated
             if let expected = args["expectedFileHash"] as? String {
-                guard expected == (current.map(fileHash) ?? "absent") else { throw GitHubError.staleReview }
+                guard expected.lowercased() == (current.map(fileHash) ?? "absent") else { throw GitHubError.staleReview }
             }
             let updated: Data?
             if name == "delete_file" {
@@ -514,7 +523,7 @@ final class GitHubWorkspaceService: ObservableObject {
                 updated = Data(content.utf8)
             }
             guard (updated?.count ?? 0) <= (name == "upload_attachment" ? GitHubClient.maximumAttachmentBytes : GitHubClient.maximumFileBytes) else { throw GitHubError.tooLarge }
-            if let updated, let text = String(data: updated, encoding: .utf8), !RepositorySecretScanner.scan(text).findings.isEmpty { throw GitHubError.detectedSecrets }
+            if let updated, !RepositorySecretScanner.scan(String(decoding: updated, as: UTF8.self)).findings.isEmpty { throw GitHubError.detectedSecrets }
             next.changes.removeAll { $0.path == path }
             if original != updated { next.changes.append(GitHubFileChange(path: path, original: original, updated: updated, mode: mode)) }
             guard next.changes.count <= 30,
@@ -560,6 +569,8 @@ final class GitHubWorkspaceService: ObservableObject {
                 let title = try commitMessage(requiredString("title", args))
                 let body = args["body"] as? String ?? ""
                 guard body.utf8.count <= 16_384 else { throw GitHubError.tooLarge }
+                guard RepositorySecretScanner.scan(title).findings.isEmpty,
+                      RepositorySecretScanner.scan(body).findings.isEmpty else { throw GitHubError.detectedSecrets }
                 action = .pullRequest(title: title, base: base, body: body)
             } else {
                 let commit = try await client.commit(selection, sha: head, token: token)
@@ -632,6 +643,7 @@ final class GitHubWorkspaceService: ObservableObject {
     private func commitMessage(_ value: String) throws -> String {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, value.utf8.count <= 500 else { throw GitHubError.tooLarge }
+        guard RepositorySecretScanner.scan(value).findings.isEmpty else { throw GitHubError.detectedSecrets }
         return value
     }
 }

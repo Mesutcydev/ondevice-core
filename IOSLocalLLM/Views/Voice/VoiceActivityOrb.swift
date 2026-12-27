@@ -14,6 +14,15 @@ struct VoiceActivityOrb: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
 
+    private var isSteadyPhase: Bool {
+        switch phase {
+        case .idle, .paused, .failed:
+            return true
+        case .listening, .speechDetected, .thinking, .preparingSpeech, .speaking, .interrupted:
+            return false
+        }
+    }
+
     var body: some View {
         ThinkingOrbMetalSurface(
             configuration: ThinkingOrbConfiguration(
@@ -22,7 +31,8 @@ struct VoiceActivityOrb: View {
                 reduceMotion: reduceMotion,
                 reducedQuality: renderingMode == .reduced,
                 fallbackLevel: micLevel,
-                active: scenePhase == .active
+                active: scenePhase == .active,
+                isSteady: isSteadyPhase
             )
         )
         .accessibilityElement(children: .ignore)
@@ -89,6 +99,7 @@ private struct ThinkingOrbConfiguration: Equatable, Sendable {
     let reducedQuality: Bool
     let fallbackLevel: Float
     let active: Bool
+    let isSteady: Bool
 }
 
 private struct ThinkingOrbMetalSurface: UIViewRepresentable {
@@ -167,12 +178,31 @@ private final class ThinkingOrbMTKView: MTKView {
             targetFPS = nativeFPS
         }
         preferredFramesPerSecond = targetFPS
-        isPaused = !configuration.active
+
+        let isStatic = configuration.reduceMotion || configuration.isSteady
+        let shouldAnimate = window != nil && configuration.active && !isStatic
+        if isStatic {
+            // Render a single static frame for the new state/appearance, then
+            // keep the display link paused.
+            if window != nil && configuration.active {
+                draw()
+            }
+            isPaused = true
+        } else {
+            isPaused = !shouldAnimate
+        }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard let lastConfiguration else { return }
+        guard let lastConfiguration else {
+            isPaused = true
+            return
+        }
+        guard window != nil else {
+            isPaused = true
+            return
+        }
         // The final UIScreen is known only after attachment. Re-apply the
         // requested cadence so ProMotion devices use their native 120 Hz.
         self.lastConfiguration = nil
