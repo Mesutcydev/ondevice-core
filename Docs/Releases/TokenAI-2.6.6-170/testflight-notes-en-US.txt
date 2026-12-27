@@ -1,0 +1,16 @@
+What to test in Token AI 2.6.6 (build 170):
+
+LFM3 ON LIQUID AI'S ENGINE (iPhone with A19 or newer):
+• In Models, load LFM3 1.7B with DFlash2. The first load converts the model, so it takes longer and needs about 2.8 GB free (1.8 GB stays in use). Later loads should be quick.
+• Ask for a list, a long answer and some code. Check that the text makes sense and note the tok/s under each reply.
+• Stop a reply, continue a cut-off one, and ask a follow-up. Try Thinking on and off.
+• Diagnostics shows "Liquid engine ready" when the new engine is used, or "Liquid engine skipped" with the reason when llama.cpp is used instead.
+
+OTHER MODELS SHOULD WORK AS BEFORE:
+• Try the models you normally use: Qwen4 35B, LFM3 VL, Omni and any imported GGUF. Please report anything slower or different.
+
+QWEN4 35B:
+• DFlash2 drafting and use of the expert cache were tuned. Note the tok/s on a longer answer.
+
+MODELS:
+• Models copied into Token AI's folder in the Files app now also appear in the Models tab after Scan Files folder.
