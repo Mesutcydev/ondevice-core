@@ -1,0 +1,15 @@
+What to test in Token AI 2.6.5 (build 168):
+
+SCAN FILES FOLDER:
+• Copy a model into the app's Files folder (Files → On My iPhone → Token AI), then tap Scan Files folder under Models → On device. Loose .gguf files, split GGUF shards, .aimodel/.aimodelc packs and model folders (incl. Documents/Inbox) should list as installed without duplicating files. Incomplete files should be reported.
+• Import model and Downloads now sit side by side; scanning does not interrupt an active voice conversation.
+
+FULL-APP AUDIT FIXES:
+• Mac bridge: pairing only accepts private, loopback, link-local or .local hosts; redirects are blocked; "Include peer-to-peer (AWDL)" is off by default.
+• MCP: sign-in rejects metadata or issuer URLs outside the server's origin; private addresses blocked; approval sheets no longer lock.
+• Age assurance fails closed in regulated regions; the under-13 gate also covers deep links, Siri/App Intents and Share Extension imports.
+• Wipe All Data now clears bridge pairing, Local API keys, temp files, checklists, macros, recovery state and Keychain records.
+• Camera, Lens and Voice: capture-session race fixed, recovers after interruptions, orbs respect Reduce Motion and stop holding the GPU when idle.
+• Chats save off the main thread, backup import is size-bounded, tool messages stay out of Markdown export, pictures stay attached on reopen.
+• Settings: dead toggles removed, Thinking toggle unified, Whisper speech-model picker fallback and Voice Library filter reset fixed.
+• Downloads Live Activity now supports iPad, orphaned activities are swept, and per-extension entitlements in the sideload packager are fixed.
