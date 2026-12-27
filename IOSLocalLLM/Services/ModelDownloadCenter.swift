@@ -1005,13 +1005,15 @@ final class ModelDownloadCenter: ObservableObject {
                                         ? Qwen4Catalog.nvfp4Q8TRevision
                                         : (preset.id == Qwen4Catalog.nvfp4Q8TLESPresetID
                                             ? Qwen4Catalog.nvfp4Q8TLESRevision
-                                            : (preset.id == Qwen4Catalog.packOfPupsPresetID
-                                                ? Qwen4Catalog.packOfPupsRevision
-                                                : (preset.id == Qwen4Catalog.udIQ1SPresetID
-                                                ? Qwen4Catalog.udIQ1SRevision
-                                                : (preset.repoID == MiniCPM5Catalog.repoID
-                                                    ? MiniCPM5Catalog.revision
-                                                    : (Edge0ModelFamily.resolve(repoID: preset.repoID)?.pinnedRevision ?? "main"))))))))
+                                            : (preset.id == Qwen4Catalog.nvfp4FastPresetID
+                                                ? Qwen4Catalog.nvfp4FastRevision
+                                                : (preset.id == Qwen4Catalog.packOfPupsPresetID
+                                                    ? Qwen4Catalog.packOfPupsRevision
+                                                    : (preset.id == Qwen4Catalog.udIQ1SPresetID
+                                                    ? Qwen4Catalog.udIQ1SRevision
+                                                    : (preset.repoID == MiniCPM5Catalog.repoID
+                                                        ? MiniCPM5Catalog.revision
+                                                        : (Edge0ModelFamily.resolve(repoID: preset.repoID)?.pinnedRevision ?? "main")))))))))
                     )
                     if preset.repoID == LFM3Catalog.text.repoID {
                         downloader.fileAllowlist = LFM3Catalog.text.fileAllowlist
@@ -1039,6 +1041,9 @@ final class ModelDownloadCenter: ObservableObject {
                     }
                     if preset.id == Qwen4Catalog.nvfp4Q8TLESPresetID {
                         downloader.fileAllowlist = Qwen4Catalog.nvfp4Q8TLESFileAllowlist
+                    }
+                    if preset.id == Qwen4Catalog.nvfp4FastPresetID {
+                        downloader.fileAllowlist = Qwen4Catalog.nvfp4FastFileAllowlist
                     }
                     if preset.id == Qwen4Catalog.packOfPupsPresetID {
                         downloader.fileAllowlist = Qwen4Catalog.packOfPupsFileAllowlist
@@ -1092,13 +1097,15 @@ final class ModelDownloadCenter: ObservableObject {
                                 ? "Alibaba's Qwen4-35B-A3B hybrid MoE (3.8B active) exported from RadixArk's NVFP4 W4A4 checkpoint with a Q8_0 non-expert trunk (~3.7 GB on Metal) and SSD-streamed FP8 per-layer embeddings. Runs on 12 GB+ iPhones and Apple silicon Macs with a bounded Metal LRU expert cache. Apache-2.0."
                                 : (preset.id == Qwen4Catalog.nvfp4Q8TLESPresetID
                                     ? "Alibaba's Qwen4-35B-A3B NVFP4 Q8_0-trunk weights repacked into the LES expert-major layout. Routed experts page in directly from storage on demand with the Metal expert cache disabled; built for 12 GB+ iPhones and Apple silicon Macs. Apache-2.0."
-                                    : (preset.id == Qwen4Catalog.packOfPupsPresetID
-                                        ? "LoyalAI's Pack of Pups ternary fine-tune of Qwen4-35B-A3B: un-rotated Q2_K routed experts with the original Q8_0 non-expert trunk (~3.7 GB on Metal) and 4.5 GB ternary (PTQ1_0) lazy per-layer n-gram table. Runs on 12 GB+ iPhones and Apple silicon Macs via SSD-streamed MoE. Apache-2.0."
-                                        : (preset.id == Qwen4Catalog.udIQ1SPresetID
-                                            ? "Alibaba's Qwen4-35B-A3B hybrid MoE (3.8B active) in Unsloth's Dynamic UD-IQ1_S GGUF. Streams the 11.5 GB per-layer n-gram table lazily from SSD and offloads routed experts on 12 GB iPhones while keeping attention and shared experts on Metal; runs full Metal on high-memory Macs. Apache-2.0."
-                                            : (preset.repoID == MiniCPM5Catalog.repoID
-                                                ? "OpenBMB's MiniCPM5-15B-A2.5B sparse MoE (2.5B active) in official Q4_K_M GGUF. Runs hybrid Metal + CPU MoE on 8 GB+ and 12 GB+ iPhones with ~1.2 GB Metal residency and full Metal on 16 GB+ Apple Silicon Macs, with native reasoning and tool-use support. Apache-2.0."
-                                                : nil))))))),
+                                    : (preset.id == Qwen4Catalog.nvfp4FastPresetID
+                                        ? "Alibaba's Qwen4-35B-A3B hybrid MoE (3.8B active) with Q2_K routed experts, the Q8_0 non-expert trunk (~3.7 GB on Metal), and SSD-streamed per-layer embeddings. Smaller expert shards improve streaming speed and Metal cache coverage on 12 GB+ iPhones and Apple silicon Macs. Apache-2.0."
+                                        : (preset.id == Qwen4Catalog.packOfPupsPresetID
+                                            ? "LoyalAI's Pack of Pups ternary fine-tune of Qwen4-35B-A3B: un-rotated Q2_K routed experts with the original Q8_0 non-expert trunk (~3.7 GB on Metal) and 4.5 GB ternary (PTQ1_0) lazy per-layer n-gram table. Runs on 12 GB+ iPhones and Apple silicon Macs via SSD-streamed MoE. Apache-2.0."
+                                            : (preset.id == Qwen4Catalog.udIQ1SPresetID
+                                                ? "Alibaba's Qwen4-35B-A3B hybrid MoE (3.8B active) in Unsloth's Dynamic UD-IQ1_S GGUF. Streams the 11.5 GB per-layer n-gram table lazily from SSD and offloads routed experts on 12 GB iPhones while keeping attention and shared experts on Metal; runs full Metal on high-memory Macs. Apache-2.0."
+                                                : (preset.repoID == MiniCPM5Catalog.repoID
+                                                    ? "OpenBMB's MiniCPM5-15B-A2.5B sparse MoE (2.5B active) in official Q4_K_M GGUF. Runs hybrid Metal + CPU MoE on 8 GB+ and 12 GB+ iPhones with ~1.2 GB Metal residency and full Metal on 16 GB+ Apple Silicon Macs, with native reasoning and tool-use support. Apache-2.0."
+                                                    : nil)))))))),
                 runtime: preset.runtime,
                 approxRAMBytes: preset.approxRAMBytes,
                 contextWindowTokens: preset.contextWindowTokens,

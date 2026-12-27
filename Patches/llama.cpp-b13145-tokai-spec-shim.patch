@@ -90,10 +90,10 @@ index e2a2684..7b7769a 100755
          -o "${base_dir}/${output_lib}"
 diff --git a/tools/mtmd/tokai-spec-shim.h b/tools/mtmd/tokai-spec-shim.h
 new file mode 100644
-index 0000000..eb40ca6
+index 0000000..b893f2c
 --- /dev/null
 +++ b/tools/mtmd/tokai-spec-shim.h
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,178 @@
 +// tokai-spec-shim — C bridge over llama.cpp's common/speculative driver
 +// for the TokenAI app's Swift speculative decoding loops (MTP and DFlash2)
 +// (IOSLocalLLM/Services/LlamaCpp/LlamaCppBridge.swift).
@@ -208,6 +208,22 @@ index 0000000..eb40ca6
 +    int32_t allow_two_branch,
 +    struct tokai_spec_dflash2_plan * out_plan);
 +
++// Extended planner with tail confidence pruning for chain drafts:
++// breaks the draft walk before any step whose conditional probability falls
++// below `p_min` (when > 0) or whose cumulative probability falls below
++// `min_cum_p` (when > 0). In greedy mode, argmax selection is preserved and
++// softmax(temp=1) probabilities are used solely for the pruning check.
++LLAMA_API int32_t tokai_spec_draft_dflash2_plan_ex(
++    struct tokai_spec * spec,
++    struct tokai_spec_sampler * smpl,
++    llama_token id_last,
++    llama_pos pos0,
++    int32_t n_max,
++    int32_t allow_two_branch,
++    float p_min,
++    float min_cum_p,
++    struct tokai_spec_dflash2_plan * out_plan);
++
 +// Report n verified tokens to the drafter (hidden-state carry update).
 +LLAMA_API void tokai_spec_accept(struct tokai_spec * spec, uint16_t n_accepted);
 +
@@ -258,10 +274,10 @@ index 0000000..eb40ca6
 +#endif // TOKAI_SPEC_SHIM_H
 diff --git a/tools/mtmd/tokai-spec-shim.mm b/tools/mtmd/tokai-spec-shim.mm
 new file mode 100644
-index 0000000..6650db9
+index 0000000..d4225a6
 --- /dev/null
 +++ b/tools/mtmd/tokai-spec-shim.mm
-@@ -0,0 +1,1832 @@
+@@ -0,0 +1,1878 @@
 +// tokai-spec-shim — C bridge over llama.cpp's common/speculative driver
 +// (common/speculative.{h,cpp}) and common_sampler for the TokenAI app's
 +// Swift speculative decoding loops (MTP and DFlash2)
@@ -1226,6 +1242,20 @@ index 0000000..6650db9
 +    int32_t allow_two_branch,
 +    struct tokai_spec_dflash2_plan * out_plan
 +) {
++    return tokai_spec_draft_dflash2_plan_ex(spec, smpl, id_last, pos0, n_max, allow_two_branch, 0.0f, 0.0f, out_plan);
++}
++
++int32_t tokai_spec_draft_dflash2_plan_ex(
++    struct tokai_spec * spec,
++    struct tokai_spec_sampler * smpl,
++    llama_token id_last,
++    llama_pos pos0,
++    int32_t n_max,
++    int32_t allow_two_branch,
++    float p_min,
++    float min_cum_p,
++    struct tokai_spec_dflash2_plan * out_plan
++) {
 +    if (out_plan != nullptr) {
 +        std::memset(out_plan, 0, sizeof(*out_plan));
 +        out_plan->kind = TOKAI_SPEC_PLAN_NONE;
@@ -1435,11 +1465,16 @@ index 0000000..6650db9
 +            return true;
 +        };
 +
++        const float eff_p_min = (std::isfinite(p_min) && p_min > 0.0f) ? p_min : 0.0f;
++        const float eff_min_cum = (std::isfinite(min_cum_p) && min_cum_p > 0.0f) ? min_cum_p : 0.0f;
++        const bool chain_needs_probs = sample || eff_p_min > 0.0f || eff_min_cum > 0.0f;
++
 +        auto walk_chain = [&]() -> int32_t {
 +            spec->last_draft_q.clear();
 +            std::vector<float> probs;
 +            int32_t predecessor = 0;
 +            int32_t count = 0;
++            float cum_prob = 1.0f;
 +            for (int32_t pos = 1; pos < n_block; ++pos) {
 +                const float * row = row_ptr(pos);
 +                if (sample) {
@@ -1450,6 +1485,17 @@ index 0000000..6650db9
 +                    std::vector<llama_token_data> dist;
 +                    if (!sample_index(pos, probs, 0, false, chosen_k, dist)) {
 +                        break;
++                    }
++                    const float step_prob = probs[(size_t) chosen_k];
++                    if (eff_p_min > 0.0f && step_prob < eff_p_min) {
++                        break;
++                    }
++                    if (eff_min_cum > 0.0f) {
++                        const float next_cum = cum_prob * step_prob;
++                        if (next_cum < eff_min_cum) {
++                            break;
++                        }
++                        cum_prob = next_cum;
 +                    }
 +                    predecessor = chosen_k;
 +                    out_plan->branch0[count++] = (llama_token) row[predecessor];
@@ -1477,6 +1523,22 @@ index 0000000..6650db9
 +                        if (s > best_s || (s == best_s && row[k] < row[best_k])) {
 +                            best_s = s;
 +                            best_k = k;
++                        }
++                    }
++                    if (chain_needs_probs) {
++                        if (!softmax_row(pos, predecessor, out_plan->branch0, count, probs)) {
++                            break;
++                        }
++                        const float step_prob = probs[(size_t) best_k];
++                        if (eff_p_min > 0.0f && step_prob < eff_p_min) {
++                            break;
++                        }
++                        if (eff_min_cum > 0.0f) {
++                            const float next_cum = cum_prob * step_prob;
++                            if (next_cum < eff_min_cum) {
++                                break;
++                            }
++                            cum_prob = next_cum;
 +                        }
 +                    }
 +                    predecessor = best_k;

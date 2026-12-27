@@ -501,13 +501,35 @@ enum LocalModelFileValidator {
     }
 
     /// Disk and resident-weight accounting across all shards of a GGUF model.
-    /// Separates SSD-lazy per-layer n-gram embedding (PLE) shards on Qwen4 from
-    /// decoder weights that need Metal residency or MoE streaming.
+    /// Separates SSD-lazy per-layer n-gram embedding (PLE) shards on Qwen4,
+    /// routed MoE experts, dense non-expert trunk weights, and separate CPU
+    /// input embeddings when `output.weight` is present.
     struct GGUFWeightSummary: Equatable, Sendable {
         let architecture: String?
         let totalBytes: Int64
         let lazyStreamedBytes: Int64
         let shardCount: Int
+        let moeExpertBytes: Int64
+        let denseNonExpertBytes: Int64
+        let cpuInputEmbeddingBytes: Int64
+
+        init(
+            architecture: String?,
+            totalBytes: Int64,
+            lazyStreamedBytes: Int64,
+            shardCount: Int,
+            moeExpertBytes: Int64 = 0,
+            denseNonExpertBytes: Int64 = 0,
+            cpuInputEmbeddingBytes: Int64 = 0
+        ) {
+            self.architecture = architecture
+            self.totalBytes = totalBytes
+            self.lazyStreamedBytes = lazyStreamedBytes
+            self.shardCount = shardCount
+            self.moeExpertBytes = moeExpertBytes
+            self.denseNonExpertBytes = denseNonExpertBytes
+            self.cpuInputEmbeddingBytes = cpuInputEmbeddingBytes
+        }
 
         var residentWeightBytes: Int64 { max(0, totalBytes - lazyStreamedBytes) }
         var isQwen4: Bool {
@@ -518,6 +540,32 @@ enum LocalModelFileValidator {
         }
     }
 
+    static func isRoutedMoEExpertTensorName(_ name: String) -> Bool {
+        name.contains(".ffn_") && name.contains("_exps.")
+    }
+
+    private static func lesCarrierTensorNames(in gguf: OpaquePointer) -> Set<String> {
+        let keyID = gguf_find_key(gguf, "les.moe.layout")
+        guard keyID >= 0,
+              gguf_get_kv_type(gguf, keyID) == GGUF_TYPE_STRING,
+              let rawPtr = gguf_get_val_str(gguf, keyID),
+              let data = String(cString: rawPtr).data(using: .utf8),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let layers = root["layers"] as? [[String: Any]] else {
+            return []
+        }
+        var carriers: Set<String> = []
+        for layer in layers {
+            guard let groups = layer["groups"] as? [[String: Any]] else { continue }
+            for group in groups {
+                if let name = group["tensor_name"] as? String, !name.isEmpty {
+                    carriers.insert(name)
+                }
+            }
+        }
+        return carriers
+    }
+
     static func ggufWeightSummary(for primaryURL: URL) -> GGUFWeightSummary {
         let shards = ggufShards(for: primaryURL)
         let primaryMeta = GGUFFileClassifier.headerMetadata(at: primaryURL)
@@ -525,23 +573,71 @@ enum LocalModelFileValidator {
         let isQwen4 = arch?.lowercased().hasPrefix("qwen4") == true
         var total: Int64 = 0
         var lazy: Int64 = 0
+        var lazyTensorBytes: Int64 = 0
+        var moeExpertBytes: Int64 = 0
+        var denseTensorBytes: Int64 = 0
+        var tokenEmbeddingBytes: Int64 = 0
+        var hasOutputHead = false
+        var inspectedAny = false
         for (idx, shard) in shards.enumerated() {
             let size = ((try? FileManager.default.attributesOfItem(atPath: shard.path))?[.size] as? NSNumber)?.int64Value ?? 0
             total += size
             // In 2-shard Qwen4 GGUF layouts (Unsloth, AtomicChat, ISTA-DASLab),
             // shard 2 carries only `per_layer_token_embd.weight` (1-2 tensors,
             // >= 1 GB) which llama.cpp b13032 streams lazily from SSD.
+            let isLazyShard: Bool
             if isQwen4, idx > 0, size >= 1_000_000_000,
                let meta = GGUFFileClassifier.headerMetadata(at: shard),
                meta.tensorCount > 0, meta.tensorCount <= 2 {
                 lazy += size
+                isLazyShard = true
+            } else {
+                isLazyShard = false
             }
+
+            if isLazyShard {
+                continue
+            }
+
+            guard let gguf = gguf_init_from_file(shard.path, gguf_init_params(no_alloc: true, ctx: nil)) else {
+                continue
+            }
+            defer { gguf_free(gguf) }
+            inspectedAny = true
+            let lesCarriers = lesCarrierTensorNames(in: gguf)
+            let count = gguf_get_n_tensors(gguf)
+            for tensorIdx in 0..<count {
+                guard let namePtr = gguf_get_tensor_name(gguf, tensorIdx) else { continue }
+                let name = String(cString: namePtr)
+                let tensorSize = Int64(gguf_get_tensor_size(gguf, tensorIdx))
+                if name == "token_embd.weight" { tokenEmbeddingBytes = tensorSize }
+                if name == "output.weight" { hasOutputHead = true }
+                if name == "per_layer_token_embd.weight" {
+                    lazyTensorBytes += tensorSize
+                } else if lesCarriers.contains(name) || isRoutedMoEExpertTensorName(name) {
+                    moeExpertBytes += tensorSize
+                } else {
+                    denseTensorBytes += tensorSize
+                }
+            }
+        }
+        let residentFileBytes = max(0, total - max(lazy, lazyTensorBytes))
+        let denseBytes: Int64
+        if !inspectedAny {
+            denseBytes = 0
+        } else if moeExpertBytes > 0 {
+            denseBytes = min(residentFileBytes, denseTensorBytes)
+        } else {
+            denseBytes = residentFileBytes
         }
         return GGUFWeightSummary(
             architecture: arch,
             totalBytes: total,
             lazyStreamedBytes: lazy,
-            shardCount: shards.count
+            shardCount: shards.count,
+            moeExpertBytes: moeExpertBytes,
+            denseNonExpertBytes: denseBytes,
+            cpuInputEmbeddingBytes: hasOutputHead ? tokenEmbeddingBytes : 0
         )
     }
 

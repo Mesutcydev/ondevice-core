@@ -45,8 +45,17 @@ struct AssistantRuntimeDetailsSheet: View {
                             Text("1.5 GB").tag(1536)
                             Text("2 GB").tag(2048)
                             Text("3 GB").tag(3072)
+                            Text("3.5 GB").tag(3584)
+                            Text("4 GB").tag(4096)
                         }
                         .accessibilityLabel("Expert cache size override")
+                        Picker("Cache-biased routing", selection: $appSettings.assistantMoERoutingBiasLevel) {
+                            Text("Off").tag(0)
+                            Text("Gentle").tag(1)
+                            Text("Balanced").tag(2)
+                            Text("Fast").tag(3)
+                        }
+                        .accessibilityLabel("Cache-biased MoE routing level")
                     }
                 } header: {
                     Text("Performance")
@@ -55,7 +64,7 @@ struct AssistantRuntimeDetailsSheet: View {
                         if isLESModel {
                             Text("LES models page routed experts directly from storage on demand, so the Metal expert cache stays off.")
                         } else {
-                            Text("Expert cache keeps hot MoE experts in Metal RAM so streamed experts load faster. Auto picks the largest Jetsam-safe budget; a manual size is clamped into the same safe envelope. Reload the model to apply.")
+                            Text("Expert cache keeps hot MoE experts in Metal RAM so streamed experts load faster. Auto picks the largest Jetsam-safe budget; a manual size is clamped into the same safe envelope (reload to apply). Cache-biased routing adds a small selection-only residency bias toward cached experts; Off keeps exact routing.")
                         }
                     }
                 }

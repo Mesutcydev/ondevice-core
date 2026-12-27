@@ -126,6 +126,18 @@ enum Qwen4Catalog {
     static let nvfp4Q8TLESBytes: Int64 = 43_874_603_712
     static let nvfp4Q8TLESFileAllowlist = nvfp4Q8TLESFilenames + ["README.md"]
 
+    // ── NVFP4 Fast (Q2_K experts + Q8_0 trunk) ──────────────────────────────
+    // Same Q8_0 non-expert trunk (~3.7 GB on Metal) with Q2_K routed experts
+    // for faster SSD streaming and higher Metal expert-cache coverage.
+    static let nvfp4FastPresetID = "qwen4-35b-a3b-nvfp4-fast"
+    static let nvfp4FastRevision = "eb38b555e86eac8b0f30cee5c716397e21029f15"
+    static let nvfp4FastStorageDirectoryName = "Qwen4-35B-A3B-NVFP4-Fast-GGUF"
+    static let nvfp4FastFilenames: [String] = (1...6).map {
+        String(format: "Qwen4-35B-A3B-NVFP4-Fast-%05d-of-00006.gguf", $0)
+    }
+    static let nvfp4FastBytes: Int64 = 36_324_098_240
+    static let nvfp4FastFileAllowlist = nvfp4FastFilenames
+
     // MARK: - Pack of Pups (LoyalAI ternary Qwen4-35B-A3B fine-tune)
     //
     // LoyalAI's ternary fine-tune of Qwen4-35B-A3B (Apache-2.0). Loyal ships a
@@ -197,13 +209,14 @@ enum Qwen4Catalog {
     }
 
     /// True for any Qwen4-family mobile/high-RAM preset or bare custom download
-    /// (UD-IQ1_S, NVFP4 Q8T / LES, Pack of Pups) that requires a 12 GB+ device.
+    /// (UD-IQ1_S, NVFP4 Q8T / LES / Fast, Pack of Pups) that requires a 12 GB+ device.
     /// Excludes the `.macOnly` UD-Q4_K_XL sibling and the 240 MB DFlash2 drafter.
     static func requiresHighMemoryDownload(id: String, repoID: String) -> Bool {
         guard !isDrafter(id), !isDrafter(repoID) else { return false }
         return isIQ1SPresetDownload(id: id, repoID: repoID)
             || id == nvfp4Q8TPresetID
             || id == nvfp4Q8TLESPresetID
+            || id == nvfp4FastPresetID
             || id == packOfPupsPresetID
             || isNVFP4Q8T(repoID)
             || isPackOfPups(repoID)
@@ -212,8 +225,17 @@ enum Qwen4Catalog {
     /// True for the published NVFP4 Q8-trunk repo (a different repo from
     /// unsloth's multi-quantization GGUF collection).
     static func isNVFP4Q8T(_ identity: String) -> Bool {
-        identity.lowercased().contains("hugme06/qwen4-35b-a3b-nvfp4-gguf")
-            || identity.lowercased().contains("qwen4-35b-a3b-nvfp4-q8t")
+        let lower = identity.lowercased()
+        return lower.contains("hugme06/qwen4-35b-a3b-nvfp4-gguf")
+            || lower.contains("qwen4-35b-a3b-nvfp4-q8t")
+            || lower.contains("qwen4-35b-a3b-nvfp4-fast")
+    }
+
+    /// True for the NVFP4 Fast (Q2_K experts + Q8_0 trunk) preset or shard names.
+    static func isNVFP4Fast(_ identity: String) -> Bool {
+        let lower = identity.lowercased()
+        return lower == nvfp4FastPresetID
+            || lower.contains("qwen4-35b-a3b-nvfp4-fast")
     }
 
     /// True for LoyalAI's Pack of Pups Qwen4-35B-A3B fine-tune repo, preset ID,
@@ -366,6 +388,21 @@ enum Qwen4Catalog {
                 supportsTools: true,
                 runtime: .llamaCpp,
                 storageDirectoryName: nvfp4Q8TLESStorageDirectoryName
+            ),
+            AssistantModel(
+                id: nvfp4FastPresetID,
+                repoID: nvfp4Q8TRepoID,
+                displayName: "Qwen4 35B A3B (NVFP4 Fast)",
+                subtitle: "Q2_K experts · Q8_0 trunk · 36.3 GB · SSD MoE · 12 GB+ iOS & Mac",
+                approxRAMBytes: 4_600_000_000,
+                tags: ["reason", "thinking", "code", "moe", "quality", "fast"],
+                contextWindowTokens: defaultContextTokens,
+                downloadSizeBytes: nvfp4FastBytes,
+                platformCompatibility: .highMemoryMobileAndMac,
+                capabilities: [.best, .fast, .newRelease, .thinking, .multilingual],
+                supportsTools: true,
+                runtime: .llamaCpp,
+                storageDirectoryName: nvfp4FastStorageDirectoryName
             ),
         ]
         if isPackOfPupsEnabled {

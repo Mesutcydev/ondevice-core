@@ -87,6 +87,10 @@ final class AppSettings: ObservableObject {
     /// aggressive value reduces the expert hit rate but never crashes.
     @AppStorage("assistantExpertCacheOverrideMiB")
     var assistantExpertCacheOverrideMiB: Int = 0
+    /// Selection-only MoE cache-biased routing level (0 = Off / exact routing,
+    /// 1 = Gentle, 2 = Balanced, 3 = Fast). Applies live before generation.
+    @AppStorage("assistantMoERoutingBiasLevel")
+    var assistantMoERoutingBiasLevel: Int = 0
     /// Versioned consent for sending assistant conversation content to Apple
     /// Private Cloud Compute. A disclosure wording change increments the
     /// required version and asks again before the next cloud request.

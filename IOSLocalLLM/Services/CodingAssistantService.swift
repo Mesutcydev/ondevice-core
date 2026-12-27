@@ -441,10 +441,18 @@ enum GGUFPerformanceTuning {
     /// useful minimum) so
     /// an aggressive pick can lower the expert hit rate but can never crowd
     /// Jetsam or Metal residency.
-    /// Dirty + Metal headroom reserved for DFlash2 drafter weights (~240 MB
-    /// Q4_K_M), 8K FP16 draft KV cache, 5-layer feature tap, and `n_rs_seq = 8`
-    /// Gated DeltaNet rollback states.
-    static let dflash2MemoryReserveBytes: Int64 = 640 * 1_024 * 1_024
+    /// Dirty headroom floor reserved for DFlash2 drafter weights (~240 MB
+    /// Q4_K_M), 8K draft KV cache, 5-layer feature tap, and rollback states.
+    static let dflash2MemoryReserveBytes: Int64 = 512 * 1_024 * 1_024
+
+    static func dflash2MemoryReserveBytes(draftFileBytes: Int64) -> Int64 {
+        guard draftFileBytes > 0 else { return dflash2MemoryReserveBytes }
+        return max(512 * 1_024 * 1_024, draftFileBytes + 256 * 1_024 * 1_024)
+    }
+
+    /// Separate Metal runtime overhead reserve for DFlash2 (draft KV, feature
+    /// tap, and scratch buffers) so drafter weights are never double-charged.
+    static let dflash2MetalRuntimeReserveBytes: Int64 = 224 * 1_024 * 1_024
 
     /// Additional runtime reserve added on top of `estimatedHybridMetalTrunkBytes`
     /// when computing adaptive `kvGrowthBudget` for hybrid MoE models so 12 GB
@@ -459,17 +467,25 @@ enum GGUFPerformanceTuning {
         spareMetal: Int64,
         physicalRAM: Int64 = MemoryAdvisor.deviceTotalRAM,
         overrideMiB: Int64 = 0,
-        dflash2Active: Bool = false
+        dflash2Active: Bool = false,
+        draftFileBytes: Int64 = 0
     ) -> Int {
         guard isHybridMoE, moeExpertsOnCPU else { return 0 }
-        let drafterReserve: Int64 = dflash2Active ? Self.dflash2MemoryReserveBytes : 0
-        let spareRAM = availableMemory - minimumHeadroom - drafterReserve
-        let effectiveSpareMetal = spareMetal - drafterReserve
+        let drafterRAMReserve: Int64 = dflash2Active
+            ? Self.dflash2MemoryReserveBytes(draftFileBytes: draftFileBytes)
+            : 0
+        let drafterMetalReserve: Int64 = dflash2Active
+            ? (draftFileBytes + Self.dflash2MetalRuntimeReserveBytes)
+            : 0
+        let spareRAM = availableMemory - minimumHeadroom - drafterRAMReserve
+        let effectiveSpareMetal = spareMetal - drafterMetalReserve
         guard spareRAM > 0, effectiveSpareMetal > 0 else { return 0 }
         let minUseful: Int64 = 256 * 1_024 * 1_024
-        // 3/4 of spare keeps a 25% safety cushion against uncatchable iOS
-        // jetsam kills and Metal working-set spikes.
-        let envelope = min(spareRAM * 3 / 4, effectiveSpareMetal * 3 / 4)
+        // 4/5 of spare when DFlash2 is active (separate RAM/Metal reserves
+        // already account for drafter overhead), 3/4 plain.
+        let envelope = dflash2Active
+            ? min(spareRAM * 4 / 5, effectiveSpareMetal * 4 / 5)
+            : min(spareRAM * 3 / 4, effectiveSpareMetal * 3 / 4)
         guard envelope >= minUseful else { return 0 }
         let cap: Int64
         if physicalRAM >= 24_000_000_000 {
@@ -477,9 +493,9 @@ enum GGUFPerformanceTuning {
         } else if physicalRAM >= 16_000_000_000 {
             cap = 4_096 * 1_024 * 1_024
         } else if physicalRAM >= 11_000_000_000 {
-            // 12 GB iPhone cap: 2,048 MiB with DFlash2 active (~20.3 tok/s on
-            // xoxo7 at 8K ctx with ~4.0 GB dirty and ~1.5 GB Metal headroom),
-            // 3,072 MiB plain.
+            // 12 GB iPhone cap. Measured on xoxo7 (Pack of Pups, 8K ctx): a
+            // DFlash2 cache of 2,560 MiB or more runs Metal out of memory on
+            // the first prefill, so 2,048 MiB is the verified ceiling.
             cap = (dflash2Active ? 2_048 : 3_072) * 1_024 * 1_024
         } else {
             cap = 1_024 * 1_024 * 1_024
@@ -517,6 +533,61 @@ enum GGUFPerformanceTuning {
         gpuLayers: Int32
     ) -> Bool {
         profile == .qwen4 && gpuLayers > 0
+    }
+
+    /// Q4_0 KV cache for Qwen4 hybrid MoE streaming frees extra Metal headroom
+    /// for the LRU expert cache (with automatic Q8_0 fallback on init refusal).
+    static func prefersQ4KV(
+        profile: GGUFGenerationProfile,
+        gpuLayers: Int32,
+        moeExpertsOnCPU: Bool
+    ) -> Bool {
+        profile == .qwen4 && gpuLayers > 0 && moeExpertsOnCPU
+    }
+
+    /// Selection-only routing bias favoring already-resident MoE experts.
+    static func moeRoutingBias(forLevel level: Int) -> Float {
+        switch level {
+        case 1: return 0.015
+        case 2: return 0.030
+        case 3: return 0.060
+        default: return 0.0
+        }
+    }
+
+    /// Probability-gated DFlash2 cutoffs for SSD-streamed MoE models.
+    static let dflashMoEStreamingPMin: Float = 0.40
+    static let dflashMoEStreamingCumulativePMin: Float = 0.25
+
+    /// Coverage-aware DFlash2 draft cap for SSD-streamed MoE: 5 draft tokens
+    /// when the Metal expert cache covers >= 25% of routed experts (or size is
+    /// unknown), otherwise 4.
+    static func dflashMoEStreamingMaxDraftTokens(
+        moeCacheBytes: Int64,
+        moeExpertBytes: Int64
+    ) -> Int {
+        (moeExpertBytes <= 0 || moeCacheBytes * 4 >= moeExpertBytes) ? 5 : 4
+    }
+
+    /// Adaptive per-round DFlash2 draft ladder for SSD-streamed MoE models.
+    /// Non-streaming models (e.g. LFM3) always keep `maxDraft`.
+    static func dflashAdaptiveRoundDraftCap(
+        maxDraft: Int,
+        lastAcceptedDrafts: Int,
+        ewmaAcceptedDrafts: Double,
+        streamMoEExpertsFromStorage: Bool
+    ) -> Int {
+        guard streamMoEExpertsFromStorage else { return maxDraft }
+        guard maxDraft > 2 else { return maxDraft }
+        if lastAcceptedDrafts >= 4 || ewmaAcceptedDrafts >= 2.8 {
+            return maxDraft
+        } else if lastAcceptedDrafts >= 3 || ewmaAcceptedDrafts >= 2.0 {
+            return min(maxDraft, 4)
+        } else if lastAcceptedDrafts >= 2 || ewmaAcceptedDrafts >= 1.2 {
+            return min(maxDraft, 3)
+        } else {
+            return min(maxDraft, 2)
+        }
     }
 
     /// Multi-token-prediction (MTP) speculative decoding policy.
@@ -2718,12 +2789,14 @@ final class CodingAssistantService: ObservableObject {
                 let isQwen4Q4KXL = loadingModel.id == Qwen4Catalog.udQ4KXLPresetID
                     || modelURL.lastPathComponent.lowercased().contains("q4_k_xl")
                 let estimatedMetalWeightBytes: Int64 = moeExpertsOnCPU
-                    ? GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(
-                        isMiniCPM5MoE: isMiniCPM5MoE,
-                        isQwen4NVFP4Q8T: isQwen4NVFP4Q8T,
-                        isQwen4PackOfPups: isQwen4PackOfPups,
-                        isQwen4Q4KXL: isQwen4Q4KXL
-                    )
+                    ? (weightSummary.denseNonExpertBytes > 0
+                        ? max(0, weightSummary.denseNonExpertBytes - weightSummary.cpuInputEmbeddingBytes)
+                        : GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(
+                            isMiniCPM5MoE: isMiniCPM5MoE,
+                            isQwen4NVFP4Q8T: isQwen4NVFP4Q8T,
+                            isQwen4PackOfPups: isQwen4PackOfPups,
+                            isQwen4Q4KXL: isQwen4Q4KXL
+                        ))
                     : fileBytes
                 let spareMetal: Int64 = gpuLayers > 0
                     ? max(0, GGUFLoadPolicy.metalBudget - estimatedMetalWeightBytes)
@@ -2746,6 +2819,9 @@ final class CodingAssistantService: ObservableObject {
                     lowPowerMode: DeviceSafetyMonitor.shared.lowPowerMode
                 )
                 let activeDFlash2Path = dflash2Policy.enabled ? candidateDFlash2Path : nil
+                let draftFileBytes: Int64 = activeDFlash2Path.flatMap {
+                    ((try? FileManager.default.attributesOfItem(atPath: $0))?[.size] as? NSNumber)?.int64Value
+                } ?? 0
                 let moeCacheBytes = GGUFPerformanceTuning.moeCacheBytes(
                     isHybridMoE: isQwen4MoE || isMiniCPM5MoE,
                     moeExpertsOnCPU: moeExpertsOnCPU,
@@ -2753,7 +2829,8 @@ final class CodingAssistantService: ObservableObject {
                     minimumHeadroom: minimumNeeded,
                     spareMetal: spareMetal,
                     overrideMiB: Int64(AppSettings.shared.assistantExpertCacheOverrideMiB),
-                    dflash2Active: dflash2Policy.enabled
+                    dflash2Active: dflash2Policy.enabled,
+                    draftFileBytes: draftFileBytes
                 )
                 if lesLayout && moeCacheBytes > 0 {
                     Diagnostics.shared.breadcrumb(
@@ -2764,6 +2841,17 @@ final class CodingAssistantService: ObservableObject {
                 let quantizedKV = GGUFPerformanceTuning.usesQuantizedKV(
                     profile: ggufProfile,
                     gpuLayers: gpuLayers
+                )
+                // Q4_0 KV measured slower than Q8_0 on xoxo7 (14.9 vs 17.9 tok/s),
+                // so it stays opt-in (`TOKAI_Q4KV=1`).
+                let useQ4KV = ProcessInfo.processInfo.environment["TOKAI_Q4KV"] == "1"
+                    && GGUFPerformanceTuning.prefersQ4KV(
+                        profile: ggufProfile,
+                        gpuLayers: gpuLayers,
+                        moeExpertsOnCPU: moeExpertsOnCPU
+                    )
+                let moeRoutingBias = GGUFPerformanceTuning.moeRoutingBias(
+                    forLevel: AppSettings.shared.assistantMoERoutingBiasLevel
                 )
                 let mtpPolicy = LlamaCppVLM.speculativeVerifyLoopReady
                     ? GGUFPerformanceTuning.speculativeMTP(
@@ -2777,7 +2865,12 @@ final class CodingAssistantService: ObservableObject {
                         lowPowerMode: DeviceSafetyMonitor.shared.lowPowerMode
                     )
                     : GGUFPerformanceTuning.MTPPolicy(enabled: false, reason: "verify-loop")
-                let kvDrafterReserve: Int64 = dflash2Policy.enabled ? GGUFPerformanceTuning.dflash2MemoryReserveBytes : 0
+                let kvDrafterRAMReserve: Int64 = dflash2Policy.enabled
+                    ? GGUFPerformanceTuning.dflash2MemoryReserveBytes(draftFileBytes: draftFileBytes)
+                    : 0
+                let kvDrafterMetalReserve: Int64 = dflash2Policy.enabled
+                    ? (draftFileBytes + GGUFPerformanceTuning.dflash2MetalRuntimeReserveBytes)
+                    : 0
                 let kvRAMFloor: Int64 = moeExpertsOnCPU
                     ? max(minimumNeeded, estimatedMetalWeightBytes + GGUFPerformanceTuning.hybridKVGrowthRuntimeReserveBytes)
                     : minimumNeeded
@@ -2785,11 +2878,12 @@ final class CodingAssistantService: ObservableObject {
                     ? .init(
                         ceiling: UInt32(DeviceTierAdvisor.contextCap),
                         kvBudgetBytes: GGUFGenerationProfile.kvGrowthBudget(
-                            spareMemory: available - kvRAMFloor - kvDrafterReserve - Int64(moeCacheBytes),
-                            spareMetal: gpuLayers > 0 ? spareMetal - kvDrafterReserve - Int64(moeCacheBytes) : nil))
+                            spareMemory: available - kvRAMFloor - kvDrafterRAMReserve - Int64(moeCacheBytes),
+                            spareMetal: gpuLayers > 0 ? spareMetal - kvDrafterMetalReserve - Int64(moeCacheBytes) : nil))
                     : nil
+                let rbiasSuffix = moeRoutingBias > 0 ? " · rbias=\(String(format: "%.3f", moeRoutingBias))" : ""
                 Diagnostics.shared.breadcrumb(
-                    "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · lazy=\(lazyBytes) · available=\(available) · gpuLayers=\(gpuLayers) · hybridMoE=\(moeExpertsOnCPU) · storageBacked=\(loadPolicy.storageBacked) · prefillBatch=\(prefillBatchSize) · threads=\(decodeThreads)/\(batchThreads) · moeCacheMB=\(moeCacheBytes / 1_048_576) · q8KV=\(quantizedKV) · mtp=\(mtpPolicy.enabled ? mtpPolicy.reason : "off") · dflash2=\(dflash2Policy.enabled ? "on" : dflash2Policy.reason) · kvGrowthBudget=\(contextGrowth?.kvBudgetBytes ?? 0)",
+                    "GGUF assistant load · \(modelURL.lastPathComponent) · bytes=\(fileBytes) · lazy=\(lazyBytes) · available=\(available) · gpuLayers=\(gpuLayers) · hybridMoE=\(moeExpertsOnCPU) · storageBacked=\(loadPolicy.storageBacked) · prefillBatch=\(prefillBatchSize) · threads=\(decodeThreads)/\(batchThreads) · moeCacheMB=\(moeCacheBytes / 1_048_576) · q8KV=\(quantizedKV) · q4KV=\(useQ4KV)\(rbiasSuffix) · mtp=\(mtpPolicy.enabled ? mtpPolicy.reason : "off") · dflash2=\(dflash2Policy.enabled ? "on" : dflash2Policy.reason) · kvGrowthBudget=\(contextGrowth?.kvBudgetBytes ?? 0)",
                     category: "assistant"
                 )
                 let loaded = try await Task.detached(priority: .userInitiated) {
@@ -2804,7 +2898,10 @@ final class CodingAssistantService: ObservableObject {
                         gpuLayers: gpuLayers,
                         moeExpertsOnCPU: moeExpertsOnCPU,
                         moeCacheBytes: moeCacheBytes,
+                        moeExpertBytes: weightSummary.moeExpertBytes,
                         quantizedKV: quantizedKV,
+                        useQ4KV: useQ4KV,
+                        moeRoutingBias: moeRoutingBias,
                         speculativeMTP: mtpPolicy.enabled,
                         dflash2DrafterPath: activeDFlash2Path,
                         allowMiniCPMStreamingText: usesMiniCPM35B,
@@ -2812,7 +2909,7 @@ final class CodingAssistantService: ObservableObject {
                     )
                 }.value
                 Diagnostics.shared.breadcrumb(
-                    "GGUF context · tokens=\(loaded.contextSize) · baseline=\(context) · gpu=\(loaded.usesGPU) · hybridMoE=\(loaded.usesHybridMoEOffload) · moeCacheMB=\(loaded.configuredMoECacheBytes / 1_048_576) · q8KV=\(loaded.usesQuantizedKV)",
+                    "GGUF context · tokens=\(loaded.contextSize) · baseline=\(context) · gpu=\(loaded.usesGPU) · hybridMoE=\(loaded.usesHybridMoEOffload) · moeCacheMB=\(loaded.configuredMoECacheBytes / 1_048_576) · q8KV=\(loaded.usesQuantizedKV) · q4KV=\(loaded.usesQ4KV)",
                     category: "assistant"
                 )
                 for line in LlamaCppVLM.drainMoECacheLines() {
@@ -3827,11 +3924,15 @@ final class CodingAssistantService: ObservableObject {
             }
             let shouldCheckpointBeforeCue = replyStartsInsideThinking
             let mtpFlag = speculativeMTPEnabled
+            let liveMoERoutingBias = GGUFPerformanceTuning.moeRoutingBias(
+                forLevel: AppSettings.shared.assistantMoERoutingBiasLevel
+            )
             generateTask = Task.detached(priority: .userInitiated) {
                 defer { ggufThermalTask.cancel() }
                 if let pendingPrewarm {
                     await pendingPrewarm.value
                 }
+                ggufModel.setMoERoutingBias(liveMoERoutingBias)
                 do {
                     let emitToken: (String) -> Void = { token in
                         let isFirst = loggedFirstToken.withLock { logged -> Bool in

@@ -447,8 +447,23 @@ final class LlamaCppVLM: @unchecked Sendable {
     let usesHybridMoEOffload: Bool
     /// Actual GPU MoE LRU expert cache size configured on the active context.
     let configuredMoECacheBytes: Int
-    /// True when Q8_0 KV cache + Flash Attention is active on the context.
+    /// Routed MoE expert tensor bytes detected across model shards (0 if unknown).
+    let configuredMoEExpertBytes: Int64
+    /// True when Q8_0 or Q4_0 KV cache + Flash Attention is active on the context.
     let usesQuantizedKV: Bool
+    /// True when Q4_0 KV cache is active on the context (vs Q8_0 or F16).
+    let usesQ4KV: Bool
+
+    /// Updates selection-only MoE cache-biased routing live between generations.
+    func setMoERoutingBias(_ bias: Float) {
+        #if QWEN4_RUNTIME
+        guard let c = ctx, usesHybridMoEOffload, configuredMoECacheBytes > 0 else { return }
+        let clamped: Float = bias.isFinite ? max(0, min(bias, 1.0)) : 0
+        llama_set_moe_cache_routing_bias(c, clamped)
+        #else
+        _ = bias
+        #endif
+    }
 
     /// Lets a load widen its window past `contextSize`, up to `ceiling`,
     /// while the extra KV cache fits `kvBudgetBytes`.
@@ -644,12 +659,14 @@ final class LlamaCppVLM: @unchecked Sendable {
         moeExpertsOnCPU: Bool = false,
         moeCacheBytes: Int = 0,
         quantizedKV: Bool = false,
+        useQ4KV: Bool = false,
+        moeRoutingBias: Float = 0,
         nRsSeq: UInt32 = 0,
         nSeqMax: UInt32 = 1,
         kvUnified: Bool = false,
         enableFlashAttn: Bool = false,
         growth: ContextGrowth? = nil
-    ) throws -> (OpaquePointer, UInt32) {
+    ) throws -> (OpaquePointer, UInt32, Bool) {
         let cpuOnly = gpuLayers == 0
         let contextSize = growth.map {
             UInt32(GGUFGenerationProfile.adaptiveContextTokens(
@@ -663,6 +680,11 @@ final class LlamaCppVLM: @unchecked Sendable {
         // and hybrid MoE prefill benefit from larger batches than the legacy
         // 128-token slice, avoiding redundant routed-expert sweeps per prompt.
         let resolvedBatch = max(512, contextBatchSize)
+        #if QWEN4_RUNTIME
+        // Lookahead expert prefetch ran Metal out of memory on a 12 GB iPhone
+        // (xoxo7, Pack of Pups); keep it off unless explicitly enabled.
+        setenv("LLAMA_MOE_CACHE_LOOKAHEAD", "0", 0)
+        #endif
         var ctxParams = llama_context_default_params()
         ctxParams.n_ctx = contextSize
         ctxParams.n_batch = resolvedBatch
@@ -675,23 +697,40 @@ final class LlamaCppVLM: @unchecked Sendable {
         #if QWEN4_RUNTIME
         if !cpuOnly, moeExpertsOnCPU, moeCacheBytes > 0 {
             ctxParams.moe_cache_size = moeCacheBytes
+            ctxParams.moe_cache_routing_bias = moeRoutingBias.isFinite ? max(0, min(moeRoutingBias, 1.0)) : 0
         }
+        #else
+        _ = moeRoutingBias
         #endif
         if !cpuOnly, quantizedKV || enableFlashAttn {
             // Quantized V cache and DFlash2 FP16 attention both use Flash Attention.
             ctxParams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED
         }
+        var activeQ4KV = !cpuOnly && quantizedKV && useQ4KV
         if !cpuOnly, quantizedKV {
-            ctxParams.type_k = GGML_TYPE_Q8_0
-            ctxParams.type_v = GGML_TYPE_Q8_0
+            let kvType = activeQ4KV ? GGML_TYPE_Q4_0 : GGML_TYPE_Q8_0
+            ctxParams.type_k = kvType
+            ctxParams.type_v = kvType
         }
         if cpuOnly {
             ctxParams.offload_kqv = false
             ctxParams.op_offload = false
         }
         beginLoadErrorCapture()
-        let maybeContext = llama_init_from_model(m, ctxParams)
-        let nativeContextError = endLoadErrorCapture()
+        var maybeContext = llama_init_from_model(m, ctxParams)
+        var nativeContextError = endLoadErrorCapture()
+        if maybeContext == nil, activeQ4KV {
+            Diagnostics.shared.breadcrumb(
+                "Q4_0 KV context init refused — retrying once with Q8_0 KV · ctx=\(contextSize)",
+                category: "assistant"
+            )
+            activeQ4KV = false
+            ctxParams.type_k = GGML_TYPE_Q8_0
+            ctxParams.type_v = GGML_TYPE_Q8_0
+            beginLoadErrorCapture()
+            maybeContext = llama_init_from_model(m, ctxParams)
+            nativeContextError = endLoadErrorCapture()
+        }
         guard let c = maybeContext else {
             if let nativeContextError {
                 Diagnostics.shared.error(
@@ -701,7 +740,7 @@ final class LlamaCppVLM: @unchecked Sendable {
             }
             throw LlamaCppError.contextInitFailed
         }
-        return (c, contextSize)
+        return (c, contextSize, activeQ4KV)
     }
 
     private static func metaString(_ model: OpaquePointer, _ key: String) -> String? {
@@ -874,7 +913,10 @@ final class LlamaCppVLM: @unchecked Sendable {
         gpuLayers: Int32 = 999,
         moeExpertsOnCPU: Bool = false,
         moeCacheBytes: Int = 0,
+        moeExpertBytes: Int64 = 0,
         quantizedKV: Bool = false,
+        useQ4KV: Bool = false,
+        moeRoutingBias: Float = 0,
         speculativeMTP: Bool = false,
         dflash2DrafterPath: String? = nil,
         allowMiniCPMStreamingText: Bool = false,
@@ -926,7 +968,9 @@ final class LlamaCppVLM: @unchecked Sendable {
             usesGPU = true
             usesHybridMoEOffload = false
             configuredMoECacheBytes = 0
+            configuredMoEExpertBytes = 0
             usesQuantizedKV = false
+            usesQ4KV = false
             configuredPrefillBatchSize = max(64, prefillBatchSize)
             configuredContextSize = contextSize
             return
@@ -949,12 +993,17 @@ final class LlamaCppVLM: @unchecked Sendable {
         var hybridMoE = moeExpertsOnCPU && layers > 0
         var activeMoECacheBytes = (supportsHybridMoE && hybridMoE && layers > 0) ? max(0, moeCacheBytes) : 0
         var activeQuantizedKV = quantizedKV && layers > 0
+        var activeUseQ4KV = activeQuantizedKV && useQ4KV
         var activeContextBatch = max(512, UInt32(max(64, prefillBatchSize)))
         var activeLoadMTP = speculativeMTP && speculativeSidecarPath == nil
         let isLFM3Target = LFM3Catalog.isFamily(llmPath) && !LFM3Catalog.isOmni(llmPath) && !LFM3Catalog.isDrafter(llmPath)
         let isQwen4Target = isQwen4Model && !Qwen4Catalog.isDrafter(llmPath)
         let isDFlash2Target = isLFM3Target || isQwen4Target
-        let targetDFlash2DraftMax = Self.defaultDFlash2DraftMax(isQwen4HybridMoE: isQwen4Target && hybridMoE)
+        var targetDFlash2DraftMax = Self.defaultDFlash2DraftMax(
+            isQwen4HybridMoE: isQwen4Target && hybridMoE,
+            moeCacheBytes: activeMoECacheBytes,
+            moeExpertBytes: moeExpertBytes
+        )
         var activeNRsSeq: UInt32 = (dflash2DrafterPath != nil && isDFlash2Target && layers > 0) ? UInt32(targetDFlash2DraftMax + 1) : 0
         // Parse KV geometry at most once (only when adaptive context growth is
         // requested) instead of re-opening the primary GGUF on fallback retries.
@@ -974,7 +1023,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                 llama_model_free(leftover)
             }
         }
-        var loaded: (OpaquePointer, OpaquePointer, UInt32)?
+        var loaded: (OpaquePointer, OpaquePointer, UInt32, Bool)?
         while true {
             do {
                 let desiredConfig = ModelConfig(layers: layers, hybridMoE: hybridMoE, loadMTP: activeLoadMTP)
@@ -996,7 +1045,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                     throw LlamaCppError.modelLoadFailed(llmPath)
                 }
                 let useTwoBranchForLFM3 = isLFM3Target && dflash2DrafterPath != nil && layers > 0 && !hybridMoE && activeNRsSeq > 0
-                let (c, resolvedCtx) = try Self.createContext(
+                let (c, resolvedCtx, usedQ4KV) = try Self.createContext(
                     model: m,
                     kvBytesPerToken: cachedKVBytesPerToken,
                     nThreads: nThreads,
@@ -1007,6 +1056,8 @@ final class LlamaCppVLM: @unchecked Sendable {
                     moeExpertsOnCPU: hybridMoE,
                     moeCacheBytes: activeMoECacheBytes,
                     quantizedKV: activeQuantizedKV,
+                    useQ4KV: activeUseQ4KV,
+                    moeRoutingBias: moeRoutingBias,
                     nRsSeq: activeNRsSeq,
                     nSeqMax: useTwoBranchForLFM3 ? 2 : 1,
                     kvUnified: useTwoBranchForLFM3,
@@ -1015,15 +1066,25 @@ final class LlamaCppVLM: @unchecked Sendable {
                 )
                 if layers == 0 || Self.decodesOneToken(ctx: c, model: m) {
                     currentModel = nil // ownership transfers to `loaded`
-                    loaded = (m, c, resolvedCtx)
+                    loaded = (m, c, resolvedCtx, usedQ4KV)
                     break
                 }
                 llama_free(c)
                 if activeMoECacheBytes > 0 {
                     activeMoECacheBytes = GGUFPerformanceTuning.reducedMoECacheBytes(
                         after: activeMoECacheBytes, requested: moeCacheBytes)
+                    targetDFlash2DraftMax = Self.defaultDFlash2DraftMax(
+                        isQwen4HybridMoE: isQwen4Target && hybridMoE,
+                        moeCacheBytes: activeMoECacheBytes,
+                        moeExpertBytes: moeExpertBytes
+                    )
+                    if activeNRsSeq > 0 {
+                        activeNRsSeq = min(activeNRsSeq, UInt32(targetDFlash2DraftMax + 1))
+                    }
                 } else if activeNRsSeq > 0 {
                     activeNRsSeq = 0
+                } else if activeUseQ4KV {
+                    activeUseQ4KV = false
                 } else if activeQuantizedKV {
                     activeQuantizedKV = false
                 } else if activeContextBatch > 512 {
@@ -1038,14 +1099,25 @@ final class LlamaCppVLM: @unchecked Sendable {
                     activeMoECacheBytes = 0
                     activeNRsSeq = 0
                     activeQuantizedKV = false
+                    activeUseQ4KV = false
                     activeContextBatch = 512
                 }
             } catch LlamaCppError.contextInitFailed {
                 if activeMoECacheBytes > 0 {
                     activeMoECacheBytes = GGUFPerformanceTuning.reducedMoECacheBytes(
                         after: activeMoECacheBytes, requested: moeCacheBytes)
+                    targetDFlash2DraftMax = Self.defaultDFlash2DraftMax(
+                        isQwen4HybridMoE: isQwen4Target && hybridMoE,
+                        moeCacheBytes: activeMoECacheBytes,
+                        moeExpertBytes: moeExpertBytes
+                    )
+                    if activeNRsSeq > 0 {
+                        activeNRsSeq = min(activeNRsSeq, UInt32(targetDFlash2DraftMax + 1))
+                    }
                 } else if activeNRsSeq > 0 {
                     activeNRsSeq = 0
+                } else if activeUseQ4KV {
+                    activeUseQ4KV = false
                 } else if activeQuantizedKV {
                     activeQuantizedKV = false
                 } else if activeContextBatch > 512 {
@@ -1060,6 +1132,7 @@ final class LlamaCppVLM: @unchecked Sendable {
                     activeMoECacheBytes = 0
                     activeNRsSeq = 0
                     activeQuantizedKV = false
+                    activeUseQ4KV = false
                     activeContextBatch = 512
                 } else {
                     throw LlamaCppError.contextInitFailed
@@ -1072,25 +1145,36 @@ final class LlamaCppVLM: @unchecked Sendable {
                 } else if layers > 0 && supportsHybridMoE && !hybridMoE {
                     hybridMoE = true
                     activeMoECacheBytes = 0
+                    targetDFlash2DraftMax = Self.defaultDFlash2DraftMax(
+                        isQwen4HybridMoE: isQwen4Target && hybridMoE,
+                        moeCacheBytes: activeMoECacheBytes,
+                        moeExpertBytes: moeExpertBytes
+                    )
+                    if activeNRsSeq > 0 {
+                        activeNRsSeq = min(activeNRsSeq, UInt32(targetDFlash2DraftMax + 1))
+                    }
                 } else if layers > 0 {
                     layers = 0
                     hybridMoE = false
                     activeMoECacheBytes = 0
                     activeNRsSeq = 0
                     activeQuantizedKV = false
+                    activeUseQ4KV = false
                     activeContextBatch = 512
                 } else {
                     throw LlamaCppError.modelLoadFailed(reason)
                 }
             }
         }
-        guard let (m, c, context) = loaded else {
+        guard let (m, c, context, usedQ4KV) = loaded else {
             throw LlamaCppError.contextInitFailed
         }
         self.usesGPU = layers > 0
         self.usesHybridMoEOffload = layers > 0 && hybridMoE
         self.configuredMoECacheBytes = (layers > 0 && hybridMoE) ? activeMoECacheBytes : 0
+        self.configuredMoEExpertBytes = moeExpertBytes
         self.usesQuantizedKV = layers > 0 && activeQuantizedKV
+        self.usesQ4KV = layers > 0 && activeQuantizedKV && usedQ4KV
         self.configuredPrefillBatchSize = min(max(64, prefillBatchSize), Int(activeContextBatch))
         self.configuredContextSize = context
         self.model = m
@@ -1200,20 +1284,27 @@ final class LlamaCppVLM: @unchecked Sendable {
         )
     }
 
-    /// Single 8-row Metal MMA tile on iOS (`GGML_METAL_MMA_TILE_ROWS = 8` in
-    /// ggml-metal-common.cpp): `draft_n_max = 7` keeps both the 8-token verify
-    /// batch and 8-token draft block on `rt = 1` (`mul_mv_mma`). Measured fastest
-    /// on iPhone 18 Pro Max (`xoxo7`) for Qwen4-35B-A3B Pack of Pups:
-    /// `21.71 tok/s` warm / `23.34 tok/s` steady (`avg = 5.52` tokens/step) with
-    /// 16-thread UMA zero-blit MoE reader. Override via `TOKAI_DFLASH2_N_MAX`
-    /// (clamped 1...15) for on-device A/B sweeps.
-    private static func defaultDFlash2DraftMax(isQwen4HybridMoE: Bool) -> Int32 {
+    /// Coverage-aware DFlash2 draft cap for hybrid Qwen4 MoE streaming (5 when
+    /// the Metal expert cache covers >= 25% of routed experts or size is
+    /// unknown, else 4). Non-MoE targets (LFM3) keep 7 on iOS / 15 on Mac
+    /// Catalyst. Override via `TOKAI_DFLASH2_N_MAX` (clamped 1...15).
+    private static func defaultDFlash2DraftMax(
+        isQwen4HybridMoE: Bool,
+        moeCacheBytes: Int = 0,
+        moeExpertBytes: Int64 = 0
+    ) -> Int32 {
         if let raw = ProcessInfo.processInfo.environment["TOKAI_DFLASH2_N_MAX"],
            let parsed = Int32(raw.trimmingCharacters(in: .whitespaces)) {
             return min(max(parsed, 1), 15)
         }
+        if isQwen4HybridMoE {
+            return Int32(GGUFPerformanceTuning.dflashMoEStreamingMaxDraftTokens(
+                moeCacheBytes: Int64(moeCacheBytes),
+                moeExpertBytes: moeExpertBytes
+            ))
+        }
         #if targetEnvironment(macCatalyst)
-        return isQwen4HybridMoE ? 7 : 15
+        return 15
         #else
         return 7
         #endif
@@ -3587,6 +3678,10 @@ final class LlamaCppVLM: @unchecked Sendable {
 
         let maxDraft = max(1, dflash2DraftMax)
         let canTwoBranch = !usesHybridMoEOffload && llama_n_seq_max(c) >= 2
+        let effectivePMin: Float = usesHybridMoEOffload ? GGUFPerformanceTuning.dflashMoEStreamingPMin : 0.0
+        let effectiveCumPMin: Float = usesHybridMoEOffload ? GGUFPerformanceTuning.dflashMoEStreamingCumulativePMin : 0.0
+        var lastAcceptedDrafts = 0
+        var ewmaAcceptedDrafts = 1.0
         var draftBuf = [llama_token](repeating: 0, count: maxDraft)
         var acceptedBuf = [llama_token](repeating: 0, count: max(8, maxDraft + 1))
         var verifyTokens = [llama_token](repeating: 0, count: max(8, maxDraft + 1))
@@ -3611,14 +3706,21 @@ final class LlamaCppVLM: @unchecked Sendable {
                 throw LlamaCppError.cancelled
             }
 
-            let draftBudget = min(maxDraft, generationLimit - tokensGenerated, Int(configuredContextSize) - nPast - 2)
+            let adaptiveCap = GGUFPerformanceTuning.dflashAdaptiveRoundDraftCap(
+                maxDraft: maxDraft,
+                lastAcceptedDrafts: lastAcceptedDrafts,
+                ewmaAcceptedDrafts: ewmaAcceptedDrafts,
+                streamMoEExpertsFromStorage: usesHybridMoEOffload
+            )
+            let draftBudget = min(adaptiveCap, generationLimit - tokensGenerated, Int(configuredContextSize) - nPast - 2)
             var plan = tokai_spec_dflash2_plan()
             var nDraft = 0
             if specAlive, draftBudget >= 1 {
                 let tDraft = CFAbsoluteTimeGetCurrent()
-                nDraft = Int(tokai_spec_draft_dflash2_plan(
+                nDraft = Int(tokai_spec_draft_dflash2_plan_ex(
                     spec, smpl, sampled, llama_pos(nPast), Int32(draftBudget),
-                    (canTwoBranch && draftBudget >= 3) ? 1 : 0, &plan
+                    (canTwoBranch && draftBudget >= 3) ? 1 : 0,
+                    effectivePMin, effectiveCumPMin, &plan
                 ))
                 draftSec += CFAbsoluteTimeGetCurrent() - tDraft
             }
@@ -3881,7 +3983,10 @@ final class LlamaCppVLM: @unchecked Sendable {
             }
             nPast += acceptedCount
             specSteps += 1
-            specAcceptedTotal += acceptedCount - 1
+            let acceptedDrafts = max(0, acceptedCount - 1)
+            specAcceptedTotal += acceptedDrafts
+            lastAcceptedDrafts = acceptedDrafts
+            ewmaAcceptedDrafts = ewmaAcceptedDrafts * 0.65 + Double(acceptedDrafts) * 0.35
 
             var emittedCount = 0
             var emittedEOG = false
@@ -3952,7 +4057,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         let sampleStepMs = String(format: "%.1f", (sampleSec * 1000.0) / denom)
         let injectStepMs = String(format: "%.1f", (injectSec * 1000.0) / denom)
         Diagnostics.shared.breadcrumb(
-            "GGUF DFlash2 stats · steps=\(specSteps) · forkSteps=\(specForkSteps) · accepted=\(specAcceptedTotal) · tokens=\(tokensGenerated) · avg=\(String(format: "%.2f", avg)) · nMax=\(maxDraft) · ms/step draft=\(draftStepMs) verify=\(verifyStepMs) sample=\(sampleStepMs) inject=\(injectStepMs) · temp=\(String(format: "%.2f", samplerSpec.temperature)) topP=\(String(format: "%.2f", samplerSpec.topP)) rep=\(String(format: "%.2f", samplerSpec.repetitionPenalty)) · alive=\(specAlive)",
+            "GGUF DFlash2 stats · steps=\(specSteps) · forkSteps=\(specForkSteps) · accepted=\(specAcceptedTotal) · tokens=\(tokensGenerated) · avg=\(String(format: "%.2f", avg)) · nMax=\(maxDraft) · pMin=\(String(format: "%.2f", effectivePMin)) cumP=\(String(format: "%.2f", effectiveCumPMin)) · ms/step draft=\(draftStepMs) verify=\(verifyStepMs) sample=\(sampleStepMs) inject=\(injectStepMs) · temp=\(String(format: "%.2f", samplerSpec.temperature)) topP=\(String(format: "%.2f", samplerSpec.topP)) rep=\(String(format: "%.2f", samplerSpec.repetitionPenalty)) · alive=\(specAlive)",
             category: "assistant"
         )
 

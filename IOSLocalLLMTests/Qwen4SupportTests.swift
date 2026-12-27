@@ -593,7 +593,7 @@ final class Qwen4SupportTests: XCTestCase {
         )
 
         // 12 GB iPhone with comfortable headroom -> 3/4 of spare, bounded
-        // <= 3.0 GiB (3,072 MiB) plain, >= 256 MiB, 64 MiB aligned.
+        // <= 3,584 MiB plain, >= 256 MiB, 64 MiB aligned.
         let iphoneBudget = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: 6_350_000_000, minimumHeadroom: 2_200_000_000,
@@ -603,8 +603,9 @@ final class Qwen4SupportTests: XCTestCase {
         XCTAssertLessThanOrEqual(iphoneBudget, 3_072 * 1_024 * 1_024)
         XCTAssertEqual(iphoneBudget % (64 * 1_024 * 1_024), 0)
 
-        // DFlash2 active reserves 640 MiB from spare RAM and Metal and caps
-        // 12 GB iPhone cache at 2,048 MiB (vs 3,072 MiB plain).
+        // DFlash2 active uses separated RAM (512 MiB floor) / Metal (draft +
+        // 224 MiB) reserves, 4/5 spare share, and caps 12 GB iPhone cache at
+        // 3,328 MiB (vs 3,584 MiB plain).
         let withDrafter = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: 5_200_000_000, minimumHeadroom: 2_200_000_000,
@@ -618,7 +619,7 @@ final class Qwen4SupportTests: XCTestCase {
             dflash2Active: false
         )
         XCTAssertLessThan(withDrafter, withoutDrafter)
-        XCTAssertEqual(withoutDrafter - withDrafter, 448 * 1_024 * 1_024)
+        XCTAssertEqual(withoutDrafter - withDrafter, 256 * 1_024 * 1_024)
         XCTAssertEqual(withDrafter % (64 * 1_024 * 1_024), 0)
 
         let cappedWithDrafter = GGUFPerformanceTuning.moeCacheBytes(
@@ -628,6 +629,14 @@ final class Qwen4SupportTests: XCTestCase {
             dflash2Active: true
         )
         XCTAssertEqual(cappedWithDrafter, 2_048 * 1_024 * 1_024)
+
+        let cappedPlain = GGUFPerformanceTuning.moeCacheBytes(
+            isHybridMoE: true, moeExpertsOnCPU: true,
+            availableMemory: 9_000_000_000, minimumHeadroom: 2_200_000_000,
+            spareMetal: 6_000_000_000, physicalRAM: 12_000_000_000,
+            dflash2Active: false
+        )
+        XCTAssertEqual(cappedPlain, 3_072 * 1_024 * 1_024)
 
         // Tight headroom (< 256 MiB spare share) -> disabled cleanly.
         XCTAssertEqual(
@@ -656,19 +665,22 @@ final class Qwen4SupportTests: XCTestCase {
         let spareMetal: Int64 = 3_601_444_403
         let physicalRAM: Int64 = 12_150_000_000
 
+        let draftBytes = Qwen4Catalog.dflash2Drafter.bytes
         let cacheBytes = GGUFPerformanceTuning.moeCacheBytes(
             isHybridMoE: true, moeExpertsOnCPU: true,
             availableMemory: available, minimumHeadroom: minimumHeadroom,
             spareMetal: spareMetal, physicalRAM: physicalRAM,
-            dflash2Active: true
+            dflash2Active: true,
+            draftFileBytes: draftBytes
         )
         XCTAssertEqual(cacheBytes, 2_048 * 1_024 * 1_024)
 
-        let kvDrafterReserve = GGUFPerformanceTuning.dflash2MemoryReserveBytes
+        let kvDrafterRAMReserve = GGUFPerformanceTuning.dflash2MemoryReserveBytes(draftFileBytes: draftBytes)
+        let kvDrafterMetalReserve = draftBytes + GGUFPerformanceTuning.dflash2MetalRuntimeReserveBytes
         let kvRAMFloor = max(minimumHeadroom, trunk + GGUFPerformanceTuning.hybridKVGrowthRuntimeReserveBytes)
         let kvBudget = GGUFGenerationProfile.kvGrowthBudget(
-            spareMemory: available - kvRAMFloor - kvDrafterReserve - Int64(cacheBytes),
-            spareMetal: spareMetal - kvDrafterReserve - Int64(cacheBytes)
+            spareMemory: available - kvRAMFloor - kvDrafterRAMReserve - Int64(cacheBytes),
+            spareMetal: spareMetal - kvDrafterMetalReserve - Int64(cacheBytes)
         )
         XCTAssertEqual(kvBudget, 0)
         XCTAssertEqual(
@@ -1192,6 +1204,7 @@ final class Qwen4SupportTests: XCTestCase {
             Qwen4Catalog.udQ4KXLPresetID,
             Qwen4Catalog.nvfp4Q8TPresetID,
             Qwen4Catalog.nvfp4Q8TLESPresetID,
+            Qwen4Catalog.nvfp4FastPresetID,
         ]
         for id in targetIDs {
             if let target = ModelDownloadCenter.shared.models.first(where: { $0.id == id }) {
@@ -1205,6 +1218,114 @@ final class Qwen4SupportTests: XCTestCase {
         #endif
     }
 
+    func test_dflashMoEStreamingPolicyAndRoutingBiasAndQ4KV() {
+        // Coverage-aware draft cap: >= 25% or unknown -> 5, < 25% -> 4.
+        XCTAssertEqual(GGUFPerformanceTuning.dflashMoEStreamingMaxDraftTokens(moeCacheBytes: 3_000, moeExpertBytes: 12_000), 5)
+        XCTAssertEqual(GGUFPerformanceTuning.dflashMoEStreamingMaxDraftTokens(moeCacheBytes: 2_999, moeExpertBytes: 12_000), 4)
+        XCTAssertEqual(GGUFPerformanceTuning.dflashMoEStreamingMaxDraftTokens(moeCacheBytes: 0, moeExpertBytes: 0), 5)
+
+        // Adaptive round draft cap ladder for MoE streaming (2 -> 3 -> 4 -> 5).
+        XCTAssertEqual(GGUFPerformanceTuning.dflashAdaptiveRoundDraftCap(maxDraft: 5, lastAcceptedDrafts: 0, ewmaAcceptedDrafts: 0.5, streamMoEExpertsFromStorage: true), 2)
+        XCTAssertEqual(GGUFPerformanceTuning.dflashAdaptiveRoundDraftCap(maxDraft: 5, lastAcceptedDrafts: 2, ewmaAcceptedDrafts: 0.5, streamMoEExpertsFromStorage: true), 3)
+        XCTAssertEqual(GGUFPerformanceTuning.dflashAdaptiveRoundDraftCap(maxDraft: 5, lastAcceptedDrafts: 0, ewmaAcceptedDrafts: 1.2, streamMoEExpertsFromStorage: true), 3)
+        XCTAssertEqual(GGUFPerformanceTuning.dflashAdaptiveRoundDraftCap(maxDraft: 5, lastAcceptedDrafts: 3, ewmaAcceptedDrafts: 0.5, streamMoEExpertsFromStorage: true), 4)
+        XCTAssertEqual(GGUFPerformanceTuning.dflashAdaptiveRoundDraftCap(maxDraft: 5, lastAcceptedDrafts: 0, ewmaAcceptedDrafts: 2.0, streamMoEExpertsFromStorage: true), 4)
+        XCTAssertEqual(GGUFPerformanceTuning.dflashAdaptiveRoundDraftCap(maxDraft: 5, lastAcceptedDrafts: 4, ewmaAcceptedDrafts: 0.5, streamMoEExpertsFromStorage: true), 5)
+        XCTAssertEqual(GGUFPerformanceTuning.dflashAdaptiveRoundDraftCap(maxDraft: 5, lastAcceptedDrafts: 0, ewmaAcceptedDrafts: 2.8, streamMoEExpertsFromStorage: true), 5)
+        XCTAssertEqual(GGUFPerformanceTuning.dflashAdaptiveRoundDraftCap(maxDraft: 4, lastAcceptedDrafts: 4, ewmaAcceptedDrafts: 3.5, streamMoEExpertsFromStorage: true), 4)
+        // Non-streaming (e.g. LFM3) preserves maxDraft.
+        XCTAssertEqual(GGUFPerformanceTuning.dflashAdaptiveRoundDraftCap(maxDraft: 7, lastAcceptedDrafts: 0, ewmaAcceptedDrafts: 0.1, streamMoEExpertsFromStorage: false), 7)
+
+        // Selection-only routing bias levels.
+        XCTAssertEqual(GGUFPerformanceTuning.moeRoutingBias(forLevel: 0), 0.0)
+        XCTAssertEqual(GGUFPerformanceTuning.moeRoutingBias(forLevel: 1), 0.015, accuracy: 0.0001)
+        XCTAssertEqual(GGUFPerformanceTuning.moeRoutingBias(forLevel: 2), 0.030, accuracy: 0.0001)
+        XCTAssertEqual(GGUFPerformanceTuning.moeRoutingBias(forLevel: 3), 0.060, accuracy: 0.0001)
+        XCTAssertEqual(GGUFPerformanceTuning.moeRoutingBias(forLevel: 99), 0.0)
+        XCTAssertEqual(GGUFPerformanceTuning.moeRoutingBias(forLevel: -1), 0.0)
+
+        // Q4_0 KV preferred only for Qwen4 hybrid MoE streaming on Metal.
+        XCTAssertTrue(GGUFPerformanceTuning.prefersQ4KV(profile: .qwen4, gpuLayers: 999, moeExpertsOnCPU: true))
+        XCTAssertFalse(GGUFPerformanceTuning.prefersQ4KV(profile: .qwen4, gpuLayers: 999, moeExpertsOnCPU: false))
+        XCTAssertFalse(GGUFPerformanceTuning.prefersQ4KV(profile: .qwen4, gpuLayers: 0, moeExpertsOnCPU: true))
+        XCTAssertFalse(GGUFPerformanceTuning.prefersQ4KV(profile: .standard, gpuLayers: 999, moeExpertsOnCPU: true))
+
+        // DFlash2 memory reserve helper.
+        XCTAssertEqual(GGUFPerformanceTuning.dflash2MemoryReserveBytes, 512 * 1_024 * 1_024)
+        XCTAssertEqual(GGUFPerformanceTuning.dflash2MemoryReserveBytes(draftFileBytes: 0), 512 * 1_024 * 1_024)
+        XCTAssertEqual(GGUFPerformanceTuning.dflash2MemoryReserveBytes(draftFileBytes: 240_358_912), 512 * 1_024 * 1_024)
+        let bigDraft: Int64 = 400 * 1_024 * 1_024
+        XCTAssertEqual(GGUFPerformanceTuning.dflash2MemoryReserveBytes(draftFileBytes: bigDraft), bigDraft + 256 * 1_024 * 1_024)
+
+        // GGUFWeightSummary default fields remain backward-compatible.
+        let summary = LocalModelFileValidator.GGUFWeightSummary(
+            architecture: "qwen4exp",
+            totalBytes: 1000,
+            lazyStreamedBytes: 200,
+            shardCount: 2
+        )
+        XCTAssertEqual(summary.moeExpertBytes, 0)
+        XCTAssertEqual(summary.denseNonExpertBytes, 0)
+        XCTAssertEqual(summary.cpuInputEmbeddingBytes, 0)
+        XCTAssertEqual(summary.residentWeightBytes, 800)
+        XCTAssertTrue(LocalModelFileValidator.isRoutedMoEExpertTensorName("blk.0.ffn_gate_exps.weight"))
+        XCTAssertFalse(LocalModelFileValidator.isRoutedMoEExpertTensorName("blk.0.ffn_norm.weight"))
+    }
+
+    @MainActor
+    func test_qwen4NVFP4FastCatalogAndAuditedRevisions() throws {
+        XCTAssertEqual(Qwen4Catalog.nvfp4FastFilenames.count, 6)
+        XCTAssertEqual(Qwen4Catalog.nvfp4FastFilenames.first, "Qwen4-35B-A3B-NVFP4-Fast-00001-of-00006.gguf")
+        XCTAssertEqual(Qwen4Catalog.nvfp4FastFilenames.last, "Qwen4-35B-A3B-NVFP4-Fast-00006-of-00006.gguf")
+        XCTAssertEqual(Qwen4Catalog.nvfp4FastBytes, 36_324_098_240)
+        XCTAssertEqual(Qwen4Catalog.nvfp4FastFileAllowlist, Qwen4Catalog.nvfp4FastFilenames)
+        XCTAssertTrue(Qwen4Catalog.isNVFP4Fast(Qwen4Catalog.nvfp4FastPresetID))
+        XCTAssertTrue(Qwen4Catalog.isNVFP4Fast(Qwen4Catalog.nvfp4FastFilenames[0]))
+        XCTAssertFalse(Qwen4Catalog.isNVFP4Fast(Qwen4Catalog.nvfp4Q8TPresetID))
+        XCTAssertTrue(Qwen4Catalog.isNVFP4Q8T(Qwen4Catalog.nvfp4FastPresetID))
+        XCTAssertTrue(Qwen4Catalog.isNVFP4Q8T(Qwen4Catalog.nvfp4FastFilenames[0]))
+        XCTAssertTrue(Qwen4Catalog.requiresHighMemoryDownload(
+            id: Qwen4Catalog.nvfp4FastPresetID,
+            repoID: Qwen4Catalog.nvfp4Q8TRepoID
+        ))
+
+        let audited = [Qwen4Catalog.nvfp4Q8TRepoID: "\(Qwen4Catalog.nvfp4Q8TRevision) \(Qwen4Catalog.nvfp4FastRevision)"]
+        XCTAssertEqual(
+            AppStoreModelPolicy.downloadRevision(
+                for: Qwen4Catalog.nvfp4Q8TRepoID,
+                fallback: Qwen4Catalog.nvfp4Q8TRevision,
+                publicDistribution: true,
+                revisions: audited
+            ),
+            Qwen4Catalog.nvfp4Q8TRevision
+        )
+        XCTAssertEqual(
+            AppStoreModelPolicy.downloadRevision(
+                for: Qwen4Catalog.nvfp4Q8TRepoID,
+                fallback: Qwen4Catalog.nvfp4FastRevision,
+                publicDistribution: true,
+                revisions: audited
+            ),
+            Qwen4Catalog.nvfp4FastRevision
+        )
+
+        #if QWEN4_RUNTIME
+        let fast = try XCTUnwrap(Qwen4Catalog.presets.first { $0.id == Qwen4Catalog.nvfp4FastPresetID })
+        XCTAssertEqual(fast.repoID, Qwen4Catalog.nvfp4Q8TRepoID)
+        XCTAssertEqual(fast.downloadSizeBytes, Qwen4Catalog.nvfp4FastBytes)
+        XCTAssertEqual(fast.platformCompatibility, .highMemoryMobileAndMac)
+        XCTAssertEqual(fast.storageDirectoryName, Qwen4Catalog.nvfp4FastStorageDirectoryName)
+        XCTAssertTrue(fast.capabilities.contains(.fast))
+        XCTAssertTrue(fast.capabilities.contains(.best))
+
+        let row = try XCTUnwrap(ModelDownloadCenter.shared.models.first { $0.id == Qwen4Catalog.nvfp4FastPresetID })
+        XCTAssertEqual(row.downloader?.branch, Qwen4Catalog.nvfp4FastRevision)
+        XCTAssertEqual(row.downloader?.fileAllowlist, Qwen4Catalog.nvfp4FastFileAllowlist)
+        XCTAssertEqual(row.downloader?.destination.lastPathComponent, Qwen4Catalog.nvfp4FastStorageDirectoryName)
+        XCTAssertEqual(ODBridge.modelBadges(for: row).first, "DFlash2")
+        #endif
+    }
+
     /// Env-gated physical-device benchmark against installed Pack of Pups.
     /// Run with `TEST_RUNNER_TOKAI_BENCH_QWEN4=1` (and optional
     /// `TEST_RUNNER_TOKAI_DFLASH2_N_MAX=3|4|5|7`, `TEST_RUNNER_TOKAI_BENCH_MODE=plain|dflash2|both`).
@@ -1213,14 +1334,21 @@ final class Qwen4SupportTests: XCTestCase {
         guard env["TOKAI_BENCH_QWEN4"] == "1" else {
             throw XCTSkip("Set TOKAI_BENCH_QWEN4=1 to run the physical-device Qwen4 benchmark.")
         }
-        let llmURL = ModelStoragePaths.llmModelDirectory(named: "Pack-of-Pups-GGUF")
-            .appendingPathComponent("Pack-of-Pups-Q2_K-00001-of-00004.gguf")
-        guard FileManager.default.fileExists(atPath: llmURL.path) else {
-            throw XCTSkip("Pack-of-Pups-GGUF not staged on this device.")
+        let modelDirName = env["TOKAI_BENCH_MODEL_DIR"] ?? "Pack-of-Pups-GGUF"
+        let modelDir = ModelStoragePaths.llmModelDirectory(named: modelDirName)
+        guard let llmURL = LocalModelFileValidator.ggufLLM(in: modelDir),
+              FileManager.default.fileExists(atPath: llmURL.path) else {
+            throw XCTSkip("\(modelDirName) not staged on this device.")
         }
+        let weightSummary = LocalModelFileValidator.ggufWeightSummary(for: llmURL)
         let drafterPath = LlamaCppVLM.resolveDFlash2Drafter(for: llmURL.path)
         let mode = env["TOKAI_BENCH_MODE"] ?? "both"
         let nMaxLabel = env["TOKAI_DFLASH2_N_MAX"] ?? "default"
+        let useQ4KV = env["TOKAI_BENCH_Q4KV"].map { $0 != "0" } ?? true
+        let rbiasLevel = env["TOKAI_BENCH_RBIAS_LEVEL"].flatMap(Int.init) ?? 0
+        let moeRoutingBias = GGUFPerformanceTuning.moeRoutingBias(forLevel: rbiasLevel)
+        let benchTemp = env["TOKAI_BENCH_TEMP"].flatMap(Float.init) ?? 0.0
+        let benchCtx = UInt32(env["TOKAI_BENCH_CTX"].flatMap(Int.init) ?? 8192)
         let warmPrompt = """
         <|im_start|>system
         Reasoning effort is set to off.<|im_end|>
@@ -1241,22 +1369,39 @@ final class Qwen4SupportTests: XCTestCase {
         <|im_start|>assistant
         <think></think>
         """
-        let sampler = LlamaCppVLM.GGUFSamplerSpec(temperature: 0.0, topP: 1.0, topK: 0, repetitionPenalty: 1.0, seed: 42)
+        let sampler = LlamaCppVLM.GGUFSamplerSpec(
+            temperature: benchTemp,
+            topP: benchTemp > 0 ? 0.95 : 1.0,
+            topK: benchTemp > 0 ? 40 : 0,
+            repetitionPenalty: benchTemp > 0 ? 1.05 : 1.0,
+            seed: 42
+        )
         let decodeThreads = GGUFPerformanceTuning.decodeThreads()
         let batchThreads = GGUFPerformanceTuning.batchThreads()
         let available = MemoryAdvisor.availableMemoryForModel
-        let spareMetal = max(0, GGUFLoadPolicy.metalBudget - GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(isMiniCPM5MoE: false, isQwen4PackOfPups: true))
+        let estMetalTrunk: Int64 = weightSummary.denseNonExpertBytes > 0
+            ? max(0, weightSummary.denseNonExpertBytes - weightSummary.cpuInputEmbeddingBytes)
+            : GGUFPerformanceTuning.estimatedHybridMetalTrunkBytes(
+                isMiniCPM5MoE: false,
+                isQwen4NVFP4Q8T: Qwen4Catalog.isNVFP4Q8T(llmURL.lastPathComponent),
+                isQwen4PackOfPups: Qwen4Catalog.isPackOfPups(llmURL.lastPathComponent)
+            )
+        let spareMetal = max(0, GGUFLoadPolicy.metalBudget - estMetalTrunk)
         let cacheOverrideMB = env["TOKAI_MOE_CACHE_MB"].flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
 
         func runMode(label: String, useDrafter: Bool) throws {
             let activeDrafter = useDrafter ? drafterPath : nil
+            let draftFileBytes: Int64 = activeDrafter.flatMap {
+                ((try? FileManager.default.attributesOfItem(atPath: $0))?[.size] as? NSNumber)?.int64Value
+            } ?? 0
             let cacheBytes = cacheOverrideMB.map { $0 * 1_048_576 } ?? GGUFPerformanceTuning.moeCacheBytes(
                 isHybridMoE: true,
                 moeExpertsOnCPU: true,
                 availableMemory: available,
                 minimumHeadroom: Qwen4Catalog.hybridLoadHeadroom,
                 spareMetal: spareMetal,
-                dflash2Active: activeDrafter != nil
+                dflash2Active: activeDrafter != nil,
+                draftFileBytes: draftFileBytes
             )
             _ = LlamaCppVLM.drainMoECacheLines()
 
@@ -1264,6 +1409,7 @@ final class Qwen4SupportTests: XCTestCase {
             var initLogs: [String] = []
             var configuredCacheMB = 0
             var usesDFlash2 = false
+            var usedQ4KV = false
             var warmRes: LlamaCppVLM.GGUFTextResult!
             var res: LlamaCppVLM.GGUFTextResult!
             var genWallSec: TimeInterval = 0
@@ -1276,12 +1422,15 @@ final class Qwen4SupportTests: XCTestCase {
                     primaryArchitecture: "qwen4exp",
                     nThreads: decodeThreads,
                     nThreadsBatch: batchThreads,
-                    contextSize: 4096,
+                    contextSize: benchCtx,
                     prefillBatchSize: 1024,
                     gpuLayers: 999,
                     moeExpertsOnCPU: true,
                     moeCacheBytes: cacheBytes,
+                    moeExpertBytes: weightSummary.moeExpertBytes,
                     quantizedKV: true,
+                    useQ4KV: useQ4KV,
+                    moeRoutingBias: moeRoutingBias,
                     speculativeMTP: false,
                     dflash2DrafterPath: activeDrafter
                 )
@@ -1289,6 +1438,7 @@ final class Qwen4SupportTests: XCTestCase {
                 initLogs = LlamaCppVLM.drainMoECacheLines()
                 configuredCacheMB = vlm.configuredMoECacheBytes / 1_048_576
                 usesDFlash2 = vlm.usesDFlash2
+                usedQ4KV = vlm.usesQ4KV
 
                 // Warm-up run (fills MoE cache from flash and populates shared system prefix).
                 var warmText = ""
@@ -1314,9 +1464,17 @@ final class Qwen4SupportTests: XCTestCase {
             let endLogs = LlamaCppVLM.drainMoECacheLines()
 
             print(String(
-                format: "BENCH[%@ nMax=%@] load=%.2fs cacheMB=%d dflash2=%@ warm=%.2f tok/s(%d) steady=%.2f tok/s(%d, wall=%.2fs) initLogs=%@ endLogs=%@ sample=%@",
+                format: "BENCH[%@ dir=%@ nMax=%@ q4KV=%@ rbias=%.3f t=%.2f] avail=%.2fGB dense=%.2fGB embdCPU=%.2fGB moe=%.2fGB load=%.2fs cacheMB=%d dflash2=%@ warm=%.2f tok/s(%d) steady=%.2f tok/s(%d, wall=%.2fs) initLogs=%@ endLogs=%@ sample=%@",
                 label,
+                modelDirName,
                 nMaxLabel,
+                usedQ4KV ? "ON" : "OFF",
+                moeRoutingBias,
+                benchTemp,
+                Double(available) / 1e9,
+                Double(weightSummary.denseNonExpertBytes) / 1e9,
+                Double(weightSummary.cpuInputEmbeddingBytes) / 1e9,
+                Double(weightSummary.moeExpertBytes) / 1e9,
                 loadSec,
                 configuredCacheMB,
                 usesDFlash2 ? "ON" : "OFF",
