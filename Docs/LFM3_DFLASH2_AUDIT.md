@@ -2,6 +2,23 @@
 
 Date: 2026-12-21 · Audited upstream commit: `Liquid4All/lfm3-metal@18ba8fc8ee` · Collection: `https://huggingface.co/collections/LiquidAI/lfm3-drafters`
 
+> **Update, 2026-12-27: the engine is now vendored** in `IOSLocalLLM/Services/LiquidMetal`, from
+> `Liquid4All/lfm3-metal@2ac2333bb1`, for LFM3 1.7B text chat with its DFlash2 drafter only. What resolved each
+> blocker of section 2:
+>
+> 1. **License:** upstream added the LFM Open License v1.0; the project owner confirmed being under its revenue threshold.
+> 2. **Private API:** it is only in Liquid's demo app, none of which is vendored.
+> 3. **Hardware:** used only where the GPU is `MTLGPUFamilyApple10` (A19 and newer), not on Mac. Others keep llama.cpp.
+> 4. **Python pipeline:** `lfm_convert.mm` makes the same files on the device from the published GGUFs.
+>    `scripts/tests/lfm3_metal_convert_check.py` compares it with `lfm.py` byte for byte.
+> 5. **Product invariants:** cancel, prefix reuse, prefill-only runs and top-p were added. The normal admission,
+>    residency and thermal checks still run first, and any problem (memory, storage, conversion, a wrong self-check
+>    answer, two unfinished attempts in one build) falls back to llama.cpp.
+>
+> Behaviour differences from llama.cpp: top-k is at most 64 ("off" means 64), and the repetition penalty's 64-token
+> window includes the end of the prompt. The converted files take about 1.8 GB in the model's `LiquidMetal` folder.
+> The rest of this document describes the state on 2026-12-21.
+
 ## 1. Summary
 
 We audited `Liquid4All/lfm3-metal` to determine what Token AI can safely adopt and how to support Liquid AI's new DFlash2 speculative drafters (`LFM3-1.7B-DFlash2-GGUF` and `LFM3-VL-2B-DFlash2-GGUF`).

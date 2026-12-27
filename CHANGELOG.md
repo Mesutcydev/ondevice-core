@@ -5,6 +5,20 @@ and intends to use semantic version tags for source releases.
 
 ## [Unreleased]
 
+## [2.6.6] - 2026-12-27
+
+### Added
+
+- LFM3 1.7B with its DFlash2 drafter runs on Liquid AI's `lfm3-metal` engine on
+  iPhones with an A19 or newer. The first load converts the model on the device
+  (about 1.8 GB more storage, removed with the model). Other models and devices,
+  and any failure of the engine, use llama.cpp as before.
+
+### Changed
+
+- Qwen4 35B: DFlash2 draft limits follow the expert cache's coverage, and the
+  experts already in memory are preferred when routing.
+
 ## [2.6.5] - 2026-12-23
 
 ### Added

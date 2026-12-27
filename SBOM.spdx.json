@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ios-local-llm-2.6.5-source",
-  "documentNamespace": "https://github.com/Mesutcydev/ios-local-llm/sbom/2.6.5/2026-12-23",
+  "name": "ios-local-llm-2.6.6-source",
+  "documentNamespace": "https://github.com/Mesutcydev/ios-local-llm/sbom/2.6.6/2026-12-27",
   "creationInfo": {
     "created": "2026-12-16T00:00:00Z",
     "creators": [
@@ -19,7 +19,7 @@
     {
       "name": "ios-local-llm",
       "SPDXID": "SPDXRef-Package-ios-local-llm",
-      "versionInfo": "2.6.5",
+      "versionInfo": "2.6.6",
       "downloadLocation": "git+https://github.com/Mesutcydev/ios-local-llm.git",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT AND LicenseRef-Apple-Sample-Code AND LicenseRef-CMUdict",
@@ -340,6 +340,17 @@
       "comment": "Opt-in only; checksum-verified recipe in scripts/bootstrap_lfm3_runtime.py. The existing b11558 runtime remains the default."
     },
     {
+      "name": "lfm3-metal engine (modified)",
+      "SPDXID": "SPDXRef-Package-lfm3-metal",
+      "versionInfo": "2ac2333bb1f6509d193813f2d3620618c7a16dfc",
+      "downloadLocation": "git+https://github.com/Liquid4All/lfm3-metal.git@2ac2333bb1f6509d193813f2d3620618c7a16dfc",
+      "filesAnalyzed": false,
+      "licenseConcluded": "LicenseRef-LFM-Open-1.0",
+      "licenseDeclared": "LicenseRef-LFM-Open-1.0",
+      "copyrightText": "Liquid AI, Inc.",
+      "comment": "Vendored and modified in IOSLocalLLM/Services/LiquidMetal, with IOSLocalLLM/Resources/LFM3DraftVocab.bin derived from it. Runs LFM3 1.7B text chat on A19 and newer iPhones."
+    },
+    {
       "name": "LFM3 1.7B GGUF optional download",
       "SPDXID": "SPDXRef-Package-lfm3-text-model",
       "versionInfo": "b3f2ae5d73cd3c91bf40e8ba752c648aa05dffdf",
@@ -487,6 +498,11 @@
       "relatedSpdxElement": "SPDXRef-Package-ios-local-llm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-ios-local-llm",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-lfm3-metal"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-lfm3-text-model",
       "relationshipType": "OPTIONAL_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ios-local-llm"
@@ -515,7 +531,7 @@
   "hasExtractedLicensingInfos": [
     {
       "licenseId": "LicenseRef-LFM-Open-1.0",
-      "extractedText": "See LICENSES/Models/LiquidAI--LFM3-1.7B-GGUF/LICENSE and LICENSES/Models/LiquidAI--LFM3-VL-2B-GGUF/LICENSE."
+      "extractedText": "See LICENSES/LFM3-Metal-LFM-Open-1.0.txt, LICENSES/Models/LiquidAI--LFM3-1.7B-GGUF/LICENSE and LICENSES/Models/LiquidAI--LFM3-VL-2B-GGUF/LICENSE."
     },
     {
       "licenseId": "LicenseRef-Apple-Sample-Code",

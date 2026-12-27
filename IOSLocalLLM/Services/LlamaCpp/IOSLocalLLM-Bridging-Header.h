@@ -64,6 +64,10 @@
 // whisper_free.
 #import "whisper.h"
 
+// Liquid AI's lfm3-metal engine for LFM3-1.7B text chat, used only through
+// Services/LiquidMetal/LiquidTextEngine.swift.
+#import "../LiquidMetal/lfm.h"
+
 // ONNX Runtime Objective-C API used by the official KittenTTS 0.8 models.
 #import <onnxruntime.h>
 

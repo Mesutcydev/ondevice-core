@@ -143,6 +143,19 @@ LFM3-Omni builds use llama.cpp **b11960**, commit
 `8642541b255bfb5dc39cd351a178be09013a55d6` (MIT;
 [license](LICENSES/Llama-b11960-MIT.txt)), prepared the same way beside b11938.
 
+LFM3 1.7B text chat with its DFlash2 drafter runs on Liquid AI's own Metal engine
+on iPhones with an A19 or newer, and on llama.cpp everywhere else. The engine is
+[`Liquid4All/lfm3-metal`](https://github.com/Liquid4All/lfm3-metal), commit
+`2ac2333bb1f6509d193813f2d3620618c7a16dfc`, copyright Liquid AI, Inc.,
+[LFM Open License v1.0](LICENSES/LFM3-Metal-LFM-Open-1.0.txt), in
+`IOSLocalLLM/Services/LiquidMetal`. `lfm.h`, `lfm.mm` and `lfm.metal` are modified
+(stated at the top of each file), `vision.h` is unmodified, `lfm_convert.mm` is
+derived from its `lfm.py`, and `IOSLocalLLM/Resources/LFM3DraftVocab.bin` from its
+`token_freq_mix.npy`. This license's commercial grant does not cover legal entities
+at or above $10 million in annual revenue, so anyone who redistributes or reuses
+this directory must meet that condition themselves; the project's MIT license does
+not apply to it.
+
 | Optional LFM3 download | Pinned revision | Model license |
 | --- | --- | --- |
 | [LFM3 1.7B GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF) | `b3f2ae5d73cd3c91bf40e8ba752c648aa05dffdf` | [LFM Open License v1.0](LICENSES/Models/LiquidAI--LFM3-1.7B-GGUF/LICENSE) |

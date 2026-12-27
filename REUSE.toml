@@ -10,6 +10,9 @@ path = [
   "!IOSLocalLLM/Vendor/StableDiffusion/**",
   "!IOSLocalLLM/Resources/Voice/cmudict.txt",
   "!IOSLocalLLM/Services/FastVLM.swift",
+  "!IOSLocalLLM/Services/LiquidMetal/lfm*",
+  "!IOSLocalLLM/Services/LiquidMetal/vision.h",
+  "!IOSLocalLLM/Resources/LFM3DraftVocab.bin",
   "!Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/DesignAssets.xcassets/ModelBrands/**",
   "!LICENSES/**"
 ]
@@ -22,6 +25,16 @@ path = "Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/DesignAssets.xcassets/M
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2023 LobeHub"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = [
+  "IOSLocalLLM/Services/LiquidMetal/lfm*",
+  "IOSLocalLLM/Services/LiquidMetal/vision.h",
+  "IOSLocalLLM/Resources/LFM3DraftVocab.bin"
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Liquid AI, Inc."
+SPDX-License-Identifier = "LicenseRef-LFM-Open-1.0"
 
 [[annotations]]
 path = "IOSLocalLLM/Services/FastVLM.swift"

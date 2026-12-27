@@ -290,6 +290,16 @@ enum LegalDocuments {
             category: "Language Model"
         ),
         Attribution(
+            name: "LFM3 Metal engine",
+            author: "Liquid AI, Inc.",
+            license: "LFM Open License v1.0",
+            licenseURL: "https://github.com/Liquid4All/lfm3-metal/blob/2ac2333bb1f6509d193813f2d3620618c7a16dfc/LICENSE",
+            sourceURL: "https://github.com/Liquid4All/lfm3-metal",
+            paperURL: nil,
+            note: "Runs LFM3 1.7B text chat on iPhones with an A19 or newer. Modified for this app. The license includes a commercial-use revenue threshold.",
+            category: "Language Model"
+        ),
+        Attribution(
             name: "LFM3",
             author: "Liquid AI, Inc.",
             license: "LFM Open License v1.0",

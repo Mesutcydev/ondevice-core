@@ -97,6 +97,8 @@ final class LlamaCppVLM: @unchecked Sendable {
     private var ctx: OpaquePointer?        // llama_context *
     private var mtmdCtx: OpaquePointer?    // mtmd_context *
     private var miniCPMText: MiniCPMV47StreamingVLM?
+    /// Set only for LFM3-1.7B on an A19 or newer; then `model` holds just the tokenizer and `ctx` is nil.
+    private var liquid: LiquidTextEngine?
     var usesMiniCPMStreamingText: Bool { miniCPMText != nil }
     var miniCPMStreamingCacheSlots: UInt32 { miniCPMText?.cacheSlots ?? 16 }
     // Swift bridges `llama_sampler` as a named C struct, so the
@@ -143,7 +145,7 @@ final class LlamaCppVLM: @unchecked Sendable {
     private var dflash2Spec: OpaquePointer?
     private var dflash2DraftMax: Int = 0
     private let dflash2EnabledState = OSAllocatedUnfairLock(initialState: false)
-    var usesDFlash2: Bool { dflash2EnabledState.withLock { $0 } }
+    var usesDFlash2: Bool { liquid != nil || dflash2EnabledState.withLock { $0 } }
     /// Small per-step scratch buffer for the verify batch (n_draft + 1).
     private let textGenerationActive = OSAllocatedUnfairLock(initialState: false)
     private enum CheckpointSlot: String {
@@ -236,7 +238,7 @@ final class LlamaCppVLM: @unchecked Sendable {
     /// False once the window is full: the caller then re-prefills the newest
     /// part of the reply instead of resuming a KV with no room left.
     var hasContinuableCache: Bool {
-        guard ctx != nil, mtmdCtx == nil else { return false }
+        guard ctx != nil || liquid != nil, mtmdCtx == nil else { return false }
         let limit = contextSize
         return tokenCache.withLock {
             $0.usableForContinue && !$0.sequence.isEmpty && $0.sequence.count + 1 < limit
@@ -977,6 +979,24 @@ final class LlamaCppVLM: @unchecked Sendable {
         }
         Self.ensureBackendInit()
 
+        // LFM3-1.7B with its drafter runs on Liquid's own engine where it can. Nil (any other model, device or
+        // problem) goes on to the llama.cpp load below.
+        if mmprojPath == nil, gpuLayers > 0,
+           let (engine, tokenizer) = Self.openLiquid(
+               llmPath: llmPath, drafterPath: dflash2DrafterPath, contextSize: contextSize, growth: contextGrowth) {
+            liquid = engine
+            model = tokenizer
+            usesGPU = true
+            usesHybridMoEOffload = false
+            configuredMoECacheBytes = 0
+            configuredMoEExpertBytes = 0
+            usesQuantizedKV = false
+            usesQ4KV = false
+            configuredPrefillBatchSize = max(64, prefillBatchSize)
+            configuredContextSize = UInt32(engine.contextSize)
+            return
+        }
+
         // 1–2. Load the text LLM (mmap: weights stay file-backed and are not
         //      charged to the app's jetsam footprint on Metal or CPU) and
         //      create the inference context.
@@ -1423,6 +1443,7 @@ final class LlamaCppVLM: @unchecked Sendable {
     /// the user's first send skips system-prompt prefill.
     @discardableResult
     func prewarmPrefix(systemBody: String, systemSuffix: String) -> Bool {
+        if let liquid { return prewarmLiquid(liquid, prefix: systemBody + systemSuffix) }
         guard miniCPMText == nil, mtmdCtx == nil, let m = model, let c = ctx else {
             return Self.prewarmSkipped("unsupported or uninitialized")
         }
@@ -1836,6 +1857,10 @@ final class LlamaCppVLM: @unchecked Sendable {
         // the slack (still bounded by the caller's maxTokens).
         let generationLimit = min(maxTokens, Int(configuredContextSize) - tokens.count - 1)
         guard generationLimit > 0 else { throw LlamaCppError.promptTooLong(tokens.count) }
+
+        if let liquid {
+            return try runLiquid(liquid, tokens: tokens, limit: generationLimit, sampler: spec, vocab: vocab, onToken: onToken)
+        }
 
         // Context strategy per model family:
         //  • Standard / hybrid MoE models reuse the load-time context and
@@ -2965,6 +2990,143 @@ final class LlamaCppVLM: @unchecked Sendable {
         )
     }
 
+    // MARK: - Liquid's engine (LFM3-1.7B)
+
+    /// The engine and the GGUF's tokenizer, or nil to load the model with llama.cpp.
+    private static func openLiquid(
+        llmPath: String, drafterPath: String?, contextSize: UInt32, growth: ContextGrowth?
+    ) -> (LiquidTextEngine, OpaquePointer)? {
+        guard LiquidTextEngine.matches(modelPath: llmPath, drafterPath: drafterPath) else { return nil }
+        var params = llama_model_default_params()
+        params.vocab_only = true
+        params.n_gpu_layers = 0
+        guard let tokenizer = llama_model_load_from_file(llmPath, params) else { return nil }
+        let vocab = llama_model_get_vocab(tokenizer)
+        let context = growth.map {
+            GGUFGenerationProfile.adaptiveContextTokens(
+                baseline: Int(contextSize), trained: Int($0.ceiling), kvBytesPerToken: LiquidTextEngine.kvBytesPerToken,
+                kvBudgetBytes: $0.kvBudgetBytes, ceiling: Int($0.ceiling))
+        } ?? Int(contextSize)
+        let engine = LiquidTextEngine.open(modelPath: llmPath, drafterPath: drafterPath, contextSize: context) { engine in
+            // Counting on is certain for the model. On a GPU whose tensor units give other results than the A19's
+            // the engine reports no error and prints noise, so this is what keeps noise out of a chat.
+            guard let prompt = tokenize((1...20).map(String.init).joined(separator: ", ") + ",", vocab: vocab) else { return false }
+            var bytes: [UInt8] = []
+            let stats = try? engine.run(prompt, limit: 24, eos: llama_vocab_eos(vocab), sampling: .greedy) { token in
+                if token >= 0 { bytes += tokenPieceBytes(vocab: vocab, token: token, special: true) ?? [] }
+                return false
+            }
+            return stats != nil && String(decoding: bytes, as: UTF8.self).contains("22, 23")
+        }
+        guard let engine else {
+            llama_model_free(tokenizer)
+            return nil
+        }
+        return (engine, tokenizer)
+    }
+
+    /// Generates on Liquid's engine, which finds the prefix shared with the last prompt itself.
+    /// The caller holds the `textGenerationActive` gate.
+    private func runLiquid(
+        _ engine: LiquidTextEngine, tokens: [llama_token], limit: Int, sampler spec: GGUFSamplerSpec,
+        vocab: OpaquePointer?, onToken: @escaping (String) -> Void
+    ) throws -> GGUFTextResult {
+        var generated: [llama_token] = []
+        var pendingUTF8: [UInt8] = []
+        var pacer = LiquidTextEngine.FramePacer()
+        var ended = false, cancelled = false
+        let stats: lfm_stats
+        do {
+            stats = try engine.run(
+                tokens, limit: limit, eos: llama_vocab_eos(vocab), sampling: LiquidTextEngine.sampling(spec)
+            ) { [cancelFlag] token in
+                if cancelFlag.withLock({ $0 }) { cancelled = true; return true }
+                guard token >= 0 else { return false }
+                if llama_vocab_is_eog(vocab, token) { ended = true; return true }
+                generated.append(token)
+                if let bytes = Self.tokenPieceBytes(vocab: vocab, token: token, special: true) {
+                    pendingUTF8.append(contentsOf: bytes)
+                    let (piece, tail) = Self.splitCompleteUTF8Prefix(pendingUTF8)
+                    pendingUTF8 = tail
+                    if let text = pacer.add(piece) { onToken(text) }
+                }
+                return generated.count >= limit
+            }
+        } catch {
+            invalidateTokenCache()
+            Diagnostics.shared.error("Liquid engine failed · \(error.localizedDescription)", category: "assistant")
+            throw LlamaCppError.decodeFailed(-1)
+        }
+        tokenCache.withLock { state in
+            state.sequence = tokens + generated
+            state.usableForContinue = !ended && !cancelled
+        }
+        let rest = pacer.take() + (cancelled ? "" : String(decoding: pendingUTF8, as: UTF8.self))
+        if !rest.isEmpty { onToken(rest) }
+        if cancelled { throw LlamaCppError.cancelled }
+        // The prefill makes the first token, so it is not part of the decode rate.
+        let rate = stats.decode_ms > 0 ? Double(max(0, stats.tokens - 1)) / stats.decode_ms * 1_000 : 0
+        Diagnostics.shared.breadcrumb(
+            "Liquid engine · prompt=\(stats.prompt_tokens) · reused=\(stats.reused_tokens) · prefillMs=\(Int(stats.prefill_ms)) · tokens=\(stats.tokens) · decodeMs=\(Int(stats.decode_ms)) · gpuMs=\(Int(stats.gpu_ms)) · cycles=\(stats.cycles) · accepted=\(stats.accepted)",
+            category: "assistant"
+        )
+        return GGUFTextResult(
+            tokensPerSecond: rate, hitTokenLimit: !ended, promptTokens: tokens.count, outputTokens: generated.count)
+    }
+
+    private func continueLiquid(
+        _ engine: LiquidTextEngine, maxTokens: Int, sampler spec: GGUFSamplerSpec, onToken: @escaping (String) -> Void
+    ) throws -> GGUFTextResult {
+        let acquired = textGenerationActive.withLock { active -> Bool in
+            guard !active else { return false }
+            active = true
+            return true
+        }
+        guard acquired else { throw LlamaCppError.generationInProgress }
+        defer { textGenerationActive.withLock { $0 = false } }
+        cancelFlag.withLock { $0 = false }
+        let prior = tokenCache.withLock { state -> [llama_token] in
+            guard state.usableForContinue else { return [] }
+            state.usableForContinue = false
+            return state.sequence
+        }
+        guard !prior.isEmpty, let model else { throw LlamaCppError.contextInitFailed }
+        let limit = GGUFPrefixCache.continuationLimit(
+            contextSize: contextSize, cachedTokenCount: prior.count, requested: maxTokens)
+        guard limit > 0 else { throw LlamaCppError.promptTooLong(prior.count) }
+        return try runLiquid(
+            engine, tokens: prior, limit: limit, sampler: spec, vocab: llama_model_get_vocab(model), onToken: onToken)
+    }
+
+    private func prewarmLiquid(_ engine: LiquidTextEngine, prefix: String) -> Bool {
+        let acquired = textGenerationActive.withLock { active -> Bool in
+            guard !active else { return false }
+            active = true
+            return true
+        }
+        guard acquired else { return Self.prewarmSkipped("context busy") }
+        defer { textGenerationActive.withLock { $0 = false } }
+        guard let model, let tokens = Self.tokenize(prefix, vocab: llama_model_get_vocab(model)),
+              tokens.count >= 16, tokens.count + 256 < contextSize else {
+            return Self.prewarmSkipped("prefix out of bounds")
+        }
+        // A chat that starts with this prefix is warmer than the prefix alone.
+        if tokenCache.withLock({ $0.sequence.starts(with: tokens) }) { return true }
+        invalidateTokenCache()
+        var stopped = false
+        let stats = try? engine.run(tokens, limit: 0, eos: -1, sampling: .greedy) { [prewarmCancelFlag, cancelFlag] _ in
+            stopped = Task.isCancelled || prewarmCancelFlag.withLock { $0 } || cancelFlag.withLock { $0 }
+            return stopped
+        }
+        guard let stats, !stopped else { return Self.prewarmSkipped(stopped ? "cancelled" : "engine failed") }
+        tokenCache.withLock { $0.sequence = tokens }
+        Diagnostics.shared.breadcrumb(
+            "Liquid engine prewarm · tokens=\(tokens.count) · reused=\(stats.reused_tokens) · ms=\(Int(stats.prefill_ms))",
+            category: "assistant"
+        )
+        return true
+    }
+
     /// Resume decoding from the KV left by the last `generateText` that hit
     /// the output budget. Compact / recreate runtimes never expose this.
     func continueText(
@@ -2972,6 +3134,7 @@ final class LlamaCppVLM: @unchecked Sendable {
         sampler spec: GGUFSamplerSpec = .init(),
         onToken: @escaping (String) -> Void
     ) throws -> GGUFTextResult {
+        if let liquid { return try continueLiquid(liquid, maxTokens: maxTokens, sampler: spec, onToken: onToken) }
         guard mtmdCtx == nil, let m = model, let c = ctx else {
             throw LlamaCppError.contextInitFailed
         }

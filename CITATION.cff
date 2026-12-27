@@ -9,8 +9,8 @@ authors:
 repository-code: "https://github.com/Mesutcydev/ios-local-llm"
 url: "https://mesutcydev.github.io/ios-local-llm/"
 license: MIT
-version: 2.6.5
-date-released: 2026-12-23
+version: 2.6.6
+date-released: 2026-12-27
 keywords:
   - OnDevice
   - OnDevice LLM

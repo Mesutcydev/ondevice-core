@@ -61,7 +61,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "2.6.5"
+    MARKETING_VERSION: "2.6.6"
     # Restored product owner's team. Release packaging can override this value
     # with its explicit TEAM_ID argument; forks must select their own team.
     DEVELOPMENT_TEAM: PUH4GMFV56
@@ -159,6 +159,15 @@ targets:
           # source scan would otherwise try to swift-compile every
           # .mil / .bin / weight blob and fail.
           - "Resources/BundledVoiceModels/**"
+          # Listed on their own below: they need C++17 and Metal 4.0 (Xcode 27.3's default, 4.1, refuses the shaders).
+          - "Services/LiquidMetal/*.mm"
+          - "Services/LiquidMetal/*.metal"
+      - path: IOSLocalLLM/Services/LiquidMetal
+        includes: ["*.mm"]
+        compilerFlags: "-std=gnu++17"
+      - path: IOSLocalLLM/Services/LiquidMetal
+        includes: ["*.metal"]
+        compilerFlags: "-std=metal4.0"
       - path: Shared/DownloadActivityAttributes.swift
       - path: Shared/QuickControls.swift
       - path: Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/Localizable.xcstrings
@@ -271,7 +280,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLM/IOSLocalLLM.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "169"
+        CURRENT_PROJECT_VERSION: "170"
         # Release uses public-distribution entitlements. PCC is optional and
         # requires Apple's managed grant; the App Store script can select the
         # PCC variant without overriding the share extension's entitlements.
@@ -620,7 +629,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: IOSLocalLLMShareExtension/IOSLocalLLMShareExtension.entitlements
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "169"
+        CURRENT_PROJECT_VERSION: "170"
         APPLICATION_EXTENSION_API_ONLY: YES
         # Follows the main target so the share sheet presents the same
         # extension on iPad as on iPhone.
@@ -658,7 +667,7 @@ targets:
         INFOPLIST_FILE: DownloadActivityExtension/Info.plist
         CODE_SIGN_STYLE: Automatic
         VERSIONING_SYSTEM: apple-generic
-        CURRENT_PROJECT_VERSION: "169"
+        CURRENT_PROJECT_VERSION: "170"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1,2"
