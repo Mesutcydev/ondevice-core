@@ -1,0 +1,4 @@
+{
+  "whatsNew": "• Faster LFM3: on iPhones with an A19 chip or newer, LFM3 1.7B with its DFlash2 drafter now runs on Liquid AI's own engine. The first load prepares the model and needs about 1.8 GB of extra storage.\n• Qwen4 35B: improved DFlash2 drafting and better use of the expert cache.\n• Scan Files folder: copy models into Token AI's folder in the Files app, then add them from Models. Large files are not duplicated.\n• Models with DFlash2 are marked next to the download button, and you can search for them.\n• Stronger privacy and security: stricter checks when pairing a Mac or signing in to MCP servers. Wipe all data now also clears pairing, API keys and temporary files.\n• Fixes for the camera, Lens, Voice, chat history, backup import and Settings.",
+  "promotionalText": "New: LFM3 runs on Liquid AI's own engine on A19 and newer iPhones for faster replies. Add models straight from the Files app. All on your device."
+}
