@@ -6,7 +6,7 @@ Latest follow-up: [Home, Models and Appearance — build 40](HOME_MODELS_APPEARA
 
 # Current native design integration — 19 September 2026
 
-The implementation uses the supplied `/Users/m/Downloads/OnDeviceNativeUI` package, its design brief, layout equations and the user's integration prompt. These supersede the earlier Instrument design and historical QA notes. The production app uses this presentation through `ContentView` and `ODBridge`; the demo is only a verification host.
+The implementation uses the supplied `<LOCAL_HOME>/Downloads/OnDeviceNativeUI` package, its design brief, layout equations and the user's integration prompt. These supersede the earlier Instrument design and historical QA notes. The production app uses this presentation through `ContentView` and `ODBridge`; the demo is only a verification host.
 
 **Status:** presentation integration is implemented and the production target builds. Simulator interaction and persistence checks pass. This is not a claim that every production operation has passed on hardware: real inference, camera, microphone, speaker and downloaded-model flows still require device acceptance below.
 

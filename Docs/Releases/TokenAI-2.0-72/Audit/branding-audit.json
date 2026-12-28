@@ -220,7 +220,7 @@
   },
   "pixelPreservation": [
     {
-      "file": "/Users/m/Desktop/OnDeviceMax/AppStoreCreativeAssets/2026-10-24-TokenAI/en-US/token-ai-header-3840x1646.png",
+      "file": "<REPO_ROOT>/AppStoreCreativeAssets/2026-10-24-TokenAI/en-US/token-ai-header-3840x1646.png",
       "size": [
         3840,
         1646
@@ -235,7 +235,7 @@
       "sha256": "d08d68533e935fa4a111b0bb73608acef49378115a9429dc4235863659d2f11a"
     },
     {
-      "file": "/Users/m/Desktop/OnDeviceMax/AppStoreCreativeAssets/2026-10-24-TokenAI/en-US/token-ai-search-3840x2560.png",
+      "file": "<REPO_ROOT>/AppStoreCreativeAssets/2026-10-24-TokenAI/en-US/token-ai-search-3840x2560.png",
       "size": [
         3840,
         2560
@@ -250,7 +250,7 @@
       "sha256": "d6792533959a9e733e89ac23b1c1908fad5b059618c0f5b8b53be198212137fe"
     },
     {
-      "file": "/Users/m/Desktop/OnDeviceMax/AppStoreScreenshots/TokenAI-2.0/en-US/APP_IPHONE_67/03-sidebar.png",
+      "file": "<REPO_ROOT>/AppStoreScreenshots/TokenAI-2.0/en-US/APP_IPHONE_67/03-sidebar.png",
       "size": [
         1320,
         2868
@@ -265,7 +265,7 @@
       "sha256": "cbc6e45f496b95a2278a8beb53c308f124ddec83733efd1f96edc1d3c7b114d9"
     },
     {
-      "file": "/Users/m/Desktop/OnDeviceMax/AppStoreScreenshots/TokenAI-2.0/en-US/APP_IPHONE_DUO/03-sidebar.png",
+      "file": "<REPO_ROOT>/AppStoreScreenshots/TokenAI-2.0/en-US/APP_IPHONE_DUO/03-sidebar.png",
       "size": [
         1398,
         2034

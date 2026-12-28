@@ -11,7 +11,7 @@ history for binaries that never existed, so that file is unmodified.
 
 Audit date: 2026-09-17
 Base commit: `b6cf41a` (shared with `main`)
-Branch: `ondevice-max` (a linked worktree at `/Users/m/Desktop/OnDeviceMax`)
+Branch: `ondevice-max` (a linked worktree at `<REPO_ROOT>`)
 
 ## Identity
 

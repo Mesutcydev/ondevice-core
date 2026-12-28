@@ -1,6 +1,6 @@
 # Classifier print integration — October 16, 2026
 
-The owner requested integrating `/Users/m/Desktop/class` into OnDevice Max's
+The owner requested integrating `<LOCAL_CLASSIFIER_APP>` into OnDevice Max's
 existing Classifiers page, preserving the result-print animation and fitting
 the surrounding controls to OnDevice Max's design language.
 
@@ -50,7 +50,7 @@ classifiers retain fixed labels and the existing bounded photo/file importer.
 ## Source snapshot
 
 SHA-256 of the owner-supplied source read on October 16, 2026, relative to
-`/Users/m/Desktop/class/App/Sources/App`:
+`<LOCAL_CLASSIFIER_APP>/App/Sources/App`:
 
 | Source | SHA-256 |
 | --- | --- |

@@ -1,11 +1,11 @@
 [
   {
-    "path": "/Users/m/.cache/uv",
+    "path": "<LOCAL_HOME>/.cache/uv",
     "logicalBytes": 425106226,
     "kind": "regenerable package download cache"
   },
   {
-    "path": "/Users/m/.npm/_cacache",
+    "path": "<LOCAL_HOME>/.npm/_cacache",
     "logicalBytes": 200182280,
     "kind": "regenerable package download cache"
   }

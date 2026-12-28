@@ -1,6 +1,6 @@
 # UI, UX and functional audit — 2026-11-19
 
-Target: the shipping branch `lfm3-omni` (`/Users/m/Desktop/OnDeviceMax-omni`, Token AI 2.1.7 (115)).
+Target: the shipping branch `lfm3-omni` (`<REPO_ROOT>-omni`, Token AI 2.1.7 (115)).
 Read-only. Nothing was changed in that worktree.
 
 Method:
@@ -178,7 +178,7 @@ Checked and fine: camera demand stops for tab change, drawer, voice cover, sheet
 
 ## Fix pass (same day)
 
-Branch `ui-audit-fixes` off `lfm3-omni`, worktree `/Users/m/Desktop/OnDeviceMax-uifix`. Not committed. I wrote exact change specs; Haiku agents applied them; I reviewed every diff and corrected four agent choices. Host literals were rewritten by a deterministic script (`scratchpad/host_tokens.py`) and reviewed by a Haiku agent.
+Branch `ui-audit-fixes` off `lfm3-omni`, worktree `<REPO_ROOT>-uifix`. Not committed. I wrote exact change specs; Haiku agents applied them; I reviewed every diff and corrected four agent choices. Host literals were rewritten by a deterministic script (`scratchpad/host_tokens.py`) and reviewed by a Haiku agent.
 
 | Phase | What changed |
 |---|---|

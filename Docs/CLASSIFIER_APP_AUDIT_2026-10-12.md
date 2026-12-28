@@ -1,6 +1,6 @@
 # Classifier app audit and integration — October 12, 2026
 
-Reference: the owner's `/Users/m/Desktop/class` app, especially
+Reference: the owner's `<LOCAL_CLASSIFIER_APP>` app, especially
 `Packages/ClassifierKit/Sources/ClassifierKit/Catalog/ClassifierCatalog.swift`,
 the Core ML/GGUF backend contracts, and its model-library documentation.
 That checkout has no committed HEAD. The catalog and runtime sources were

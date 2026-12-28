@@ -21,6 +21,6 @@ staged in Argent Lens. The inline comparison's three tabs were checked in a
 browser. The user's direction can be selected by replying 1, 2, or 3 in chat.
 
 Inline comparison and durable preview PNGs:
-`/Users/m/.codex/visualizations/2026/09/19/01a0b947-dcc6-79b2-83c9-5d140a08f1b0/`
+`<LOCAL_HOME>/.codex/visualizations/2026/09/19/01a0b947-dcc6-79b2-83c9-5d140a08f1b0/`
 
 No new IPA was produced for this concept review.

@@ -11,9 +11,9 @@ Completed October 24, 2026. All identified app-owned branding findings are resol
 
 ## Backup and working project
 
-The original project and shared Git metadata were backed up before modification at `/Users/m/Desktop/ProjectBackups/OnDeviceMax-before-TokenAI-2.0-20261024-184433/`. The original snapshot contained 101,635 files totaling 12,148,395,841 bytes. All **681 source/configuration hashes** were verified again at completion; see [backup verification](backup-source-verification.json). Original ASC metadata, media assignments and all 35 replaced Token screenshots are also saved in that backup. Private reviewer/contact responses remain there, outside these shareable release documents.
+The original project and shared Git metadata were backed up before modification at `<LOCAL_HOME>/Desktop/ProjectBackups/OnDeviceMax-before-TokenAI-2.0-20261024-184433/`. The original snapshot contained 101,635 files totaling 12,148,395,841 bytes. All **681 source/configuration hashes** were verified again at completion; see [backup verification](backup-source-verification.json). Original ASC metadata, media assignments and all 35 replaced Token screenshots are also saved in that backup. Private reviewer/contact responses remain there, outside these shareable release documents.
 
-The working project is `/Users/m/Desktop/OnDeviceMax/TokenAI.xcworkspace`, scheme `TokenAI`. Its outer directory remains unchanged, and the separate `/Users/m/Desktop/TokenAI` project was preserved. `project.yml` is the source of truth. The [117-file patch](rebrand-changes.patch) compares this task's source/configuration changes against the pre-change snapshot, retaining the checkout's earlier unrelated work. New marketing assets, metadata and website sources are saved in their own project directories.
+The working project is `<REPO_ROOT>/TokenAI.xcworkspace`, scheme `TokenAI`. Its outer directory remains unchanged, and the separate `<LOCAL_HOME>/Desktop/TokenAI` project was preserved. `project.yml` is the source of truth. The [117-file patch](rebrand-changes.patch) compares this task's source/configuration changes against the pre-change snapshot, retaining the checkout's earlier unrelated work. New marketing assets, metadata and website sources are saved in their own project directories.
 
 User-authorized cleanup removed regenerable compiler and dependency-download caches. Source, models, native frameworks, pinned dependency checkouts, successful archives, signed IPAs and dSYMs were retained. Approximately **2 GiB** was available at the final check; available space changes during normal use. Cleanup receipts are under `Audit/` and in the backup.
 
@@ -91,7 +91,7 @@ The owner also approved the website publication. Marketing, support and privacy 
 - The main signature includes the correct Production CloudKit container, App Group, increased-memory and Extended Virtual Addressing entitlements. Private Cloud Compute is omitted by the standard public release configuration.
 - Apple upload completed, processing is **VALID**, internal build state is **IN_BETA_TESTING**, the **Test** group receives the build, and saved What to Test notes match the intended text with Duo support first. [Apple read-back](completion-verification.json).
 
-The successful archive is `/Users/m/Library/Developer/Xcode/Archives/2026-10-24/TokenAI 2.0 (72).xcarchive`. The signed IPA is `build/appstore/2.0-72/signed-export/TokenAI.ipa`; symbols, build products and the earlier successful build 71 are retained.
+The successful archive is `<LOCAL_HOME>/Library/Developer/Xcode/Archives/2026-10-24/TokenAI 2.0 (72).xcarchive`. The signed IPA is `build/appstore/2.0-72/signed-export/TokenAI.ipa`; symbols, build products and the earlier successful build 71 are retained.
 
 ## Deliberate remaining references and testing limits
 

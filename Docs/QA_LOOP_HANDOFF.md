@@ -4,7 +4,7 @@
 
 ## Current: 2026-09-19 sidebar navigation
 
-The current UI pass follows `/Users/m/Downloads/OnDevice-UI-UX-Codex-Prompt.md`.
+The current UI pass follows `<LOCAL_HOME>/Downloads/OnDevice-UI-UX-Codex-Prompt.md`.
 See `Docs/UI_UX_BRIEF_2026-09-20.md` for the route map and validation record.
 The retrieved phone log confirms a completed Ornith response on build 42;
 the preceding build 41 stall's exact trigger is not proven. See the updated

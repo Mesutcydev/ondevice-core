@@ -94,7 +94,7 @@ Only configuration and file metadata were fetched; no weights were downloaded.
 
 ## OnDeviceLAS comparison
 
-Reviewed `/Users/m/Desktop/OnDeviceLAS` without changing it. Its
+Reviewed `<LOCAL_ONDEVICELAS_REPO>` without changing it. Its
 `MemoryAdvisor.resolvedProcessCeilingCandidate` checks the installed signature's
 increased-memory entitlement, then chooses the larger of the kernel ceiling
 and the physical-RAM estimate when entitled and not in low-power mode. Its

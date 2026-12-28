@@ -2,7 +2,7 @@
 
 Goal: add Liquid AI's LFM3-Omni-2B (text, image, audio, and video with its soundtrack in; text or speech out) without changing how existing models behave. One change per phase, one TestFlight build per phase, and every phase ends with the Phase 0 checklist.
 
-Restore point: git tag `backup/pre-omni-2026-10-31` (2.1.3 (87), runtime b11938). Off-repo backup with restore steps: `/Users/m/Desktop/OnDeviceMax-backups/pre-omni-2026-10-31/RESTORE.md`.
+Restore point: git tag `backup/pre-omni-2026-10-31` (2.1.3 (87), runtime b11938). Off-repo backup with restore steps: `<LOCAL_BACKUP_DIR>/pre-omni-2026-10-31/RESTORE.md`.
 
 ## Rules
 

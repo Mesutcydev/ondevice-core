@@ -49,10 +49,10 @@ L = a subsystem change with integration testing.
 | A13 | P2 | Composer geometry disagrees across code, tests, and documentation | S |
 
 1. **A1 — Make cancellation cover the whole request.**
-   [CodingAssistantService.swift:2360](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Services/CodingAssistantService.swift:2360)
+   [CodingAssistantService.swift:2360](IOSLocalLLM/Services/CodingAssistantService.swift:2360)
    creates an untracked task to wait for a busy model. The lazy-load branch at
    line 2406 does the same. Both can call `generate` later, while
-   [stopGeneration:3780](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Services/CodingAssistantService.swift:3780)
+   [stopGeneration:3780](IOSLocalLLM/Services/CodingAssistantService.swift:3780)
    cancels the backend tasks but not these waiting tasks. A request submitted
    during a load or another generation can therefore begin after Stop. View
    request IDs discard stale callbacks, but do not prevent the unwanted work.
@@ -63,11 +63,11 @@ L = a subsystem change with integration testing.
    new decode begins and all callers finish.
 
 2. **A2 — Treat wipe as a coordinated operation with a truthful result.**
-   [WipeAllDataService.swift:112](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Services/WipeAllDataService.swift:112)
+   [WipeAllDataService.swift:112](IOSLocalLLM/Services/WipeAllDataService.swift:112)
    removes persisted memory/snippet/benchmark keys but leaves already loaded
    `MemoryStore.facts`, `SnippetStore.snippets`, and `BenchmarkService.history`
    alive. Only the chat view observes the wipe notification. In particular,
-   [MemoryStore.swift:82](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Services/MemoryStore.swift:82)
+   [MemoryStore.swift:82](IOSLocalLLM/Services/MemoryStore.swift:82)
    can still inject wiped facts into the next prompt; a later mutation can save
    them again. Wipe also neither drains model owners nor invalidates CloudKit,
    model import, or background download work. A suspended cloud pull can later
@@ -82,7 +82,7 @@ L = a subsystem change with integration testing.
    produce an incomplete result rather than “Wiped.”
 
 3. **A3 — Separate a conversation's preferred model from runtime residency.**
-   [CodingAssistantView.swift:886](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Views/CodingAssistantView.swift:886)
+   [CodingAssistantView.swift:886](IOSLocalLLM/Views/CodingAssistantView.swift:886)
    opens history and launches `switchTo`; starting a new chat also restores the
    default by switching. This performs expensive work just to read saved text.
    Rapidly opening chats can additionally encounter the service's “already
@@ -98,7 +98,7 @@ L = a subsystem change with integration testing.
    `.gitmodules` declares both native runtimes, but `git ls-files --stage` and
    `git ls-tree HEAD` return no entries for either path; `git submodule status`
    is empty. The local `ThirdParty/` copies are excluded from this worktree's
-   index. [build_native_frameworks.sh:18](/Users/m/Desktop/OnDeviceMax/scripts/build_native_frameworks.sh:18)
+   index. [build_native_frameworks.sh:18](scripts/build_native_frameworks.sh:18)
    assumes `submodule update` supplies them. A fresh checkout of this tracked
    snapshot consequently lacks the inputs the documented build requires.
    Restore pinned gitlinks or implement an explicit fetch of immutable revisions,
@@ -109,7 +109,7 @@ L = a subsystem change with integration testing.
    concerns this snapshot, not a claim about every published release.
 
 5. **A5 — Synchronize deletion records.**
-   [CloudSyncService.swift:149](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Services/CloudSyncService.swift:149)
+   [CloudSyncService.swift:149](IOSLocalLLM/Services/CloudSyncService.swift:149)
    hard-deletes cloud records while tombstones live only in local UserDefaults.
    Device B, with an older local copy, treats the missing cloud record as a new
    upload and restores it. Persist deletion state in the sync protocol, define
@@ -119,7 +119,7 @@ L = a subsystem change with integration testing.
    that every device has synchronized.
 
 6. **A6 — Make cloud synchronization complete and serialized.**
-   [CloudSyncService.swift:77](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Services/CloudSyncService.swift:77)
+   [CloudSyncService.swift:77](IOSLocalLLM/Services/CloudSyncService.swift:77)
    discards the cursor after at most 500 records, so older cloud-only history
    never reaches a new device. At line 45, account availability is awaited before
    `isSyncing` is set, allowing two callers past the initial guard. Hold one sync
@@ -130,7 +130,7 @@ L = a subsystem change with integration testing.
    prevents a later merge/upload.
 
 7. **A7 — Delete models through actual runtime ownership.**
-   [ModelDownloadCenter.swift:1194](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Services/ModelDownloadCenter.swift:1194)
+   [ModelDownloadCenter.swift:1194](IOSLocalLLM/Services/ModelDownloadCenter.swift:1194)
    resets selections before deletion succeeds. Its assistant check compares
    `AppSettings.assistantModelID`, although conversation-specific switches can
    leave another model active without changing that default. A failed delete
@@ -143,7 +143,7 @@ L = a subsystem change with integration testing.
    failure does not silently select an undownloaded model.
 
 8. **A8 — Keep title generation out of the user's critical path.**
-   [ConversationTitler.swift:33](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Services/ConversationTitler.swift:33)
+   [ConversationTitler.swift:33](IOSLocalLLM/Services/ConversationTitler.swift:33)
    takes the shared assistant immediately after the first reply. A quick follow-up,
    voice turn, or API request can contend with it; a 16-token output limit does
    not bound the prefill cost of a long first message. Use an immediate local
@@ -153,7 +153,7 @@ L = a subsystem change with integration testing.
    delete, or wipe during enrichment cannot be overwritten by completion.
 
 9. **A9 — Make evaluation results attributable.**
-   [BenchmarkService.swift:314](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Services/BenchmarkService.swift:314)
+   [BenchmarkService.swift:314](IOSLocalLLM/Services/BenchmarkService.swift:314)
    checks readiness at entry, yields between prompts, and assigns the model from
    `assistant.activeModel` only at the end. Another workspace can change the
    runtime between runs. Results also omit model artifact identity, runtime
@@ -166,9 +166,9 @@ L = a subsystem change with integration testing.
    raw runs, not just averages.
 
 10. **A10 — Search the transcript.**
-    [ODConversationsHome.swift:75](/Users/m/Desktop/OnDeviceMax/Packages/OnDeviceUI/Sources/OnDeviceUI/Views/ODConversationsHome.swift:75)
+    [ODConversationsHome.swift:75](Packages/OnDeviceUI/Sources/OnDeviceUI/Views/ODConversationsHome.swift:75)
     matches only title and subtitle. The subtitle is the last visible message
-    preview from [ODBridge.swift:857](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Services/ODBridge.swift:857).
+    preview from [ODBridge.swift:857](IOSLocalLLM/Services/ODBridge.swift:857).
     A distinctive phrase in an earlier turn is invisible to “Search chats.”
     Add a local transcript search service with matching excerpts and message
     anchors, updating changed conversations only. **Acceptance:** find a term
@@ -177,7 +177,7 @@ L = a subsystem change with integration testing.
 
 11. **A11 — Complete localization across the package boundary.**
     The host exposes 15 explicit languages through
-    [LocalizationService.swift:22](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Services/LocalizationService.swift:22),
+    [LocalizationService.swift:22](IOSLocalLLM/Services/LocalizationService.swift:22),
     while the active package uses English literals and has no `.xcstrings` or
     `.strings` resources. Host dictionary translation does not translate those
     literals. Add package string resources with the correct bundle and connect
@@ -187,7 +187,7 @@ L = a subsystem change with integration testing.
     accessibility labels. Changing language must preserve drafts.
 
 12. **A12 — Publish the supported platform accurately.**
-    [project.yml:96](/Users/m/Desktop/OnDeviceMax/project.yml:96) targets iOS 27;
+    [project.yml:96](project.yml:96) targets iOS 27;
     README still advertises iOS 18+ and Xcode 26+, while setup gives production
     simulator-test commands despite the device-only CoreAI dependency.
     Document the actual Max requirements and the `QA/NativeUI` path. If older
@@ -198,9 +198,9 @@ L = a subsystem change with integration testing.
 13. **A13 — Reconcile the composer contract before claiming a green suite.**
     The current package test run failed
     `composerHeightBudgetFollowsContentRows` at
-    [PresentationContractsTests.swift:69](/Users/m/Desktop/OnDeviceMax/Packages/OnDeviceUI/Tests/OnDeviceUITests/PresentationContractsTests.swift:69)
+    [PresentationContractsTests.swift:69](Packages/OnDeviceUI/Tests/OnDeviceUITests/PresentationContractsTests.swift:69)
     and line 72: code computes **120 / 168 pt**, tests require **116 / 164 pt**,
-    and [LayoutMetrics.md:66](/Users/m/Desktop/OnDeviceMax/Packages/OnDeviceUI/Documentation/LayoutMetrics.md:66)
+    and [LayoutMetrics.md:66](Packages/OnDeviceUI/Documentation/LayoutMetrics.md:66)
     still describes **108 / 156 pt**. The real keyboard-placement UI test passed,
     so this is verified contract drift, not proof of a visible keyboard defect.
     Establish the intended current padding, then align the constants, independent
@@ -229,7 +229,7 @@ its admission logic without copying that wording into a new onboarding flow.
 
 Two performance candidates deserve measurements before structural changes:
 
-- [ConversationStore.swift:194](/Users/m/Desktop/OnDeviceMax/IOSLocalLLM/Models/ConversationStore.swift:194)
+- [ConversationStore.swift:194](IOSLocalLLM/Models/ConversationStore.swift:194)
   encodes the full history and requests a complete Spotlight reindex on saves.
   Measure growing histories; use incremental indexing and serialized persistence
   if the trace confirms avoidable latency. Task creation alone does not prove
@@ -253,7 +253,7 @@ correctness/evaluation task, not grounds for claiming measured poor recall.
 | whisper.cpp | Local CMake source reports 1.8.4; upstream marks 1.9.4 latest | Evaluate a pinned 1.9.4 upgrade after restoring source/binary provenance. Relevant changes include decoder reseeding; Parakeet support arrived in 1.9.0. Verify native API changes, VAD, repeated turns, language detection, cancellation, and phone memory. [1.9.4 releases](https://github.com/ggml-org/whisper.cpp/releases), [Parakeet introduction](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.0). |
 | llama.cpp | SBOM records `7ef790f…`; the local copy has no tracked gitlink. Upstream lists b11205 as a prerelease and has v0.4.0 release notes | Establish exactly what source produced the linked framework, then evaluate a pinned update. The newest daily tag is not evidence of an iPhone benefit. Test chat templates, vision, UTF-8 streaming, tools, cache compatibility, cancellation, and peak memory. [Release list](https://github.com/ggml-org/llama.cpp/releases), [v0.4.0](https://github.com/ggml-org/llama.cpp/releases/tag/v0.4.0). |
 | PrismML MLX fork | Exact revision `e40e0a5…` in the lockfile | Preserve required one-bit kernels and verify model parity before replacing the fork with upstream. |
-| CoreAI package | Vendored revision `938d0b8…` plus documented symbol, hybrid-state, fixed-shape, and streaming patches | Review every local patch during an update. Require device launch verification as well as compile success; retain the FoundationModels symbol check. [Local patch record](/Users/m/Desktop/OnDeviceMax/Packages/coreai-models/COREAI_PIN_PATCH.md). |
+| CoreAI package | Vendored revision `938d0b8…` plus documented symbol, hybrid-state, fixed-shape, and streaming patches | Review every local patch during an update. Require device launch verification as well as compile success; retain the FoundationModels symbol check. [Local patch record](Packages/coreai-models/COREAI_PIN_PATCH.md). |
 
 No dependency, model weights, or new third-party assets were added. A model
 catalog entry should identify license, immutable source, supported backend,
@@ -305,15 +305,15 @@ device/model/settings. Establish measured baselines before setting speed claims.
   draft/attachment retention, keyboard placement, and invalid progress values.
   Simulator: QA iPhone 17 Pro Max, iOS 27, 440-point viewport. Inspected nine
   representative screenshots; ten original captures were retained under
-  [audit screenshots](/Users/m/Desktop/OnDeviceMax/build/audit-2026-09-27/screenshots).
-  [UI result bundle](/Users/m/Desktop/OnDeviceMax/build/NativeUIReview/DerivedData/Logs/Test/Test-NativeUIReview-2026.09.27_10-35-04-+0300.xcresult).
+  [audit screenshots](build/audit-2026-09-27/screenshots).
+  [UI result bundle](build/NativeUIReview/DerivedData/Logs/Test/Test-NativeUIReview-2026.09.27_10-35-04-+0300.xcresult).
 - OnDeviceUI package: **11 passed, 1 failed (two assertions)**; see A13.
-  [Package result bundle](/Users/m/Desktop/OnDeviceMax/Packages/OnDeviceUI/.build/ContractTests/Logs/Test/Test-OnDeviceUI-2026.09.27_10-42-31-+0300.xcresult).
+  [Package result bundle](Packages/OnDeviceUI/.build/ContractTests/Logs/Test/Test-OnDeviceUI-2026.09.27_10-42-31-+0300.xcresult).
 - Production device Debug compile: **BUILD SUCCEEDED**, using Xcode 27.0
   (`27A5218g`), `generic/platform=iOS`, existing pins, and
   `CODE_SIGNING_ALLOWED=NO`. This is an incremental local build using available
   native frameworks, not a clean-checkout or physical launch result.
-  [Build log](/Users/m/Desktop/OnDeviceMax/build/audit-2026-09-27/device-build.log).
+  [Build log](build/audit-2026-09-27/device-build.log).
 
 Overall: **62 tests passed, 1 test failed; 151 portable assertions passed**,
 plus repository hygiene and the production build. No physical-device performance

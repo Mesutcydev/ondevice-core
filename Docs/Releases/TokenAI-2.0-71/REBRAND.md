@@ -2,11 +2,11 @@
 
 # Token: Local AI Studio 2.0 (71)
 
-The working OnDeviceMax checkout was rebranded in place. Open `TokenAI.xcworkspace` and select the `TokenAI` scheme. The app's Swift module and internal source directories remain `IOSLocalLLM` so existing imports, runtime integration and tests stay intact. The separate `/Users/m/Desktop/TokenAI` source tree was not replaced.
+The working OnDeviceMax checkout was rebranded in place. Open `TokenAI.xcworkspace` and select the `TokenAI` scheme. The app's Swift module and internal source directories remain `IOSLocalLLM` so existing imports, runtime integration and tests stay intact. The separate `<LOCAL_HOME>/Desktop/TokenAI` source tree was not replaced.
 
 ## Backup and storage cleanup
 
-The pre-change project and its shared Git metadata are saved at `/Users/m/Desktop/ProjectBackups/OnDeviceMax-before-TokenAI-2.0-20261024-184433/`. The original snapshot contained 101,635 files, 12,148,395,841 bytes. All 681 recorded source/configuration hashes still match after the user-authorized cleanup. Regenerable compilation caches were removed from the project and corresponding backup locations; source, models, native frameworks, dependencies, app products, archives and IPAs were retained. See the backup's `verification.json`, `source-hashes-before.json`, `storage-cleanup.json` and `RESTORE.txt`.
+The pre-change project and its shared Git metadata are saved at `<LOCAL_HOME>/Desktop/ProjectBackups/OnDeviceMax-before-TokenAI-2.0-20261024-184433/`. The original snapshot contained 101,635 files, 12,148,395,841 bytes. All 681 recorded source/configuration hashes still match after the user-authorized cleanup. Regenerable compilation caches were removed from the project and corresponding backup locations; source, models, native frameworks, dependencies, app products, archives and IPAs were retained. See the backup's `verification.json`, `source-hashes-before.json`, `storage-cleanup.json` and `RESTORE.txt`.
 
 ## Branding
 

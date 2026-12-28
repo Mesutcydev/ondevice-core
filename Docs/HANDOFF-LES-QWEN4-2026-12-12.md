@@ -30,7 +30,7 @@ xcrun devicectl device copy to \
   --domain-type appDataContainer \
   --domain-identifier com.token.TokenAI \
   --destination "Documents/LLMModels/Qwen4-35B-A3B-NVFP4-Q8T-LES-GGUF" \
-  --source /Users/m/Desktop/OnDeviceMax/build/les-pack/les-hf
+  --source <REPO_ROOT>/build/les-pack/les-hf
 ```
 
 - **Blocked 2026-12-12:** the phone (256 GB) had 2.8 GB free (+~12.9 GB purgeable).

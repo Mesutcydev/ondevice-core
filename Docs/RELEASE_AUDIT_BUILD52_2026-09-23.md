@@ -63,7 +63,7 @@ next build, not in 52.
 ## API server page (LAS redesign)
 
 `IOSLocalLLM/Views/Bridge/LocalAPIServerView.swift` adapts the
-`/Users/m/Desktop/OnDeviceLAS` homepage (`LocalAPIServerView` and
+`<LOCAL_ONDEVICELAS_REPO>` homepage (`LocalAPIServerView` and
 `CoreAIDashboardView`) to this app's native language: public `ODPalette` /
 `ODLayout` tokens, system type, hairline surfaces, uppercase caption section
 headers and the existing tinted lifecycle capsule.

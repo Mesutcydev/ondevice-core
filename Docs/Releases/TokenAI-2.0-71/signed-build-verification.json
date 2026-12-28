@@ -1,7 +1,7 @@
 {
   "version": "2.0",
   "build": "71",
-  "ipa": "/Users/m/Desktop/OnDeviceMax/build/appstore/2.0-71/signed-export/TokenAI.ipa",
+  "ipa": "<REPO_ROOT>/build/appstore/2.0-71/signed-export/TokenAI.ipa",
   "sha256": "01292664aba0737e8ddaa0e34e688ef36646bf3a887c796f42de4104808bd250",
   "bytes": 93492448,
   "signedDistributionVerification": "passed",

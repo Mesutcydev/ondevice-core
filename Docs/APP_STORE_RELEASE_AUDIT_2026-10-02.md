@@ -66,7 +66,7 @@ Published URLs, also saved in ASC:
 - Privacy: <https://ondevice.fun/privacy/>
 - Marketing: <https://ondevice.fun/>
 
-The existing Cloudflare Workers website checkout is `/Users/m/ondevicewebsite`.
+The existing Cloudflare Workers website checkout is `<LOCAL_WEBSITE_REPO>`.
 Commit `b3bd546` adds readable support/privacy pages and corrects blanket
 zero-network claims in all three homepage locales. Cloudflare's build check
 passed, and both public pages were verified in the browser. Desktop/mobile
@@ -79,7 +79,7 @@ iCloud, local retention, parental controls, and website/support processing.
 The user approved replacing the unusable key `8FJ22HYK77`. It is revoked.
 Safari downloaded replacement `new27`, key ID `3DHH359WQY`, with Admin access.
 Issuer ID: `5ddc2a8a-c374-4f06-b9bd-916f198652be`.
-The private file is `/Users/m/.blitz/AuthKey_3DHH359WQY.p8`, mode `0600`.
+The private file is `<LOCAL_ASC_API_KEY_PATH>`, mode `0600`.
 The active CLI configuration now defaults to `new27`; the previous profile
 and unrelated team key were preserved. Authenticated app lookup confirms
 Apple ID `6818199563` and bundle ID `com.mesutcydev.ondevicemax`.
