@@ -114,7 +114,7 @@ enum LegalDocuments {
     The MIT copyright and permission notice must be included in copies or substantial portions of the software. “Token AI” is this distribution's product identity; “iOS Local LLM” remains the upstream project attribution. iOS and related names are Apple Inc. trademarks. Neither project is affiliated with or endorsed by Apple or any compatibility provider.
 
     ## 2. Third-party components and models
-    Token AI includes or downloads components that are separate works under their own terms. Those terms are not replaced by the Token AI MIT License.
+    Token AI includes or downloads components that are separate works under their own terms. Those terms are not replaced by the Token AI MIT License. Bundled inference engines, libraries, fonts, and assets—including `llama.cpp`, `whisper.cpp`, `MLX`, `ONNX Runtime`, Apple `coreai-models`, Liquid AI's `lfm3-metal` engine (LFM Open License v1.0, which includes a commercial-use revenue threshold), `OpenMono` (SIL OFL 1.1), and `LobeHub` icons—remain under their own licenses rather than the project's MIT license.
 
     A model may be open source, source-available, community-licensed, non-commercial, or research-only. **Review the license shown by the model source before downloading, using, modifying, or redistributing it.** Apple FastVLM model weights, for example, are licensed for research purposes only and are not part of the MIT-licensed source distribution.
 
@@ -297,7 +297,7 @@ enum LegalDocuments {
             sourceURL: "https://github.com/Liquid4All/lfm3-metal",
             paperURL: nil,
             note: "Runs LFM3 1.7B text chat on iPhones with an A19 or newer. Modified for this app. The license includes a commercial-use revenue threshold.",
-            category: "Language Model"
+            category: "Framework"
         ),
         Attribution(
             name: "LFM3",
@@ -330,7 +330,38 @@ enum LegalDocuments {
             category: "Language Model"
         ),
 
+        Attribution(
+            name: "Ternary Bonsai 2 9B & 2.5 27B",
+            author: "PrismML",
+            license: "Apache-2.0",
+            licenseURL: "https://www.apache.org/licenses/LICENSE-2.0",
+            sourceURL: "https://huggingface.co/prism-ml",
+            paperURL: nil,
+            note: "Optional low-bit and ternary language models (Bonsai 2 9B on MLX and Bonsai 2.5 27B PTQ1_0 GGUF on llama.cpp). Downloaded optionally from Hugging Face.",
+            category: "Language Model"
+        ),
+        Attribution(
+            name: "Pack of Pups",
+            author: "LoyalAI / Alibaba Qwen Team",
+            license: "Apache-2.0",
+            licenseURL: "https://www.apache.org/licenses/LICENSE-2.0",
+            sourceURL: "https://huggingface.co/LoyalAI/Pack-of-Pups",
+            paperURL: nil,
+            note: "Ternary fine-tune of Qwen4-35B-A3B executed with Q2_K routed experts, Q8_0 trunk, and PTQ1_0 n-gram table. Downloaded optionally from Hugging Face.",
+            category: "Language Model"
+        ),
+
         // ── Vision–Language ──────────────────────────────────────────────────
+        Attribution(
+            name: "MiniCPM-V 4.7 (1B & 35B-A3B)",
+            author: "OpenBMB",
+            license: "Apache-2.0",
+            licenseURL: "https://www.apache.org/licenses/LICENSE-2.0",
+            sourceURL: "https://huggingface.co/openbmb/MiniCPM-V-4.7-35B-A3B-gguf",
+            paperURL: nil,
+            note: "Optional vision–language GGUF models downloaded explicitly from Hugging Face.",
+            category: "Vision–Language"
+        ),
         Attribution(
             name: "FastVLM sample implementation",
             author: "Apple Inc.",
@@ -385,8 +416,160 @@ enum LegalDocuments {
             note: "Experimental on-device TTS engine.",
             category: "Text-to-Speech"
         ),
+        Attribution(
+            name: "Supertonic 3",
+            author: "Supertone Inc.",
+            license: "OpenRAIL-M / MIT",
+            licenseURL: "https://huggingface.co/Supertone/supertonic-3/blob/3cadd1ee6394adea1bd021217a0e650ede09a323/LICENSE",
+            sourceURL: "https://github.com/supertone-inc/supertonic",
+            paperURL: nil,
+            note: "Pipeline adapted from supertone-inc/supertonic (MIT). Optional downloaded weights are governed by OpenRAIL-M, including its Attachment A use restrictions.",
+            category: "Text-to-Speech"
+        ),
+        Attribution(
+            name: "Paradee-8M",
+            author: "Sahil Mahendrakar",
+            license: "Apache-2.0",
+            licenseURL: "https://www.apache.org/licenses/LICENSE-2.0",
+            sourceURL: "https://huggingface.co/sahilmahendrakar/Paradee-8M-v1.2",
+            paperURL: nil,
+            note: "Optional distilled int8 ONNX text-to-speech model downloaded on user request.",
+            category: "Text-to-Speech"
+        ),
+
+        // ── Speech-to-Text ───────────────────────────────────────────────────
+        Attribution(
+            name: "whisper.cpp",
+            author: "Georgi Gerganov / The ggml authors",
+            license: "MIT",
+            licenseURL: "https://github.com/ggerganov/whisper.cpp/blob/master/LICENSE",
+            sourceURL: "https://github.com/ggerganov/whisper.cpp",
+            paperURL: nil,
+            note: "On-device Whisper speech-to-text inference engine with Metal acceleration.",
+            category: "Speech-to-Text"
+        ),
+        Attribution(
+            name: "Silero VAD",
+            author: "Silero Team / FluidInference",
+            license: "MIT",
+            licenseURL: "https://github.com/snakers4/silero-vad/blob/master/LICENSE",
+            sourceURL: "https://huggingface.co/FluidInference/silero-vad-coreml",
+            paperURL: nil,
+            note: "Core ML voice activity detector used for local speech listening.",
+            category: "Speech-to-Text"
+        ),
+        Attribution(
+            name: "Parakeet TDT 0.6B v3 & onnx-asr",
+            author: "NVIDIA / Ilya Stupakov",
+            license: "CC BY 4.0 / MIT",
+            licenseURL: "https://creativecommons.org/licenses/by/4.0/",
+            sourceURL: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx",
+            paperURL: nil,
+            note: "Decoding loop adapted from istupakov/onnx-asr (MIT). Optional downloaded Parakeet TDT 0.6B v3 weights are licensed under CC BY 4.0.",
+            category: "Speech-to-Text"
+        ),
+        Attribution(
+            name: "Nemotron 3.5 ASR & speech-core",
+            author: "NVIDIA Corporation / Soniqo",
+            license: "NVIDIA Open Model License / Apache-2.0",
+            licenseURL: "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+            sourceURL: "https://github.com/soniqo/speech-core",
+            paperURL: nil,
+            note: "Swift port of soniqo/speech-core (Apache-2.0). Optional downloaded Nemotron 3.5 ASR weights are governed by the NVIDIA Open Model License.",
+            category: "Speech-to-Text"
+        ),
 
         // ── Frameworks ───────────────────────────────────────────────────────
+        Attribution(
+            name: "llama.cpp / ggml",
+            author: "The ggml authors",
+            license: "MIT",
+            licenseURL: "https://github.com/ggml-org/llama.cpp/blob/master/LICENSE",
+            sourceURL: "https://github.com/ggml-org/llama.cpp",
+            paperURL: nil,
+            note: "Core GGUF LLM, multimodal, and classifier inference runtime (b11558, b11938, b11960, and b13145 builds with tracked patches).",
+            category: "Framework"
+        ),
+        Attribution(
+            name: "OpenBMB/llama.cpp-omni",
+            author: "OpenBMB",
+            license: "MIT",
+            licenseURL: "https://github.com/OpenBMB/llama.cpp-omni/blob/main/LICENSE",
+            sourceURL: "https://github.com/OpenBMB/llama.cpp-omni",
+            paperURL: nil,
+            note: "Isolated LES runtime powering MiniCPM-V 4.7 35B-A3B. Includes JSON, stb_image, and miniaudio notices in the app's LICENSES folder.",
+            category: "Framework"
+        ),
+        Attribution(
+            name: "Apple Core AI Models (coreai-models)",
+            author: "Apple Inc.",
+            license: "BSD-3-Clause",
+            licenseURL: "https://github.com/apple/coreai-models/blob/main/LICENSE",
+            sourceURL: "https://github.com/apple/coreai-models",
+            paperURL: nil,
+            note: "Vendored Apple Core AI model runtime utilities at Packages/coreai-models/.",
+            category: "Framework"
+        ),
+        Attribution(
+            name: "XGrammar",
+            author: "MLC AI",
+            license: "Apache-2.0",
+            licenseURL: "https://github.com/mlc-ai/xgrammar/blob/main/LICENSE",
+            sourceURL: "https://github.com/mlc-ai/xgrammar",
+            paperURL: nil,
+            note: "Structured-output grammar engine pulled in via coreai-models.",
+            category: "Framework"
+        ),
+        Attribution(
+            name: "Swift Transformers MLX",
+            author: "DePasqualeOrg",
+            license: "MIT",
+            licenseURL: "https://github.com/DePasqualeOrg/swift-transformers-mlx/blob/main/LICENSE",
+            sourceURL: "https://github.com/DePasqualeOrg/swift-transformers-mlx",
+            paperURL: nil,
+            note: "Tokenizer and Hub bridge package connecting MLX Swift LM and Swift Transformers.",
+            category: "Framework"
+        ),
+        Attribution(
+            name: "MLX Stable Diffusion",
+            author: "ml-explore",
+            license: "MIT",
+            licenseURL: "https://github.com/ml-explore/mlx-swift-examples/blob/main/LICENSE",
+            sourceURL: "https://github.com/ml-explore/mlx-swift-examples",
+            paperURL: nil,
+            note: "Vendored and patched MLX Stable Diffusion implementation in IOSLocalLLM/Vendor/StableDiffusion/.",
+            category: "Framework"
+        ),
+        Attribution(
+            name: "LocalMCPKit",
+            author: "vzrmcp Contributors",
+            license: "MIT",
+            licenseURL: "https://github.com/Mesutcydev/vzrmcp/blob/main/LICENSE",
+            sourceURL: "https://github.com/Mesutcydev/vzrmcp",
+            paperURL: nil,
+            note: "Vendored Streamable HTTP MCP client and Bonjour discovery package at Packages/LocalMCPKit/.",
+            category: "Framework"
+        ),
+        Attribution(
+            name: "LobeHub Model & Provider Icons",
+            author: "LobeHub",
+            license: "MIT",
+            licenseURL: "https://github.com/lobehub/lobe-icons/blob/master/LICENSE",
+            sourceURL: "https://github.com/lobehub/lobe-icons",
+            paperURL: nil,
+            note: "29 SVG brand marks for nominative identification of supported models and API providers. Trademarks remain property of their respective owners.",
+            category: "Framework"
+        ),
+        Attribution(
+            name: "CMU Pronouncing Dictionary (CMUdict)",
+            author: "Carnegie Mellon University",
+            license: "CMUdict License",
+            licenseURL: "https://github.com/cmusphinx/cmudict/blob/master/LICENSE",
+            sourceURL: "https://github.com/cmusphinx/cmudict",
+            paperURL: nil,
+            note: "Trimmed English pronunciation dictionary used for local neural TTS phonemization.",
+            category: "Framework"
+        ),
         Attribution(
             name: "MLX Swift (PrismML fork)",
             author: "Apple Inc. / PrismML contributors",
@@ -414,7 +597,7 @@ enum LegalDocuments {
             licenseURL: "https://github.com/huggingface/swift-transformers/blob/main/LICENSE",
             sourceURL: "https://github.com/huggingface/swift-transformers",
             paperURL: nil,
-            note: "Tokenizers and Hub utilities used by mlx-swift-examples.",
+            note: "Tokenizers and Hub utilities used by mlx-swift-lm / swift-transformers-mlx and coreai-models.",
             category: "Framework"
         ),
         Attribution(

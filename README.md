@@ -227,10 +227,23 @@ reports should follow [SECURITY.md](SECURITY.md).
 ## License
 
 Original project code and documentation are available under the
-[MIT License](LICENSE). Third-party code, data, models, and dependencies remain
-under their respective terms; see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Names and compatibility
-references are explained in [TRADEMARKS.md](TRADEMARKS.md).
+[MIT License](LICENSE). This repository also includes third-party source code
+and assets under separate, non-MIT licenses:
+
+- `IOSLocalLLM/Services/LiquidMetal/` and `IOSLocalLLM/Resources/LFM3DraftVocab.bin` (`Liquid4All/lfm3-metal`) — **LFM Open License v1.0** (\$10M annual-revenue commercial threshold; see [LICENSES/LFM3-Metal-LFM-Open-1.0.txt](LICENSES/LFM3-Metal-LFM-Open-1.0.txt))
+- `Packages/coreai-models/` — **BSD-3-Clause** ([LICENSES/CoreAI-Models-BSD-3-Clause.txt](LICENSES/CoreAI-Models-BSD-3-Clause.txt))
+- `IOSLocalLLM/Services/FastVLM.swift` — **Apple Sample Code License** ([LICENSES/Apple-Sample-Code-License.txt](LICENSES/Apple-Sample-Code-License.txt))
+- `IOSLocalLLM/Fonts/` (`OpenMono`) — **SIL OFL 1.1** ([LICENSES/OpenMono-SIL-OFL-1.1.txt](LICENSES/OpenMono-SIL-OFL-1.1.txt))
+- `IOSLocalLLM/Services/Voice/NemotronTranscriber.swift` — **Apache-2.0** ([LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt))
+- `IOSLocalLLM/Resources/Voice/cmudict.txt` — **CMUdict license** ([IOSLocalLLM/Resources/Voice/LICENSE](IOSLocalLLM/Resources/Voice/LICENSE))
+
+External inference runtimes (`llama.cpp`, `whisper.cpp`, `MLX`, `ONNX Runtime`,
+`OpenBMB/llama.cpp-omni`, Apple Core AI / Core ML) and optional downloaded
+models remain under their own licenses. See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [PROVENANCE.md](PROVENANCE.md),
+[REUSE.toml](REUSE.toml), and [SBOM.spdx.json](SBOM.spdx.json) for full
+component terms. Names and compatibility references are explained in
+[TRADEMARKS.md](TRADEMARKS.md).
 
 Project decisions and contribution roles are documented in
 [GOVERNANCE.md](GOVERNANCE.md), [ROADMAP.md](ROADMAP.md), and

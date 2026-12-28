@@ -16,9 +16,16 @@ does not replace the licenses of the components below.
 | OpenMono typeface (Regular/Medium/SemiBold/Bold) | `IOSLocalLLM/Fonts/` | [SIL OFL 1.1](LICENSES/OpenMono-SIL-OFL-1.1.txt) |
 | LobeHub AI model & provider SVG icons (`@lobehub/icons-static-svg` 1.107.0; `qwen-color.svg` from 1.50.0) | `Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/DesignAssets.xcassets/ModelBrands/` | [MIT](LICENSES/LobeHub-Icons-MIT.txt) (trademarks remain property of their respective owners) |
 | LocalMCPKit (vzrmcp Streamable HTTP MCP client & Bonjour discovery) | `Packages/LocalMCPKit/` | [MIT](Packages/LocalMCPKit/LICENSE) |
+| lfm3-metal engine (modified) & draft vocab | `IOSLocalLLM/Services/LiquidMetal/lfm.h`, `lfm.mm`, `lfm.metal`, `lfm_convert.mm`, `vision.h`; `IOSLocalLLM/Resources/LFM3DraftVocab.bin` | [LFM Open License v1.0](LICENSES/LFM3-Metal-LFM-Open-1.0.txt) (commercial revenue threshold applies; not MIT) |
+| Supertonic Swift pipeline adaptation | `IOSLocalLLM/Services/Voice/SupertonicPipeline.swift` | [MIT](LICENSES/Supertonic-MIT.txt) |
+| onnx-asr TDT decoding adaptation | `IOSLocalLLM/Services/Voice/ParakeetTranscriber.swift` | [MIT](LICENSES/onnx-asr-MIT.txt) |
+| soniqo/speech-core Nemotron ASR port | `IOSLocalLLM/Services/Voice/NemotronTranscriber.swift` | [Apache-2.0](LICENSES/Apache-2.0.txt) |
+| llama.cpp b13145 LES & Qwen4 patches | `Patches/llama.cpp-b13145-les-inplace.patch`, `Patches/llama.cpp-b13145-qwen4-perf.patch` | MIT (includes grafted `tc-mb/llama.cpp-omni` and upstream `ggml-org/llama.cpp` PRs) |
 
-The MIT license for iOS Local LLM applies only to the original changes and
-integration around these components.
+The MIT license for iOS Local LLM applies only to original project code and
+documentation. It does not replace or override third-party licenses, including
+non-MIT terms such as LFM Open License v1.0, BSD-3-Clause, SIL OFL 1.1,
+Apache-2.0, Apple Sample Code License, and CMUdict.
 
 ## Evaluated upstream reference (no source copied)
 
@@ -34,8 +41,9 @@ and math order below are interface facts of the published checkpoint.
 | Edge0 iOS contiguous expert layout (interface reference only) | <https://github.com/Edge0-AI/Edge0/tree/af5cd15e6b85c32ada9d23b4ba7b3c73b3661a94/ios> | `af5cd15e6b85c32ada9d23b4ba7b3c73b3661a94` | Apache-2.0 |
 | Edge0-8B checkpoint and Recover-LoRA (metadata inspected only; downloaded by the app) | <https://huggingface.co/Edge0/Edge0-8B-A1B-preview> | `cadc35c7059469fad8569a63ce6c851172bbca61` | See model card |
 
-See [Docs/EDGE0_NATIVE_FOUNDATION.md](Docs/EDGE0_NATIVE_FOUNDATION.md) for the
-exact tensor naming, quantization layout, and the MLX primitive used.
+See `IOSLocalLLM/Services/Runtime/Edge0/` (in particular
+`Edge0QuantizedLinear.swift` and `Edge0ExpertMath.swift`) for the tensor
+naming, quantization layout, and MLX primitives used.
 
 The 35B repacked importer, on-device repacker, and `scripts/repack_edge0_35b.py` are original MIT
 implementations of the published expert byte layout; no upstream Swift,
@@ -304,7 +312,7 @@ NemotronMultilingualStt and StreamingMelSpectrogram from soniqo/speech-core
 (<https://github.com/soniqo/speech-core> at `8294f9eaf5ed1acff8925c5baa72c32bb02622d2`), licensed under the
 Apache License 2.0 (`LICENSES/Apache-2.0.txt`). It was changed to transcribe
 whole clips and to use Accelerate's DFT.
-# Model license evidence for public-distribution review
+## Model license evidence for public-distribution review
 
 The 2026-10-01 source/revision inventory is in
 `Docs/audits/appstore-model-license-inventory-2026-10-01.json`. Copies of the

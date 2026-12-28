@@ -13,6 +13,14 @@ path = [
   "!IOSLocalLLM/Services/LiquidMetal/lfm*",
   "!IOSLocalLLM/Services/LiquidMetal/vision.h",
   "!IOSLocalLLM/Resources/LFM3DraftVocab.bin",
+  "!IOSLocalLLM/Fonts/**",
+  "!IOSLocalLLM/Services/Voice/NemotronTranscriber.swift",
+  "!IOSLocalLLM/Services/Voice/SupertonicPipeline.swift",
+  "!IOSLocalLLM/Services/Voice/ParakeetTranscriber.swift",
+  "!Packages/coreai-models/**",
+  "!Packages/LocalMCPKit/**",
+  "!Patches/llama.cpp-b13145-les-inplace.patch",
+  "!Patches/llama.cpp-b13145-qwen4-perf.patch",
   "!Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/DesignAssets.xcassets/ModelBrands/**",
   "!LICENSES/**"
 ]
@@ -47,3 +55,71 @@ path = "IOSLocalLLM/Resources/Voice/cmudict.txt"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Carnegie Mellon University"
 SPDX-License-Identifier = "LicenseRef-CMUdict"
+
+[[annotations]]
+path = "Packages/coreai-models/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Apple Inc."
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "IOSLocalLLM/Fonts/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = [
+  "2015-2026 Renzhi Li (aka. Belleve Invis)",
+  "2025 Ahmed Hatem",
+  "2026 Anomaly"
+]
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = "IOSLocalLLM/Vendor/StableDiffusion/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2024 ml-explore"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "Packages/LocalMCPKit/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 vzrmcp Contributors"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "IOSLocalLLM/Services/Voice/NemotronTranscriber.swift"
+precedence = "aggregate"
+SPDX-FileCopyrightText = [
+  "Soniqo contributors",
+  "2026 Mesut and iOS Local LLM contributors"
+]
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "IOSLocalLLM/Services/Voice/SupertonicPipeline.swift"
+precedence = "aggregate"
+SPDX-FileCopyrightText = [
+  "2025 Supertone Inc.",
+  "2026 Mesut and iOS Local LLM contributors"
+]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "IOSLocalLLM/Services/Voice/ParakeetTranscriber.swift"
+precedence = "aggregate"
+SPDX-FileCopyrightText = [
+  "Ilya Stupakov",
+  "2026 Mesut and iOS Local LLM contributors"
+]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = [
+  "Patches/llama.cpp-b13145-les-inplace.patch",
+  "Patches/llama.cpp-b13145-qwen4-perf.patch"
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = [
+  "The ggml authors",
+  "tc-mb/llama.cpp-omni contributors",
+  "2026 Mesut and iOS Local LLM contributors"
+]
+SPDX-License-Identifier = "MIT"

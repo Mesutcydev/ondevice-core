@@ -1,10 +1,10 @@
 import SwiftUI
 
 // MARK: - AttributionsView
-// Lists every third-party model, dataset, and framework used by the app,
-// with author, license, source link, and citation. Required for App Store
-// compliance and for license obligations (Apache-2.0, MIT, Apple Sample
-// Code License, Tongyi Qianwen, AGPL-3.0, etc.).
+// Lists third-party models, datasets, typefaces, and frameworks used by the
+// app, with author, license, source link, and citation. Supports license
+// notice obligations (Apache-2.0, MIT, BSD-3-Clause, SIL OFL 1.1, LFM Open
+// License v1.0, Apple Sample Code License, CMUdict, etc.).
 
 struct AttributionsView: View {
 
@@ -14,7 +14,7 @@ struct AttributionsView: View {
     private var grouped: [(category: String, items: [Attribution])] {
         let dict = Dictionary(grouping: LegalDocuments.attributions, by: { $0.category })
         let order = ["Language Model", "Vision–Language", "Object Detection", "Image Generation",
-                     "Text-to-Speech", "Framework", "Typeface", "Service"]
+                     "Text-to-Speech", "Speech-to-Text", "Framework", "Typeface", "Service"]
         return order.compactMap { cat in
             guard let items = dict[cat] else { return nil }
             return (cat, items)
@@ -196,11 +196,19 @@ struct AttributionCard: View {
 
     private func licenseColor(_ name: String) -> Color {
         let lower = name.lowercased()
-        if lower.contains("agpl")   { return T.warn }
-        if lower.contains("mit")    { return T.good }
-        if lower.contains("apache") { return T.good }
-        if lower.contains("tongyi") { return T.accent }
-        if lower.contains("apple")  { return T.accent }
+        if lower.contains("agpl")      { return T.warn }
+        if lower.contains("lfm")
+            || lower.contains("community")
+            || lower.contains("openrail")
+            || lower.contains("nvidia")
+            || lower.contains("apple")
+            || lower.contains("ofl")
+            || lower.contains("cc by")
+            || lower.contains("cmudict") { return T.accent }
+        if lower.contains("mit")
+            || lower.contains("apache")
+            || lower.contains("bsd")   { return T.good }
+        if lower.contains("tongyi")    { return T.accent }
         return T.ink3
     }
 }

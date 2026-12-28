@@ -5,7 +5,7 @@
   "name": "ios-local-llm-2.6.6-source",
   "documentNamespace": "https://github.com/Mesutcydev/ios-local-llm/sbom/2.6.6/2026-12-27",
   "creationInfo": {
-    "created": "2026-12-16T00:00:00Z",
+    "created": "2026-12-28T00:00:00Z",
     "creators": [
       "Tool: manual-lockfile-inventory",
       "Organization: iOS Local LLM contributors"
@@ -22,7 +22,7 @@
       "versionInfo": "2.6.6",
       "downloadLocation": "git+https://github.com/Mesutcydev/ios-local-llm.git",
       "filesAnalyzed": false,
-      "licenseConcluded": "MIT AND LicenseRef-Apple-Sample-Code AND LicenseRef-CMUdict",
+      "licenseConcluded": "MIT AND Apache-2.0 AND BSD-3-Clause AND OFL-1.1 AND LicenseRef-Apple-Sample-Code AND LicenseRef-CMUdict AND LicenseRef-LFM-Open-1.0",
       "licenseDeclared": "MIT",
       "copyrightText": "Copyright 2026 Mesut and iOS Local LLM contributors"
     },
@@ -293,7 +293,7 @@
       "licenseConcluded": "MIT",
       "licenseDeclared": "MIT",
       "copyrightText": "NOASSERTION",
-      "comment": "Pinned upstream b13145 source (includes PR #34038 iOS MoE cache direct I/O) with tracked Patches/llama.cpp-b13032-ptq1_0.patch and Patches/llama.cpp-b13145-apple-moe-prefill.patch (#34226, #34165, #34015) built by scripts/build_qwen4_runtime.sh. Generated XCFramework is excluded from Git."
+      "comment": "Pinned upstream b13145 source (includes PR #34038 iOS MoE cache direct I/O) with tracked Patches/llama.cpp-b13032-ptq1_0.patch, Patches/llama.cpp-b13145-apple-moe-prefill.patch, Patches/llama.cpp-b13145-metal-event-timeout.patch, Patches/llama.cpp-b13145-metal4-tensor16-fast-penalties.patch, Patches/llama.cpp-b13145-tokai-spec-shim.patch, Patches/llama.cpp-b13145-les-inplace.patch (grafted from tc-mb/llama.cpp-omni), and Patches/llama.cpp-b13145-qwen4-perf.patch built by scripts/build_qwen4_runtime.sh. Generated XCFramework is excluded from Git."
     },
     {
       "name": "Qwen4-35B-A3B",
@@ -404,6 +404,105 @@
       "licenseDeclared": "Apache-2.0",
       "copyrightText": "NOASSERTION",
       "comment": "Pinned official mixed Q3 source. Original on-device preparation changes file layout only. No community model conversion or weights bundled."
+    },
+    {
+      "name": "LocalMCPKit",
+      "SPDXID": "SPDXRef-Package-local-mcp-kit",
+      "versionInfo": "local",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "Copyright 2026 vzrmcp Contributors",
+      "comment": "Vendored local Swift package at Packages/LocalMCPKit/. Full license text at Packages/LocalMCPKit/LICENSE."
+    },
+    {
+      "name": "OmarchySplashKit",
+      "SPDXID": "SPDXRef-Package-omarchy-splash-kit",
+      "versionInfo": "local",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "Copyright 2026 Mesut and iOS Local LLM contributors",
+      "comment": "Local Swift package at Packages/OmarchySplashKit/."
+    },
+    {
+      "name": "@lobehub/icons-static-svg",
+      "SPDXID": "SPDXRef-Package-lobehub-icons",
+      "versionInfo": "1.107.0",
+      "downloadLocation": "https://github.com/lobehub/lobe-icons",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "Copyright 2023 LobeHub",
+      "comment": "29 model/provider SVG icons under Packages/OnDeviceUI/Sources/OnDeviceUI/Resources/DesignAssets.xcassets/ModelBrands/ (qwen-color.svg from 1.50.0). License at LICENSES/LobeHub-Icons-MIT.txt. Trademarks remain property of their respective owners."
+    },
+    {
+      "name": "mlx-stable-diffusion",
+      "SPDXID": "SPDXRef-Package-mlx-stable-diffusion",
+      "versionInfo": "vendored",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "Copyright 2024 ml-explore",
+      "comment": "Vendored and patched MLX Stable Diffusion implementation at IOSLocalLLM/Vendor/StableDiffusion/. License at IOSLocalLLM/Vendor/StableDiffusion/LICENSE."
+    },
+    {
+      "name": "FastVLM sample implementation",
+      "SPDXID": "SPDXRef-Package-fastvlm-sample",
+      "versionInfo": "vendored",
+      "downloadLocation": "git+https://github.com/apple/ml-fastvlm.git",
+      "filesAnalyzed": false,
+      "licenseConcluded": "LicenseRef-Apple-Sample-Code",
+      "licenseDeclared": "LicenseRef-Apple-Sample-Code",
+      "copyrightText": "Copyright 2025 Apple Inc.",
+      "comment": "Adapted sample code at IOSLocalLLM/Services/FastVLM.swift. License at LICENSES/Apple-Sample-Code-License.txt. Research model weights are excluded from Git and public App Store builds."
+    },
+    {
+      "name": "CMU Pronouncing Dictionary",
+      "SPDXID": "SPDXRef-Package-cmudict",
+      "versionInfo": "vendored",
+      "downloadLocation": "https://github.com/cmusphinx/cmudict",
+      "filesAnalyzed": false,
+      "licenseConcluded": "LicenseRef-CMUdict",
+      "licenseDeclared": "LicenseRef-CMUdict",
+      "copyrightText": "Copyright 1993-2015 Carnegie Mellon University",
+      "comment": "Trimmed pronunciation dictionary at IOSLocalLLM/Resources/Voice/cmudict.txt. License at IOSLocalLLM/Resources/Voice/LICENSE."
+    },
+    {
+      "name": "supertone-inc/supertonic Swift adaptation",
+      "SPDXID": "SPDXRef-Package-supertonic-swift",
+      "versionInfo": "1e9799e964ea4c0dad7cde993b65c3c813a7b373",
+      "downloadLocation": "git+https://github.com/supertone-inc/supertonic.git@1e9799e964ea4c0dad7cde993b65c3c813a7b373",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "Copyright 2025 Supertone Inc.",
+      "comment": "Adapted in IOSLocalLLM/Services/Voice/SupertonicPipeline.swift. License at LICENSES/Supertonic-MIT.txt. Supertonic 3 model weights (OpenRAIL-M) are optional downloads excluded from Git."
+    },
+    {
+      "name": "istupakov/onnx-asr decoding adaptation",
+      "SPDXID": "SPDXRef-Package-onnx-asr",
+      "versionInfo": "a2fd7530c01a78727422e592bc67ab98d96a9697",
+      "downloadLocation": "git+https://github.com/istupakov/onnx-asr.git@a2fd7530c01a78727422e592bc67ab98d96a9697",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "Copyright Ilya Stupakov",
+      "comment": "Greedy TDT decoding loop adapted in IOSLocalLLM/Services/Voice/ParakeetTranscriber.swift. License at LICENSES/onnx-asr-MIT.txt. Parakeet TDT 0.6B v3 weights (CC BY 4.0) are optional downloads excluded from Git."
+    },
+    {
+      "name": "soniqo/speech-core Nemotron port",
+      "SPDXID": "SPDXRef-Package-speech-core",
+      "versionInfo": "8294f9eaf5ed1acff8925c5baa72c32bb02622d2",
+      "downloadLocation": "git+https://github.com/soniqo/speech-core.git@8294f9eaf5ed1acff8925c5baa72c32bb02622d2",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "Copyright Soniqo contributors",
+      "comment": "Swift port in IOSLocalLLM/Services/Voice/NemotronTranscriber.swift. License at LICENSES/Apache-2.0.txt. Nemotron 3.5 ASR weights (NVIDIA Open Model License) are optional downloads excluded from Git."
     }
   ],
   "relationships": [
@@ -499,7 +598,7 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-ios-local-llm",
-      "relationshipType": "DEPENDS_ON",
+      "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-Package-lfm3-metal"
     },
     {
@@ -518,14 +617,59 @@
       "relatedSpdxElement": "SPDXRef-Package-minicpm-les-runtime"
     },
     {
-      "spdxElementId": "SPDXRef-Package-ios-local-llm",
-      "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-Package-minicpm-v47-1b-model"
+      "spdxElementId": "SPDXRef-Package-minicpm-v47-1b-model",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ios-local-llm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-minicpm-v47-35b-model",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ios-local-llm"
     },
     {
       "spdxElementId": "SPDXRef-Package-ios-local-llm",
-      "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-Package-minicpm-v47-35b-model"
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-local-mcp-kit"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ios-local-llm",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-omarchy-splash-kit"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ios-local-llm",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-lobehub-icons"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ios-local-llm",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-mlx-stable-diffusion"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ios-local-llm",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-fastvlm-sample"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ios-local-llm",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-cmudict"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ios-local-llm",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-supertonic-swift"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ios-local-llm",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-onnx-asr"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ios-local-llm",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-speech-core"
     }
   ],
   "hasExtractedLicensingInfos": [
